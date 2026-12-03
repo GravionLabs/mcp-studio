@@ -6,5 +6,7 @@ allowBuilds:
 # 7 days, in minutes: a younger release reaches neither the lockfile nor an install (GravionLabs/ci#239).
 minimumReleaseAge: 10080
 minimumReleaseAgeExclude:
+  # Own design system (GravionLabs/helix): helix-ui and helix-desktop release together; every version is exempt, so a new one needs no edit here.
+  - "@gravionlabs/helix-*"
   # Renovate security update: pnpm@11.11.0
   - pnpm@11.11.0
