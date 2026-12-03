@@ -5,7 +5,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [1.1.0] — 2026-12-03
 
 ### Bug Fixes
 - Replace the updater signing key (#307)
