@@ -1,0 +1,19 @@
+[package]
+name = "mcp-studio-cli"
+description = "MCP Studio command-line program. Scaffold only: no subcommands yet. Not a Tauri sidecar and not part of the installers."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "mcp-studio-cli"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+mcp-studio-core = { path = "../mcp-studio-core" }
+mcp-studio-llm = { path = "../mcp-studio-llm" }
+serde_json.workspace = true
+tokio.workspace = true
