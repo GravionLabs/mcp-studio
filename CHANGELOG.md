@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.4] — 2026-12-03
+
+### Bug Fixes
+- **ci**: Issues runs on pull_request instead of pull_request_target (#384)
+
+
 ## [1.1.0] — 2026-12-03
 
 ### Bug Fixes
