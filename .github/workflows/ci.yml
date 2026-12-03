@@ -46,6 +46,7 @@ jobs:
             package:
               - '.github/workflows/ci.yml'
               - 'scripts/build-sidecars.mjs'
+              - 'scripts/macos-signing.sh'
               - 'src-tauri/tauri.conf.json'
               - 'src-tauri/tauri.bundle.conf.json'
 
@@ -63,6 +64,8 @@ jobs:
       - run: pnpm lint
       - run: pnpm format:check
       - run: pnpm test
+      - name: Test the macOS signing plan
+        run: bash scripts/macos-signing.test.sh
       - run: pnpm build
 
   rust:
@@ -202,6 +205,52 @@ jobs:
       - name: Build sidecars
         run: node scripts/build-sidecars.mjs ${{ matrix.target }}
 
+      # macOS only (#312): the app and its sidecars are signed with the team's Developer ID Application
+      # certificate (hardened runtime), notarized with the App Store Connect API key and stapled
+      # (CONTRIBUTING.md, "Releases"). A run that publishes (main) fails here without the six secrets,
+      # before anything is built or uploaded; a manual run on another branch builds unsigned with a
+      # warning. This job never runs for a pull request, so pull request builds never see the secrets.
+      - name: Plan the macOS signing
+        id: sign
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          MCP_STUDIO_REQUIRE_SIGNING: ${{ github.ref == 'refs/heads/main' }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: bash scripts/macos-signing.sh plan >> "$GITHUB_OUTPUT"
+
+      # Tauri signs and notarizes when the APPLE_* variables exist, so they are only exported for a
+      # signed build (an empty variable would still select a signing path). Each value gets a random
+      # delimiter so a line break in it cannot end the entry. Tauri reads the API key from a file.
+      - name: Export the macOS signing variables
+        if: steps.sign.outputs.sign == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          set -euo pipefail
+          key_path="$RUNNER_TEMP/apple-api-key.p8"
+          (umask 077 && printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$key_path")
+          echo "APPLE_API_KEY_PATH=$key_path" >> "$GITHUB_ENV"
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_API_ISSUER APPLE_API_KEY; do
+            delimiter="EOF_$(openssl rand -hex 16)"
+            {
+              echo "$name<<$delimiter"
+              printf '%s\n' "${!name}"
+              echo "$delimiter"
+            } >> "$GITHUB_ENV"
+          done
+
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -215,6 +264,21 @@ jobs:
           releaseName: ${{ github.ref == 'refs/heads/main' && format('MCP Studio v{0}', env.VERSION) || '' }}
           releaseDraft: true
           args: --target ${{ matrix.target }} --config src-tauri/tauri.bundle.conf.json
+
+      # Gatekeeper must accept what was built: codesign (deep, strict, hardened runtime on the app and
+      # each sidecar), spctl and the stapled ticket. The app of the bundle folder is the one in the .dmg.
+      # A failure here fails the job, so publish-release never makes the draft release public.
+      - name: Verify the macOS signature
+        if: steps.sign.outputs.sign == 'true'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=(target/"$TARGET"/release/bundle/macos/*.app)
+          [ ${#apps[@]} -gt 0 ] || { echo "no .app in target/$TARGET/release/bundle/macos" >&2; exit 1; }
+          for app in "${apps[@]}"; do bash scripts/macos-signing.sh verify "$app"; done
 
   publish-release:
     name: Publish release
