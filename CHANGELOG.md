@@ -8,6 +8,27 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Bug Fixes
+- Replace the updater signing key (#307)
+
+
+### Features
+- **icon**: Mixing desk faders as the app icon (#325) (#326)
+
+
+### Refactoring
+- **styles**: Move the stylesheets from SCSS to CSS (#319) (#320)
+
+
+### Security
+- Back-merge main into release/next (#358)
+- Back-merge main into release/next (#358)
+- Back-merge main into release/next (#358)
+- Back-merge main into release/next (#358)
+
+
+## [1.0.21] — 2026-12-03
+
+### Bug Fixes
 - **deps**: Update dependency zod to ^3.25.76 [security] (#334)
 - Cleanup \_idmap of $ZodRegistry
 - **v4**: Add exact to length check issue
