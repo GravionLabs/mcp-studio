@@ -121,6 +121,51 @@ cannot verify updates signed with the new one and must be reinstalled by hand on
 Linux `.deb` and `.rpm` installs are updated through the package manager; the in-app updater
 replaces AppImage, Windows, and macOS installs.
 
+### macOS signing and notarization
+
+The macOS `.app` and `.dmg` (both `aarch64` and `x86_64`) are signed with the GravionLabs Developer ID
+Application certificate and notarized, so a downloaded build opens without a Gatekeeper warning.
+Tauri signs the app and its sidecars (`mcp-studio-proxy`, `mcp-studio-testserver`) with the hardened
+runtime, notarizes with an App Store Connect API key and staples the ticket. No entitlements are
+needed (no JIT, no unsigned memory). This is separate from the updater key above. The app is
+identified by `identifier` in `src-tauri/tauri.conf.json`; there is no App ID or provisioning profile.
+
+The six repository secrets are the team-wide ones shared by every GravionLabs app (one certificate,
+one API key). Their source is the 1Password item "Apple Developer ID signing (GravionLabs)":
+
+| Secret                       | Content                                                            |
+| ---------------------------- | ------------------------------------------------------------------ |
+| `APPLE_CERTIFICATE`          | the certificate with its private key, base64 of `developer-id.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | the password of that `.p12`                                        |
+| `APPLE_SIGNING_IDENTITY`     | `Developer ID Application: <name> (<team id>)`                     |
+| `APPLE_API_ISSUER`           | the issuer id of App Store Connect (the same for the whole team)   |
+| `APPLE_API_KEY`              | the key id of the App Store Connect API key                        |
+| `APPLE_API_KEY_CONTENT`      | the text of the `.p8`; the workflow writes it to a file for Tauri  |
+
+Only the macOS steps of the `build` job read them, and that job never runs for a pull request.
+`scripts/macos-signing.sh plan` decides per run (tested by `scripts/macos-signing.test.sh`):
+
+- all six secrets present: signed, notarized and stapled; afterwards `scripts/macos-signing.sh verify`
+  runs `codesign --verify --deep --strict`, checks the hardened runtime of every executable, then
+  `spctl -a -vv` and `xcrun stapler validate`;
+- a run that publishes (on `main`) without all six: the job fails before it builds or uploads anything;
+- a manual run on another branch without them: unsigned, with a warning.
+
+Rotation (the certificate is valid for five years; the API key until revoked):
+
+- Certificate: create a new Developer ID Application certificate at developer.apple.com (Account
+  Holder only), export it with its key as a password-protected `.p12`, store it in the 1Password item,
+  then `base64 -i developer-id.p12 | gh secret set APPLE_CERTIFICATE`, set
+  `APPLE_CERTIFICATE_PASSWORD` and, when the name changed, `APPLE_SIGNING_IDENTITY`. Revoke the old
+  certificate only after a leak: Gatekeeper then rejects the builds already signed with it.
+- API key: create a new team key at App Store Connect (Users and Access, Integrations, role
+  Developer), store the `.p8` in the 1Password item, `gh secret set APPLE_API_KEY_CONTENT < AuthKey_<id>.p8`,
+  set `APPLE_API_KEY` to the new key id, then revoke the old key.
+- Update the same secrets in every GravionLabs repository that signs, then check with a manual run
+  (`gh workflow run ci.yml --ref <branch>`): the log says `macOS bundle will be signed and notarized`
+  and the step "Verify the macOS signature" passes. Secrets are read when a job starts, so rerun a
+  run that started before the change.
+
 ## Principles
 
 - **Local first**: no telemetry, no network calls except to the servers and LLM providers the user
