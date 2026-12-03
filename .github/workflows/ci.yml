@@ -118,7 +118,7 @@ jobs:
 
       - name: Determine version
         id: version
-        uses: GravionLabs/ci/versioning/determine-version@511932d4b5d0d7c77149bb705cfc2b6bae5f2df1 # v1.15.0
+        uses: GravionLabs/ci/versioning/determine-version@v1
         with:
           gitversion-config-file: GitVersion.yml
 
@@ -250,7 +250,7 @@ jobs:
             --draft=false
 
       # After a merged release/<x.y> PR: closes the issues it delivered ("Shipped in v...").
-      - uses: GravionLabs/ci/versioning/close-release-issues@511932d4b5d0d7c77149bb705cfc2b6bae5f2df1 # v1.15.0
+      - uses: GravionLabs/ci/versioning/close-release-issues@v1
         with:
           version: ${{ needs.determine-version.outputs.semver }}
 
