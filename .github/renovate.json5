@@ -1,18 +1,24 @@
-// Renovate keeps npm packages, Cargo crates (the workspace at the root) and GitHub Actions current: a few grouped pull
-// requests a week against the default branch, gated by CI, merged by a person (no automerge).
+// Renovate keeps npm packages, Cargo crates (the workspace at the root) and GitHub Actions current: one pull request a
+// week for every non-major update and security fix, and one per major, against release/next, gated by CI, merged by a
+// person (no automerge).
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   // github>GravionLabs/ci: 7 days minimum release age (security fixes exempt), actions pinned to commit SHAs.
+  // github>GravionLabs/ci:release-next: pull requests against release/next, one group "all non-major dependencies"
+  // (minor, patch, pin, digest and security fixes); no groupName here, a later rule would split that group again.
   extends: [
     "config:recommended",
     ":semanticCommits",
     ":dependencyDashboard",
     "github>GravionLabs/ci",
+    "github>GravionLabs/ci:release-next",
   ],
   // `chore(deps): ...` keeps dependency updates out of the release notes.
   // Issue titles start with their level: the dashboard is a PBI.
-  dependencyDashboard: true,
-  dependencyDashboardTitle: "[PBI] chore: Dependency Dashboard",
+  dependencyDashboard: {
+    enabled: true,
+    title: "[PBI] chore: Dependency Dashboard",
+  },
   semanticCommitType: "chore",
   semanticCommitScope: "deps",
   timezone: "Europe/Zurich",
@@ -28,30 +34,6 @@
   vulnerabilityAlerts: { enabled: true, labels: ["security"], schedule: ["at any time"] },
   osvVulnerabilityAlerts: true,
   packageRules: [
-    {
-      // Rust patch and minor updates in one pull request; majors stay separate.
-      groupName: "rust",
-      matchManagers: ["cargo"],
-      matchUpdateTypes: ["minor", "patch"],
-    },
-    {
-      groupName: "angular",
-      // Angular pins the range of TypeScript it supports: they move together.
-      matchPackageNames: [
-        "@angular/**",
-        "@angular-devkit/**",
-        "@schematics/angular",
-        "angular-eslint",
-        "typescript",
-      ],
-    },
-    { groupName: "codemirror", matchPackageNames: ["@codemirror/**", "@lezer/**"] },
-    { groupName: "foblex", matchPackageNames: ["@foblex/**"] },
-    {
-      // The Tauri crates and the npm packages release together.
-      groupName: "tauri",
-      matchPackageNames: ["tauri", "tauri-*", "@tauri-apps/**"],
-    },
     {
       // Majors get their own pull requests, labelled, and a person decides.
       matchUpdateTypes: ["major"],
