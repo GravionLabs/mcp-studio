@@ -51,8 +51,8 @@
       "sourceType": "github"
     },
     "setup-oxc-husky": {
-      "commit": "0315734f8cd2209d4d1fabc33c019fe0fef50314",
-      "computedHash": "17f51a3e6fab68e4a65f4b643d3d1ed1d938bbbaad19b701248832772bc1f17e",
+      "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
+      "computedHash": "96264fae0243f39dcd1b18229677ec8be404b48d5b498fc9bd4f6f5638913595",
       "skillPath": "skills/ts/setup-oxc-husky/SKILL.md",
       "source": "GravionLabs/skills",
       "sourceType": "github"
