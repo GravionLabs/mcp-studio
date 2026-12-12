@@ -12,7 +12,8 @@ import {
 import { HxSettingsRegistry, HxSettingsView } from "@gravionlabs/helix-app";
 import { KEY_VALUE_STORE } from "../../core/storage";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
-import { TraceExport } from "../traces/trace-export";
+import { TraceExportSettings } from "../traces/trace-export-settings";
+import { KeyValueEditor } from "../../ui/key-value-editor/key-value-editor";
 import { BackupPreview } from "./backup-preview";
 import { BackupSettings } from "./backup-settings";
 import { RetentionSettings } from "./retention-settings";
@@ -25,12 +26,12 @@ import {
 } from "./settings-pages";
 
 /**
- * The settings tab: Helix's settings view with the shared pages and the app's own. The app's content that has
- * no page of its own yet (OpenTelemetry export) is the `legacy` page.
+ * The settings tab: Helix's settings view with the shared pages and the app's own. The `legacy` page is empty
+ * and goes with #346.
  */
 @Component({
   selector: "app-settings-page",
-  imports: [HxSettingsView, TraceExport, BackupPreview],
+  imports: [HxSettingsView, KeyValueEditor, BackupPreview],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./settings-page.html",
   styleUrl: "./settings-page.css",
@@ -44,7 +45,10 @@ export class SettingsPage implements OnInit, AfterViewInit {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly retention = inject(RetentionSettings);
   private readonly backup = inject(BackupSettings);
+  protected readonly traceExport = inject(TraceExportSettings);
   private readonly backupPreview = viewChild.required<TemplateRef<unknown>>("backupPreview");
+  private readonly traceExportHeaders =
+    viewChild.required<TemplateRef<unknown>>("traceExportHeaders");
   private readonly legacy = viewChild.required<TemplateRef<unknown>>("legacy");
 
   protected readonly page = signal(loadSettingsPage(this.store));
@@ -57,6 +61,7 @@ export class SettingsPage implements OnInit, AfterViewInit {
 
   ngOnInit(): void {
     this.retention.load();
+    void this.traceExport.load();
   }
 
   ngAfterViewInit(): void {
@@ -66,6 +71,8 @@ export class SettingsPage implements OnInit, AfterViewInit {
         retention: this.retention,
         backup: this.backup,
         backupPreview: this.backupPreview(),
+        traceExport: this.traceExport,
+        traceExportHeaders: this.traceExportHeaders(),
         hasEmptyNumberField: () =>
           [...this.host.nativeElement.querySelectorAll<HTMLInputElement>("hx-input-number input")]
             .map((input) => input.value.trim())

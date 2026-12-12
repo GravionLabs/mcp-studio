@@ -5,21 +5,12 @@
   overflow: hidden;
 }
 
-/* The content of the `legacy` item, which Helix places in the control column of a field. */
-.legacy {
-  display: flex;
-  flex-direction: column;
+/* The header editor of the OpenTelemetry page; a fieldset so that it disables all its controls at once. */
+.headers {
   align-self: stretch;
-  gap: 20px;
+  min-width: 0;
   max-width: 640px;
-}
-
-h3 {
   margin: 0;
-}
-
-.group {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  padding: 0;
+  border: 0;
 }

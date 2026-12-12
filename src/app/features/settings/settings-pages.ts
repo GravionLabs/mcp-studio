@@ -1,6 +1,7 @@
 import type { TemplateRef } from "@angular/core";
 import type { HxSettingsRegistry } from "@gravionlabs/helix-app";
 import type { KeyValueStore } from "../../core/storage";
+import type { TraceExportSettings } from "../traces/trace-export-settings";
 import type { BackupSettings } from "./backup-settings";
 import type { RetentionSettings } from "./retention-settings";
 
@@ -9,6 +10,7 @@ export const SETTINGS_GROUP_INTEGRATIONS = "integrations";
 export const SETTINGS_PAGE_HISTORY = "history";
 export const SETTINGS_PAGE_STORAGE = "storage";
 export const SETTINGS_PAGE_BACKUP = "backup";
+export const SETTINGS_PAGE_OPENTELEMETRY = "opentelemetry";
 /** Holds the settings that have no page of their own yet (removed with #346). */
 export const SETTINGS_PAGE_LEGACY = "legacy";
 
@@ -25,6 +27,10 @@ export interface StudioSettingsDeps {
   backup: BackupSettings;
   /** The import preview on the Backup page. */
   backupPreview: TemplateRef<unknown>;
+  /** The state of the OpenTelemetry page. */
+  traceExport: TraceExportSettings;
+  /** The header editor on the OpenTelemetry page; gets the item as `$implicit`. */
+  traceExportHeaders: TemplateRef<unknown>;
   /** Whether a number field on the shown page is empty, which the items are not told. */
   hasEmptyNumberField: () => boolean;
 }
@@ -37,7 +43,8 @@ export function registerStudioSettings(
   registry: HxSettingsRegistry,
   deps: StudioSettingsDeps,
 ): () => void {
-  const { retention, backup } = deps;
+  const { retention, backup, traceExport } = deps;
+  const exportLocked = () => !traceExport.loaded() || traceExport.busy();
   const unregister = [
     registry.registerGroup({ id: SETTINGS_GROUP_DATA, title: "Data", order: 100 }),
     registry.registerGroup({ id: SETTINGS_GROUP_INTEGRATIONS, title: "Integrations", order: 200 }),
@@ -149,6 +156,72 @@ export function registerStudioSettings(
       ],
     }),
     registry.registerPage({
+      id: SETTINGS_PAGE_OPENTELEMETRY,
+      group: SETTINGS_GROUP_INTEGRATIONS,
+      title: "OpenTelemetry",
+      order: 10,
+      sections: () => [
+        {
+          id: "export",
+          title: "Export",
+          description:
+            "Send spans to an OpenTelemetry collector or backend such as Jaeger, Tempo, or Langfuse (OTLP " +
+            "over HTTP, JSON). Only names, timing, status, and estimated token counts are sent, never " +
+            "arguments or results. Off by default; turning it on sends only spans recorded afterwards.",
+          form: { dirty: traceExport.dirty, save: () => traceExport.save() },
+          items: [
+            {
+              id: "enabled",
+              kind: "toggle",
+              label: "Export spans",
+              get: traceExport.enabled,
+              set: (value) => traceExport.setEnabled(value),
+              disabled: exportLocked,
+            },
+            {
+              id: "endpoint",
+              kind: "text",
+              label: "Endpoint",
+              placeholder: "http://localhost:4318",
+              get: traceExport.endpoint,
+              set: (value) => traceExport.setEndpoint(value),
+              disabled: exportLocked,
+            },
+            {
+              id: "headers",
+              kind: "custom",
+              label: "Headers",
+              description:
+                "For example an API key. Secret values are kept in the OS keyring, never in the database.",
+              keywords: ["header", "API key", "secret"],
+              template: deps.traceExportHeaders,
+              disabled: exportLocked,
+            },
+          ],
+        },
+        {
+          id: "status",
+          title: "Status",
+          items: [
+            {
+              id: "status",
+              kind: "readonly",
+              label: "Last export",
+              value: traceExport.summary,
+            },
+            {
+              id: "export-now",
+              kind: "action",
+              label: "Send the recorded spans now",
+              buttonLabel: "Export now",
+              run: () => traceExport.exportNow(),
+              disabled: () => traceExport.busy() || !traceExport.exporting(),
+            },
+          ],
+        },
+      ],
+    }),
+    registry.registerPage({
       id: SETTINGS_PAGE_LEGACY,
       group: SETTINGS_GROUP_DATA,
       title: "Export",
@@ -160,7 +233,7 @@ export function registerStudioSettings(
               id: "legacy",
               kind: "custom",
               label: "Export",
-              keywords: ["export", "OpenTelemetry"],
+              keywords: ["export"],
               template: deps.legacy,
             },
           ],

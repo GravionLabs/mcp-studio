@@ -4,11 +4,15 @@
   <app-backup-preview />
 </ng-template>
 
-<ng-template #legacy>
-  <div class="legacy">
-    <div class="group">
-      <h3>OpenTelemetry export</h3>
-      <app-trace-export />
-    </div>
-  </div>
+<ng-template #traceExportHeaders let-item>
+  <fieldset class="headers" [disabled]="item.disabled?.()">
+    <app-key-value-editor
+      [rows]="traceExport.rows()"
+      keyPlaceholder="header name"
+      (rowsChange)="traceExport.setRows($event)"
+    />
+  </fieldset>
 </ng-template>
+
+<!-- Empty since the OpenTelemetry export has its own page; the page goes with #346. -->
+<ng-template #legacy />

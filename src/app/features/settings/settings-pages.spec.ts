@@ -8,11 +8,12 @@ import {
   hxFilterSettings,
 } from "@gravionlabs/helix-app";
 import { describe, expect, it, vi } from "vitest";
-import type { RetentionPolicy } from "../../core/bindings";
+import type { ExportConfig, RetentionPolicy } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { memoryStore } from "../../core/storage";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
+import { TraceExportSettings } from "../traces/trace-export-settings";
 import type { BackupSettings } from "./backup-settings";
 import { RetentionSettings } from "./retention-settings";
 import {
@@ -21,6 +22,7 @@ import {
   SETTINGS_GROUP_INTEGRATIONS,
   SETTINGS_PAGE_HISTORY,
   SETTINGS_PAGE_LEGACY,
+  SETTINGS_PAGE_OPENTELEMETRY,
   SETTINGS_PAGE_STORAGE,
   SETTINGS_PAGE_STORAGE_KEY,
   loadCollapsedGroups,
@@ -34,13 +36,45 @@ const legacy = {} as TemplateRef<unknown>;
 const hasEmptyNumberField = () => false;
 const backupPreview = {} as TemplateRef<unknown>;
 const backup = { busy: () => false } as unknown as BackupSettings;
+const traceExportHeaders = {} as TemplateRef<unknown>;
 const deps = {
   legacy,
   retention: newRetention().retention,
   backup,
   backupPreview,
+  traceExport: newTraceExport().traceExport,
+  traceExportHeaders,
   hasEmptyNumberField,
 };
+
+function newTraceExport() {
+  const ipc = {
+    traceExportConfig: vi.fn(() =>
+      Promise.resolve<ExportConfig>({
+        enabled: true,
+        endpoint: "http://localhost:4318",
+        headers: {},
+      }),
+    ),
+    traceExportStatus: vi.fn(() =>
+      Promise.resolve({ lastAttemptAt: null, lastSuccessAt: null, lastError: null, exported: 0 }),
+    ),
+    traceExportSetConfig: vi.fn((config: ExportConfig) => Promise.resolve(config)),
+    secretSet: vi.fn(() => Promise.resolve()),
+    traceExportNow: vi.fn(() =>
+      Promise.resolve({ lastAttemptAt: 1, lastSuccessAt: 1, lastError: null, exported: 2 }),
+    ),
+  };
+  const toasts = { success: vi.fn(), fail: vi.fn() };
+  const traceExport = Injector.create({
+    providers: [
+      { provide: TraceExportSettings },
+      { provide: TauriIpcService, useValue: ipc },
+      { provide: ToastService, useValue: toasts },
+    ],
+  }).get(TraceExportSettings);
+  return { traceExport, ipc, toasts };
+}
 
 function newRetention(confirmed = true) {
   const ipc = {
@@ -100,7 +134,7 @@ describe("registerStudioSettings", () => {
     const items = page?.sections().flatMap((section) => section.items);
     expect(items).toHaveLength(1);
     expect(items?.[0]).toMatchObject({ kind: "custom", template: legacy });
-    expect(items?.[0]?.keywords).toEqual(["export", "OpenTelemetry"]);
+    expect(items?.[0]?.keywords).toEqual(["export"]);
   });
 
   it("removes its groups and pages again, and can register them a second time", () => {
@@ -130,10 +164,10 @@ async function openSettings(options: { confirmed?: boolean } = {}) {
   return Object.assign(fakes, { registry });
 }
 
-function section(registry: HxSettingsRegistry, page: string): HxSettingsSection {
-  const [first] = registry.resolve(page)?.sections() ?? [];
-  if (!first) throw new Error(`no section on ${page}`);
-  return first;
+function section(registry: HxSettingsRegistry, page: string, index = 0): HxSettingsSection {
+  const found = registry.resolve(page)?.sections()[index];
+  if (!found) throw new Error(`no section ${index} on ${page}`);
+  return found;
 }
 
 function item<K extends HxSettingItem["kind"]>(
@@ -142,7 +176,8 @@ function item<K extends HxSettingItem["kind"]>(
   id: string,
   kind: K,
 ): Extract<HxSettingItem, { kind: K }> {
-  const found = section(registry, page).items.find((i) => i.id === id);
+  const sections = registry.resolve(page)?.sections() ?? [];
+  const found = sections.flatMap((s) => s.items).find((i) => i.id === id);
   if (found?.kind !== kind) throw new Error(`no ${kind} item ${id}`);
   return found as Extract<HxSettingItem, { kind: K }>;
 }
@@ -305,11 +340,113 @@ describe("Storage page", () => {
   });
 });
 
+describe("OpenTelemetry page", () => {
+  async function openOpenTelemetry() {
+    const fakes = newTraceExport();
+    const registry = newRegistry();
+    registerStudioSettings(registry, { ...deps, traceExport: fakes.traceExport });
+    await fakes.traceExport.load();
+    return Object.assign(fakes, { registry });
+  }
+  const page = SETTINGS_PAGE_OPENTELEMETRY;
+  const exportForm = (registry: HxSettingsRegistry) => {
+    const found = section(registry, page).form;
+    if (!found) throw new Error("no form");
+    return found;
+  };
+
+  it("is a page of the integrations group with an Export form and a Status section", () => {
+    const registry = newRegistry();
+    registerStudioSettings(registry, deps);
+
+    const integrations = registry.groups().find((g) => g.id === SETTINGS_GROUP_INTEGRATIONS);
+    expect(integrations?.pages.map((p) => p.title)).toEqual(["OpenTelemetry"]);
+    const sections = registry.resolve(page)?.sections() ?? [];
+    expect(sections.map((s) => s.title)).toEqual(["Export", "Status"]);
+    expect(sections[0]?.description).toContain("OpenTelemetry collector");
+    expect(sections[0]?.items.map((i) => [i.kind, i.label])).toEqual([
+      ["toggle", "Export spans"],
+      ["text", "Endpoint"],
+      ["custom", "Headers"],
+    ]);
+    expect(item(registry, page, "endpoint", "text").placeholder).toBe("http://localhost:4318");
+    expect(item(registry, page, "headers", "custom")).toMatchObject({
+      template: traceExportHeaders,
+      keywords: ["header", "API key", "secret"],
+    });
+    expect(sections[1]?.items.map((i) => i.kind)).toEqual(["readonly", "action"]);
+  });
+
+  it("is locked until the config is loaded", () => {
+    const { traceExport } = newTraceExport();
+    const registry = newRegistry();
+    registerStudioSettings(registry, { ...deps, traceExport });
+
+    expect(item(registry, page, "enabled", "toggle").disabled?.()).toBe(true);
+    expect(item(registry, page, "headers", "custom").disabled?.()).toBe(true);
+    expect(exportForm(registry).dirty()).toBe(false);
+  });
+
+  it("only stages changes until Save", async () => {
+    const { registry, ipc, toasts } = await openOpenTelemetry();
+    expect(exportForm(registry).dirty()).toBe(false);
+
+    await item(registry, page, "enabled", "toggle").set(false);
+    await item(registry, page, "endpoint", "text").set("http://collector:4318");
+
+    expect(item(registry, page, "enabled", "toggle").get()).toBe(false);
+    expect(item(registry, page, "endpoint", "text").get()).toBe("http://collector:4318");
+    expect(exportForm(registry).dirty()).toBe(true);
+    expect(ipc.traceExportSetConfig).not.toHaveBeenCalled();
+
+    await exportForm(registry).save();
+
+    expect(ipc.traceExportSetConfig).toHaveBeenCalledExactlyOnceWith({
+      enabled: false,
+      endpoint: "http://collector:4318",
+      headers: {},
+    });
+    expect(toasts.success).toHaveBeenCalledWith("Export is off");
+    expect(exportForm(registry).dirty()).toBe(false);
+  });
+
+  it("throws a failed save into the section and keeps the staged value", async () => {
+    const { registry, ipc } = await openOpenTelemetry();
+    ipc.traceExportSetConfig.mockRejectedValue("disk full");
+
+    await item(registry, page, "endpoint", "text").set("http://collector:4318");
+
+    await expect(async () => exportForm(registry).save()).rejects.toThrow(
+      "Could not save the export settings: disk full",
+    );
+    expect(item(registry, page, "endpoint", "text").get()).toBe("http://collector:4318");
+  });
+
+  it("shows the status and exports now only while the export is on", async () => {
+    const { registry, traceExport, ipc } = await openOpenTelemetry();
+    const now = item(registry, page, "export-now", "action");
+    const status = item(registry, page, "status", "readonly");
+
+    expect(now.disabled?.()).toBe(false);
+    await now.run();
+    expect(ipc.traceExportNow).toHaveBeenCalledOnce();
+    expect(status.value()).toContain("Sent 2 spans");
+
+    traceExport.setEnabled(false);
+    await traceExport.save();
+    expect(now.disabled?.()).toBe(true);
+    expect(status.value()).toBe("Export is off. Nothing leaves this computer.");
+  });
+});
+
 describe("settings search", () => {
   it.each([
     ["retention", SETTINGS_PAGE_HISTORY],
     ["days", SETTINGS_PAGE_HISTORY],
     ["delete", SETTINGS_PAGE_STORAGE],
+    ["OpenTelemetry", SETTINGS_PAGE_OPENTELEMETRY],
+    ["API key", SETTINGS_PAGE_OPENTELEMETRY],
+    ["endpoint", SETTINGS_PAGE_OPENTELEMETRY],
   ])("finds %j", (query, page) => {
     const registry = newRegistry();
     registerStudioSettings(registry, deps);
