@@ -1,12 +1,14 @@
 import type { TemplateRef } from "@angular/core";
 import type { HxSettingsRegistry } from "@gravionlabs/helix-app";
 import type { KeyValueStore } from "../../core/storage";
+import type { BackupSettings } from "./backup-settings";
 import type { RetentionSettings } from "./retention-settings";
 
 export const SETTINGS_GROUP_DATA = "data";
 export const SETTINGS_GROUP_INTEGRATIONS = "integrations";
 export const SETTINGS_PAGE_HISTORY = "history";
 export const SETTINGS_PAGE_STORAGE = "storage";
+export const SETTINGS_PAGE_BACKUP = "backup";
 /** Holds the settings that have no page of their own yet (removed with #346). */
 export const SETTINGS_PAGE_LEGACY = "legacy";
 
@@ -19,6 +21,10 @@ export interface StudioSettingsDeps {
   legacy: TemplateRef<unknown>;
   /** The state of the History and Storage pages. */
   retention: RetentionSettings;
+  /** The state of the Backup page. */
+  backup: BackupSettings;
+  /** The import preview on the Backup page. */
+  backupPreview: TemplateRef<unknown>;
   /** Whether a number field on the shown page is empty, which the items are not told. */
   hasEmptyNumberField: () => boolean;
 }
@@ -31,7 +37,7 @@ export function registerStudioSettings(
   registry: HxSettingsRegistry,
   deps: StudioSettingsDeps,
 ): () => void {
-  const { retention } = deps;
+  const { retention, backup } = deps;
   const unregister = [
     registry.registerGroup({ id: SETTINGS_GROUP_DATA, title: "Data", order: 100 }),
     registry.registerGroup({ id: SETTINGS_GROUP_INTEGRATIONS, title: "Integrations", order: 200 }),
@@ -101,9 +107,51 @@ export function registerStudioSettings(
       ],
     }),
     registry.registerPage({
+      id: SETTINGS_PAGE_BACKUP,
+      group: SETTINGS_GROUP_DATA,
+      title: "Backup",
+      order: 30,
+      sections: () => [
+        {
+          id: "workspace",
+          title: "Workspace",
+          description:
+            "Saves servers, environments, collections, flows, test suites and prices to one file, for " +
+            "example to move to another computer. The file names the secrets they use but holds none " +
+            "of their values. History is not included.",
+          items: [
+            {
+              id: "save-workspace",
+              kind: "action",
+              label: "Save workspace",
+              buttonLabel: "Save workspace…",
+              run: () => backup.exportWorkspace(),
+              disabled: backup.busy,
+            },
+            {
+              id: "import-workspace",
+              kind: "action",
+              label: "Import workspace",
+              buttonLabel: "Import workspace…",
+              run: () => backup.chooseImport(),
+              disabled: backup.busy,
+            },
+            {
+              id: "import-preview",
+              kind: "custom",
+              // No label: the item shows nothing while no import is pending.
+              label: "",
+              keywords: ["import", "preview", "secrets"],
+              template: deps.backupPreview,
+            },
+          ],
+        },
+      ],
+    }),
+    registry.registerPage({
       id: SETTINGS_PAGE_LEGACY,
       group: SETTINGS_GROUP_DATA,
-      title: "Backup & export",
+      title: "Export",
       sections: () => [
         {
           id: "legacy",
@@ -111,8 +159,8 @@ export function registerStudioSettings(
             {
               id: "legacy",
               kind: "custom",
-              label: "Backup & export",
-              keywords: ["backup", "import", "export", "OpenTelemetry"],
+              label: "Export",
+              keywords: ["export", "OpenTelemetry"],
               template: deps.legacy,
             },
           ],

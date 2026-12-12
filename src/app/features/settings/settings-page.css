@@ -14,9 +14,7 @@
   max-width: 640px;
 }
 
-h2,
-h3,
-p {
+h3 {
   margin: 0;
 }
 
@@ -24,22 +22,4 @@ p {
   display: flex;
   flex-direction: column;
   gap: 8px;
-}
-
-.actions {
-  display: flex;
-  gap: 8px;
-}
-
-.preview {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-
-  ul {
-    margin: 0;
-  }
 }
