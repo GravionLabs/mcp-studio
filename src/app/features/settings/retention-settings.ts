@@ -61,12 +61,17 @@ export class RetentionSettings {
     this.staged.update((staged) => ({ ...staged, [limit]: value }));
   }
 
-  /** Throws the reasons when the staged limits are invalid, which the settings section shows. */
-  async save(): Promise<void> {
+  /**
+   * Throws the reasons when the limits are invalid, which the settings section shows. `emptyField` says that
+   * a limit field is empty: the number field reports no value then, so the staged one is what was left
+   * while the user deleted the text, and must not be saved.
+   */
+  async save(emptyField = false): Promise<void> {
     if (!this.loaded() || this.running()) return;
+    const limit = (name: Limit) => (emptyField ? "" : String(this.value(name)));
     const { policy, problems } = parseRetention({
-      maxAgeDays: String(this.value("maxAgeDays")),
-      maxMessages: String(this.value("maxMessages")),
+      maxAgeDays: limit("maxAgeDays"),
+      maxMessages: limit("maxMessages"),
     });
     if (!policy) throw new Error(problems.join(" "));
     this.running.set(true);

@@ -3,6 +3,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   DestroyRef,
+  ElementRef,
   effect,
   inject,
   signal,
@@ -60,6 +61,7 @@ export class SettingsPage implements OnInit, AfterViewInit {
   private readonly registry = inject(HxSettingsRegistry);
   private readonly store = inject(KEY_VALUE_STORE);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly retention = inject(RetentionSettings);
   private readonly legacy = viewChild.required<TemplateRef<unknown>>("legacy");
 
@@ -90,6 +92,10 @@ export class SettingsPage implements OnInit, AfterViewInit {
       registerStudioSettings(this.registry, {
         legacy: this.legacy(),
         retention: this.retention,
+        hasEmptyNumberField: () =>
+          [...this.host.nativeElement.querySelectorAll<HTMLInputElement>("hx-input-number input")]
+            .map((input) => input.value.trim())
+            .includes(""),
       }),
     );
   }

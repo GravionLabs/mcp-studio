@@ -19,6 +19,8 @@ export interface StudioSettingsDeps {
   legacy: TemplateRef<unknown>;
   /** The state of the History and Storage pages. */
   retention: RetentionSettings;
+  /** Whether a number field on the shown page is empty, which the items are not told. */
+  hasEmptyNumberField: () => boolean;
 }
 
 /**
@@ -48,7 +50,7 @@ export function registerStudioSettings(
             "you save them.",
           // No `min` or `max` on the items: the number field would move a typed 0 to 1, and Save would
           // then delete nearly all history. `save` rejects out-of-range values instead.
-          form: { dirty: retention.dirty, save: () => retention.save() },
+          form: { dirty: retention.dirty, save: () => retention.save(deps.hasEmptyNumberField()) },
           items: [
             {
               id: "max-age-days",

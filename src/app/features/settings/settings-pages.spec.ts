@@ -30,7 +30,8 @@ import {
 } from "./settings-pages";
 
 const legacy = {} as TemplateRef<unknown>;
-const deps = { legacy, retention: newRetention().retention };
+const hasEmptyNumberField = () => false;
+const deps = { legacy, retention: newRetention().retention, hasEmptyNumberField };
 
 function newRetention(confirmed = true) {
   const ipc = {
@@ -108,12 +109,16 @@ describe("registerStudioSettings", () => {
 
 /** Registers the pages over fresh fakes and loads them, as opening the settings tab does. */
 async function openSettings(options: { confirmed?: boolean } = {}) {
-  const fakes = newRetention(options.confirmed);
+  const fakes = { ...newRetention(options.confirmed), emptyField: false };
   const registry = newRegistry();
-  registerStudioSettings(registry, { legacy, retention: fakes.retention });
+  registerStudioSettings(registry, {
+    legacy,
+    retention: fakes.retention,
+    hasEmptyNumberField: () => fakes.emptyField,
+  });
   fakes.retention.load();
   await vi.waitFor(() => expect(fakes.retention.storageText()).not.toBe("Loading…"));
-  return { ...fakes, registry };
+  return Object.assign(fakes, { registry });
 }
 
 function section(registry: HxSettingsRegistry, page: string): HxSettingsSection {
@@ -209,6 +214,19 @@ describe("History page", () => {
     expect(ipc.retentionSet).not.toHaveBeenCalled();
   });
 
+  it("does not save while a field is empty", async () => {
+    const opened = await openSettings();
+
+    // Deleting "30" key by key stages 3; the empty field itself is never reported.
+    await days(opened.registry).set(3);
+    opened.emptyField = true;
+
+    await expect(async () => form(opened.registry).save()).rejects.toThrow(
+      "Keep history for 1 to 3650 days.",
+    );
+    expect(opened.ipc.retentionSet).not.toHaveBeenCalled();
+  });
+
   it("keeps the staged value when saving fails", async () => {
     const { registry, ipc, toasts } = await openSettings();
     ipc.retentionSet.mockRejectedValue("locked");
@@ -225,7 +243,7 @@ describe("History page", () => {
     const { retention, ipc, toasts } = newRetention();
     ipc.retentionGet.mockRejectedValue("broken");
     const registry = newRegistry();
-    registerStudioSettings(registry, { legacy, retention });
+    registerStudioSettings(registry, { legacy, retention, hasEmptyNumberField });
 
     retention.load();
     await vi.waitFor(() =>
@@ -246,7 +264,7 @@ describe("Storage page", () => {
 
   it("shows the size, or that it is loading", async () => {
     const registry = newRegistry();
-    registerStudioSettings(registry, { legacy, retention: newRetention().retention });
+    registerStudioSettings(registry, { ...deps, retention: newRetention().retention });
     expect(item(registry, SETTINGS_PAGE_STORAGE, "size", "readonly").value()).toBe("Loading…");
 
     const opened = await openSettings();
