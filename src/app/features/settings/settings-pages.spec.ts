@@ -21,7 +21,6 @@ import {
   SETTINGS_GROUP_DATA,
   SETTINGS_GROUP_INTEGRATIONS,
   SETTINGS_PAGE_HISTORY,
-  SETTINGS_PAGE_LEGACY,
   SETTINGS_PAGE_OPENTELEMETRY,
   SETTINGS_PAGE_STORAGE,
   SETTINGS_PAGE_STORAGE_KEY,
@@ -32,13 +31,11 @@ import {
   saveSettingsPage,
 } from "./settings-pages";
 
-const legacy = {} as TemplateRef<unknown>;
 const hasEmptyNumberField = () => false;
 const backupPreview = {} as TemplateRef<unknown>;
 const backup = { busy: () => false } as unknown as BackupSettings;
 const traceExportHeaders = {} as TemplateRef<unknown>;
 const deps = {
-  legacy,
   retention: newRetention().retention,
   backup,
   backupPreview,
@@ -124,17 +121,16 @@ describe("registerStudioSettings", () => {
     ]);
   });
 
-  it("puts the legacy page with its custom item into the data group", () => {
+  it("opens History for a stored legacy page id", () => {
     const registry = newRegistry();
 
     registerStudioSettings(registry, deps);
 
-    const page = registry.resolve(SETTINGS_PAGE_LEGACY);
-    expect(page).toMatchObject({ id: SETTINGS_PAGE_LEGACY, group: SETTINGS_GROUP_DATA });
-    const items = page?.sections().flatMap((section) => section.items);
-    expect(items).toHaveLength(1);
-    expect(items?.[0]).toMatchObject({ kind: "custom", template: legacy });
-    expect(items?.[0]?.keywords).toEqual(["export"]);
+    expect(registry.resolve("legacy")).toMatchObject({
+      id: SETTINGS_PAGE_HISTORY,
+      group: SETTINGS_GROUP_DATA,
+    });
+    expect(groupIds(registry)).not.toContain("legacy");
   });
 
   it("removes its groups and pages again, and can register them a second time", () => {
@@ -143,10 +139,10 @@ describe("registerStudioSettings", () => {
     registerStudioSettings(registry, deps)();
 
     expect(groupIds(registry)).toEqual([HX_SETTINGS_GROUP_APPEARANCE, HX_SETTINGS_GROUP_GENERAL]);
-    expect(registry.resolve(SETTINGS_PAGE_LEGACY)).toBeUndefined();
+    expect(registry.resolve(SETTINGS_PAGE_STORAGE)).toBeUndefined();
 
     registerStudioSettings(registry, deps);
-    expect(registry.resolve(SETTINGS_PAGE_LEGACY)?.id).toBe(SETTINGS_PAGE_LEGACY);
+    expect(registry.resolve(SETTINGS_PAGE_STORAGE)?.id).toBe(SETTINGS_PAGE_STORAGE);
   });
 });
 
@@ -199,7 +195,7 @@ describe("History page", () => {
 
     const data = registry.groups().find((g) => g.id === SETTINGS_GROUP_DATA);
 
-    expect(data?.pages.map((p) => p.title)).toEqual(["History", "Storage", "Backup", "Export"]);
+    expect(data?.pages.map((p) => p.title)).toEqual(["History", "Storage", "Backup"]);
   });
 
   it("shows the stored limits and has nothing to save", async () => {
@@ -462,10 +458,10 @@ describe("settings page persistence", () => {
     const store = memoryStore();
     expect(loadSettingsPage(store)).toBe("");
 
-    saveSettingsPage(store, SETTINGS_PAGE_LEGACY);
+    saveSettingsPage(store, SETTINGS_PAGE_STORAGE);
 
-    expect(store.get(SETTINGS_PAGE_STORAGE_KEY)).toBe(SETTINGS_PAGE_LEGACY);
-    expect(loadSettingsPage(store)).toBe(SETTINGS_PAGE_LEGACY);
+    expect(store.get(SETTINGS_PAGE_STORAGE_KEY)).toBe(SETTINGS_PAGE_STORAGE);
+    expect(loadSettingsPage(store)).toBe(SETTINGS_PAGE_STORAGE);
   });
 
   it("leaves an unknown stored page to the registry, which shows its first page", () => {
