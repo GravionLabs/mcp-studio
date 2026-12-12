@@ -22,6 +22,7 @@
   },
   "private": true,
   "dependencies": {
+    "@angular/cdk": "^22.3.2",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
@@ -39,6 +40,8 @@
     "@foblex/mediator": "^1.1.3",
     "@foblex/platform": "^1.0.4",
     "@foblex/utils": "^1.1.1",
+    "@gravionlabs/helix-app": "23.1.2",
+    "@gravionlabs/helix-ui": "23.1.2",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.12.0",
     "@tauri-apps/plugin-dialog": "^2.8.0",
