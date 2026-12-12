@@ -1,10 +1,20 @@
-import type { OnInit } from "@angular/core";
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
+import type { AfterViewInit, OnInit, TemplateRef } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  signal,
+  viewChild,
+} from "@angular/core";
+import { HxSettingsRegistry, HxSettingsView } from "@gravionlabs/helix-app";
 import type { StorageInfo, WorkspaceChanges } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
+import { KEY_VALUE_STORE } from "../../core/storage";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
-import { ThemeService } from "../../core/theme.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
 import { TraceExport } from "../traces/trace-export";
@@ -19,6 +29,13 @@ import {
   tablesWithRows,
   toRetentionForm,
 } from "./settings.model";
+import {
+  loadCollapsedGroups,
+  loadSettingsPage,
+  registerStudioSettings,
+  saveCollapsedGroups,
+  saveSettingsPage,
+} from "./settings-pages";
 
 /** A workspace file that was read and is waiting for the user to confirm the import. */
 interface PendingImport {
@@ -26,22 +43,30 @@ interface PendingImport {
   changes: WorkspaceChanges;
 }
 
-/** Retention of the recorded history, the theme, and the optional OpenTelemetry export. */
+/**
+ * The settings tab: Helix's settings view with the shared pages and the app's own. The app's content that has
+ * no page of its own yet (history retention, storage, backup, OpenTelemetry export) is the `legacy` page.
+ */
 @Component({
   selector: "app-settings-page",
-  imports: [TraceExport],
+  imports: [HxSettingsView, TraceExport],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./settings-page.html",
   styleUrl: "./settings-page.css",
 })
-export class SettingsPage implements OnInit {
-  protected readonly theme = inject(ThemeService);
+export class SettingsPage implements OnInit, AfterViewInit {
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
   private readonly dialogs = inject(DialogService);
   private readonly files = inject(FileDialogService);
   private readonly tabs = inject(WorkspaceTabsService);
+  private readonly registry = inject(HxSettingsRegistry);
+  private readonly store = inject(KEY_VALUE_STORE);
+  private readonly destroyRef = inject(DestroyRef);
+  private readonly legacy = viewChild.required<TemplateRef<unknown>>("legacy");
 
+  protected readonly page = signal(loadSettingsPage(this.store));
+  protected readonly collapsed = signal(loadCollapsedGroups(this.store));
   protected readonly form = signal<RetentionForm>({ maxAgeDays: "30", maxMessages: "100000" });
   protected readonly storage = signal<StorageInfo | null>(null);
   protected readonly busy = signal(false);
@@ -63,6 +88,8 @@ export class SettingsPage implements OnInit {
 
   constructor() {
     this.tabs.open({ id: "settings", title: "Settings", route: "/settings" });
+    effect(() => saveSettingsPage(this.store, this.page()));
+    effect(() => saveCollapsedGroups(this.store, this.collapsed()));
   }
 
   ngOnInit(): void {
@@ -71,6 +98,10 @@ export class SettingsPage implements OnInit {
       (error: unknown) => this.toasts.fail("Could not load the retention settings", error),
     );
     void this.refreshStorage();
+  }
+
+  ngAfterViewInit(): void {
+    this.destroyRef.onDestroy(registerStudioSettings(this.registry, { legacy: this.legacy() }));
   }
 
   protected text(event: Event): string {
