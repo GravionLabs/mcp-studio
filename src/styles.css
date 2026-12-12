@@ -48,15 +48,17 @@ body {
   color: var(--text);
 }
 
-button,
-input,
-select,
-textarea {
+/* Helix controls carry an `hx-` class and style themselves, so the element rules skip them; `:where()` keeps
+   the specificity of a bare element (#341). */
+button:where(:not([class*="hx-"])),
+input:where(:not([class*="hx-"])),
+select:where(:not([class*="hx-"])),
+textarea:where(:not([class*="hx-"])) {
   font: inherit;
   color: inherit;
 }
 
-button {
+button:where(:not([class*="hx-"])) {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -88,18 +90,18 @@ button {
   }
 }
 
-input,
-select,
-textarea {
+input:where(:not([class*="hx-"])),
+select:where(:not([class*="hx-"])),
+textarea:where(:not([class*="hx-"])) {
   background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 4px 8px;
 }
 
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
+input:where(:not([class*="hx-"])):focus-visible,
+select:where(:not([class*="hx-"])):focus-visible,
+textarea:where(:not([class*="hx-"])):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
