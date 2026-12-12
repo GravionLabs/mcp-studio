@@ -1,19 +1,26 @@
 import type { TemplateRef } from "@angular/core";
 import type { HxSettingsRegistry } from "@gravionlabs/helix-app";
 import type { KeyValueStore } from "../../core/storage";
+import type { RetentionSettings } from "./retention-settings";
 
 export const SETTINGS_GROUP_DATA = "data";
 export const SETTINGS_GROUP_INTEGRATIONS = "integrations";
+export const SETTINGS_PAGE_HISTORY = "history";
+export const SETTINGS_PAGE_STORAGE = "storage";
 /** Holds the settings that have no page of their own yet (removed with #346). */
 export const SETTINGS_PAGE_LEGACY = "legacy";
 
 export const SETTINGS_PAGE_STORAGE_KEY = "mcp-studio.settings.page";
 export const SETTINGS_COLLAPSED_STORAGE_KEY = "mcp-studio.settings.collapsed";
 
-/** What the app's pages render that only a component can provide. */
+/** What the app's pages need that only a component can provide. */
 export interface StudioSettingsDeps {
   /** The content of the `legacy` page. */
   legacy: TemplateRef<unknown>;
+  /** The state of the History and Storage pages. */
+  retention: RetentionSettings;
+  /** Whether a number field on the shown page is empty, which the items are not told. */
+  hasEmptyNumberField: () => boolean;
 }
 
 /**
@@ -24,13 +31,79 @@ export function registerStudioSettings(
   registry: HxSettingsRegistry,
   deps: StudioSettingsDeps,
 ): () => void {
+  const { retention } = deps;
   const unregister = [
     registry.registerGroup({ id: SETTINGS_GROUP_DATA, title: "Data", order: 100 }),
     registry.registerGroup({ id: SETTINGS_GROUP_INTEGRATIONS, title: "Integrations", order: 200 }),
     registry.registerPage({
+      id: SETTINGS_PAGE_HISTORY,
+      group: SETTINGS_GROUP_DATA,
+      title: "History",
+      order: 10,
+      sections: () => [
+        {
+          id: "retention",
+          title: "Retention",
+          description:
+            "Recorded messages and the tool call history are deleted when they are older than the age " +
+            "limit or beyond the message limit. The limits are applied when the app starts and when " +
+            "you save them.",
+          // No `min` or `max` on the items: the number field would move a typed 0 to 1, and Save would
+          // then delete nearly all history. `save` rejects out-of-range values instead.
+          form: { dirty: retention.dirty, save: () => retention.save(deps.hasEmptyNumberField()) },
+          items: [
+            {
+              id: "max-age-days",
+              kind: "number",
+              label: "Keep history for (days)",
+              get: () => retention.value("maxAgeDays"),
+              set: (value) => retention.stage("maxAgeDays", value),
+              disabled: () => !retention.loaded() || retention.busy(),
+            },
+            {
+              id: "max-messages",
+              kind: "number",
+              label: "Keep at most (messages)",
+              get: () => retention.value("maxMessages"),
+              set: (value) => retention.stage("maxMessages", value),
+              disabled: () => !retention.loaded() || retention.busy(),
+            },
+          ],
+        },
+      ],
+    }),
+    registry.registerPage({
+      id: SETTINGS_PAGE_STORAGE,
+      group: SETTINGS_GROUP_DATA,
+      title: "Storage",
+      order: 20,
+      sections: () => [
+        {
+          id: "storage",
+          items: [
+            {
+              id: "size",
+              kind: "readonly",
+              label: "Database",
+              value: retention.storageText,
+            },
+            {
+              id: "delete-history",
+              kind: "action",
+              label: "Delete history now",
+              buttonLabel: "Delete history",
+              severity: "danger",
+              run: () => retention.deleteHistory(),
+              disabled: retention.busy,
+            },
+          ],
+        },
+      ],
+    }),
+    registry.registerPage({
       id: SETTINGS_PAGE_LEGACY,
       group: SETTINGS_GROUP_DATA,
-      title: "History & data",
+      title: "Backup & export",
       sections: () => [
         {
           id: "legacy",
@@ -38,16 +111,8 @@ export function registerStudioSettings(
             {
               id: "legacy",
               kind: "custom",
-              label: "History & data",
-              keywords: [
-                "history",
-                "retention",
-                "storage",
-                "backup",
-                "import",
-                "export",
-                "OpenTelemetry",
-              ],
+              label: "Backup & export",
+              keywords: ["backup", "import", "export", "OpenTelemetry"],
               template: deps.legacy,
             },
           ],
