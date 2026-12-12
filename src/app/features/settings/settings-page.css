@@ -1,9 +1,17 @@
-.page {
+:host {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* The content of the `legacy` item, which Helix places in the control column of a field. */
+.legacy {
   display: flex;
   flex-direction: column;
+  align-self: stretch;
   gap: 20px;
   max-width: 640px;
-  padding: 20px;
 }
 
 h2,

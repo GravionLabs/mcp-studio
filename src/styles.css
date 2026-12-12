@@ -41,11 +41,22 @@ html,
 body {
   margin: 0;
   height: 100%;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* The app's text size is set on <body> only: the root size belongs to Helix, whose controls are sized in rem
+   and whose density and UI font size settings change it (#342). */
+body {
   font:
     13px/1.45 system-ui,
     sans-serif;
-  background: var(--bg);
-  color: var(--text);
+}
+
+/* A UI font size chosen on the Appearance page is written on <html>; the app's text follows it. The font family
+   needs no rule here: Helix's stylesheet brings its own. */
+html[style*="font-size"] body {
+  font-size: inherit;
 }
 
 /* Helix controls carry an `hx-` class and style themselves, so the element rules skip them; `:where()` keeps
