@@ -7,6 +7,7 @@ import type { WorkspaceChanges } from "../../core/bindings";
 import { FileDialogService } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
+import { TraceExportSettings } from "../traces/trace-export-settings";
 import { BackupSettings } from "./backup-settings";
 import type { RetentionSettings } from "./retention-settings";
 import {
@@ -41,6 +42,7 @@ function open() {
   const injector = Injector.create({
     providers: [
       { provide: BackupSettings },
+      { provide: TraceExportSettings },
       { provide: HxSettingsRegistry },
       { provide: TauriIpcService, useValue: ipc },
       { provide: FileDialogService, useValue: files },
@@ -54,6 +56,8 @@ function open() {
     retention: {} as RetentionSettings,
     backup,
     backupPreview: template,
+    traceExport: injector.get(TraceExportSettings),
+    traceExportHeaders: template,
     hasEmptyNumberField: () => false,
   });
   return { backup, registry, ipc, files, toasts };
