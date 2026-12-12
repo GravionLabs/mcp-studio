@@ -26,34 +26,6 @@ p {
   gap: 8px;
 }
 
-label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-
-  > span {
-    color: var(--text-muted);
-  }
-
-  &.inline {
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-  }
-}
-
-.number {
-  width: 140px;
-}
-
-.problems {
-  margin: 0;
-  padding: 8px 8px 8px 24px;
-  color: var(--danger);
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
-}
-
 .actions {
   display: flex;
   gap: 8px;
