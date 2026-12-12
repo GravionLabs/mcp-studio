@@ -6,7 +6,7 @@ import type {
   WorkspaceChanges,
 } from "../../core/bindings";
 
-export interface RetentionForm {
+interface RetentionForm {
   maxAgeDays: string;
   maxMessages: string;
 }
@@ -45,7 +45,7 @@ export function parseRetention(
   return { policy: { maxAgeDays, maxMessages }, problems: [] };
 }
 
-export function formatBytes(bytes: number | null): string {
+function formatBytes(bytes: number | null): string {
   if (bytes === null) return "unknown";
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB", "TB"];

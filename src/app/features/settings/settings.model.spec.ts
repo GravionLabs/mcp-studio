@@ -4,7 +4,6 @@ import {
   describeSecret,
   describeStorage,
   describeTable,
-  formatBytes,
   hasChanges,
   moreNames,
   parseRetention,
@@ -45,16 +44,6 @@ describe("parseRetention", () => {
       maxMessages: "500",
     });
     expect(toRetentionForm({})).toEqual({ maxAgeDays: "30", maxMessages: "100000" });
-  });
-});
-
-describe("formatBytes", () => {
-  it("picks a readable unit", () => {
-    expect(formatBytes(null)).toBe("unknown");
-    expect(formatBytes(512)).toBe("512 B");
-    expect(formatBytes(1536)).toBe("1.5 KB");
-    expect(formatBytes(20 * 1024 * 1024)).toBe("20 MB");
-    expect(formatBytes(3 * 1024 ** 3)).toBe("3.0 GB");
   });
 });
 
