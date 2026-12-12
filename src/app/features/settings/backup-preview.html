@@ -1,0 +1,68 @@
+@if (backup.pending(); as pending) {
+  <div class="preview" role="region" aria-label="Import preview">
+    @if (hasChanges(pending.changes)) {
+      <p>Importing adds and replaces the following. Nothing is deleted.</p>
+    } @else {
+      <hx-message severity="info">Everything in this file is already in your workspace.</hx-message>
+    }
+    @for (table of tablesWithRows(pending.changes); track table.label) {
+      <div>
+        <strong>{{ table.label }}</strong
+        >: {{ describeTable(table) }}
+        @if (table.replacedCount > 0) {
+          <div class="muted">
+            Replaced: {{ table.replaced.join(", ") }}
+            {{ moreNames(table.replacedCount, table.replaced.length) }}
+          </div>
+        }
+        @if (table.addedCount > 0) {
+          <div class="muted">
+            New: {{ table.added.join(", ") }}
+            {{ moreNames(table.addedCount, table.added.length) }}
+          </div>
+        }
+      </div>
+    }
+    @if (pending.changes.missingSecrets.length > 0) {
+      <p>These secrets are not on this computer and must be entered again after the import:</p>
+      <ul>
+        @for (secret of pending.changes.missingSecrets; track secret.name) {
+          <li>{{ describeSecret(secret) }}</li>
+        }
+      </ul>
+    }
+    <div class="actions">
+      <button
+        hx-button
+        size="small"
+        type="button"
+        [disabled]="backup.busy() || !hasChanges(pending.changes)"
+        (click)="backup.applyImport()"
+      >
+        Import
+      </button>
+      <button
+        hx-button
+        size="small"
+        type="button"
+        severity="secondary"
+        variant="outlined"
+        (click)="backup.cancelImport()"
+      >
+        Cancel
+      </button>
+    </div>
+  </div>
+}
+@if (backup.imported(); as done) {
+  @if (done.missingSecrets.length > 0) {
+    <hx-message severity="warn">
+      <p>Imported. Open these servers and environments and enter the missing secrets again:</p>
+      <ul>
+        @for (secret of done.missingSecrets; track secret.name) {
+          <li>{{ describeSecret(secret) }}</li>
+        }
+      </ul>
+    </hx-message>
+  }
+}

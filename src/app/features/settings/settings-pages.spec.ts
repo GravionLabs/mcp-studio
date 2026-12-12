@@ -13,6 +13,7 @@ import { DialogService } from "../../core/dialog.service";
 import { memoryStore } from "../../core/storage";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
+import type { BackupSettings } from "./backup-settings";
 import { RetentionSettings } from "./retention-settings";
 import {
   SETTINGS_COLLAPSED_STORAGE_KEY,
@@ -31,7 +32,15 @@ import {
 
 const legacy = {} as TemplateRef<unknown>;
 const hasEmptyNumberField = () => false;
-const deps = { legacy, retention: newRetention().retention, hasEmptyNumberField };
+const backupPreview = {} as TemplateRef<unknown>;
+const backup = { busy: () => false } as unknown as BackupSettings;
+const deps = {
+  legacy,
+  retention: newRetention().retention,
+  backup,
+  backupPreview,
+  hasEmptyNumberField,
+};
 
 function newRetention(confirmed = true) {
   const ipc = {
@@ -91,7 +100,7 @@ describe("registerStudioSettings", () => {
     const items = page?.sections().flatMap((section) => section.items);
     expect(items).toHaveLength(1);
     expect(items?.[0]).toMatchObject({ kind: "custom", template: legacy });
-    expect(items?.[0]?.keywords).toEqual(["backup", "import", "export", "OpenTelemetry"]);
+    expect(items?.[0]?.keywords).toEqual(["export", "OpenTelemetry"]);
   });
 
   it("removes its groups and pages again, and can register them a second time", () => {
@@ -112,7 +121,7 @@ async function openSettings(options: { confirmed?: boolean } = {}) {
   const fakes = { ...newRetention(options.confirmed), emptyField: false };
   const registry = newRegistry();
   registerStudioSettings(registry, {
-    legacy,
+    ...deps,
     retention: fakes.retention,
     hasEmptyNumberField: () => fakes.emptyField,
   });
@@ -155,7 +164,7 @@ describe("History page", () => {
 
     const data = registry.groups().find((g) => g.id === SETTINGS_GROUP_DATA);
 
-    expect(data?.pages.map((p) => p.title)).toEqual(["History", "Storage", "Backup & export"]);
+    expect(data?.pages.map((p) => p.title)).toEqual(["History", "Storage", "Backup", "Export"]);
   });
 
   it("shows the stored limits and has nothing to save", async () => {
@@ -243,7 +252,7 @@ describe("History page", () => {
     const { retention, ipc, toasts } = newRetention();
     ipc.retentionGet.mockRejectedValue("broken");
     const registry = newRegistry();
-    registerStudioSettings(registry, { legacy, retention, hasEmptyNumberField });
+    registerStudioSettings(registry, { ...deps, retention });
 
     retention.load();
     await vi.waitFor(() =>
