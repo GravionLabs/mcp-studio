@@ -26,8 +26,7 @@ import {
 } from "./settings-pages";
 
 /**
- * The settings tab: Helix's settings view with the shared pages and the app's own. The `legacy` page is empty
- * and goes with #346.
+ * The settings tab: Helix's settings view with the shared pages and the app's own.
  */
 @Component({
   selector: "app-settings-page",
@@ -49,7 +48,6 @@ export class SettingsPage implements OnInit, AfterViewInit {
   private readonly backupPreview = viewChild.required<TemplateRef<unknown>>("backupPreview");
   private readonly traceExportHeaders =
     viewChild.required<TemplateRef<unknown>>("traceExportHeaders");
-  private readonly legacy = viewChild.required<TemplateRef<unknown>>("legacy");
 
   protected readonly page = signal(loadSettingsPage(this.store));
   protected readonly collapsed = signal(loadCollapsedGroups(this.store));
@@ -67,7 +65,6 @@ export class SettingsPage implements OnInit, AfterViewInit {
   ngAfterViewInit(): void {
     this.destroyRef.onDestroy(
       registerStudioSettings(this.registry, {
-        legacy: this.legacy(),
         retention: this.retention,
         backup: this.backup,
         backupPreview: this.backupPreview(),
