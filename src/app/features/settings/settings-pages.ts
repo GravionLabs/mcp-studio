@@ -11,16 +11,14 @@ export const SETTINGS_PAGE_HISTORY = "history";
 export const SETTINGS_PAGE_STORAGE = "storage";
 export const SETTINGS_PAGE_BACKUP = "backup";
 export const SETTINGS_PAGE_OPENTELEMETRY = "opentelemetry";
-/** Holds the settings that have no page of their own yet (removed with #346). */
-export const SETTINGS_PAGE_LEGACY = "legacy";
+/** The page that the removed `legacy` page of the first settings tab opened as, kept for stored page ids. */
+const SETTINGS_PAGE_LEGACY = "legacy";
 
 export const SETTINGS_PAGE_STORAGE_KEY = "mcp-studio.settings.page";
 export const SETTINGS_COLLAPSED_STORAGE_KEY = "mcp-studio.settings.collapsed";
 
 /** What the app's pages need that only a component can provide. */
 export interface StudioSettingsDeps {
-  /** The content of the `legacy` page. */
-  legacy: TemplateRef<unknown>;
   /** The state of the History and Storage pages. */
   retention: RetentionSettings;
   /** The state of the Backup page. */
@@ -44,6 +42,7 @@ export function registerStudioSettings(
   deps: StudioSettingsDeps,
 ): () => void {
   const { retention, backup, traceExport } = deps;
+  registry.retire(SETTINGS_PAGE_LEGACY, SETTINGS_PAGE_HISTORY);
   const exportLocked = () => !traceExport.loaded() || traceExport.busy();
   const unregister = [
     registry.registerGroup({ id: SETTINGS_GROUP_DATA, title: "Data", order: 100 }),
@@ -216,25 +215,6 @@ export function registerStudioSettings(
               buttonLabel: "Export now",
               run: () => traceExport.exportNow(),
               disabled: () => traceExport.busy() || !traceExport.exporting(),
-            },
-          ],
-        },
-      ],
-    }),
-    registry.registerPage({
-      id: SETTINGS_PAGE_LEGACY,
-      group: SETTINGS_GROUP_DATA,
-      title: "Export",
-      sections: () => [
-        {
-          id: "legacy",
-          items: [
-            {
-              id: "legacy",
-              kind: "custom",
-              label: "Export",
-              keywords: ["export"],
-              template: deps.legacy,
             },
           ],
         },
