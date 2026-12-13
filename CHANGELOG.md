@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.2] — 2026-12-13
+
+### Refactoring
+- **settings**: Remove the legacy settings page (#346) (#405)
+
+
 ## [1.2.0] — 2026-12-13
 
 ### Features
