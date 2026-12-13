@@ -5,6 +5,62 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.2.0] — 2026-12-13
+
+### Features
+- **theme**: Install helix-ui and helix-app and drive the theme through HxTheme (#341) (#400)
+- **settings**: Render hx-settings-view in the settings tab with the shared Appearance page (#342) (#401)
+- **settings**: Register the History and Storage pages with the helix registry (#343) (#402)
+- **settings**: Register the Backup page with the import preview as a custom item (#344) (#403)
+- **settings**: Register the OpenTelemetry page as a form section with Save (#345) (#404)
+
+
+### Security
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+- Renovate opens one grouped pull request on release/next (#386) (#387)
+
+
 ## [1.1.4] — 2026-12-03
 
 ### Bug Fixes
