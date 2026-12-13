@@ -6,9 +6,9 @@ export interface KeyValueStore {
   set(key: string, value: string): void;
 }
 
-export const KEY_VALUE_STORE = new InjectionToken<KeyValueStore>("KEY_VALUE_STORE", {
-  providedIn: "root",
-  factory: () => ({
+/** `localStorage` behind the `KeyValueStore` interface; reads give `null` and writes do nothing when it fails. */
+export function localStore(): KeyValueStore {
+  return {
     get: (key) => {
       try {
         return globalThis.localStorage?.getItem(key) ?? null;
@@ -23,7 +23,12 @@ export const KEY_VALUE_STORE = new InjectionToken<KeyValueStore>("KEY_VALUE_STOR
         // storage is a convenience only
       }
     },
-  }),
+  };
+}
+
+export const KEY_VALUE_STORE = new InjectionToken<KeyValueStore>("KEY_VALUE_STORE", {
+  providedIn: "root",
+  factory: localStore,
 });
 
 /** In-memory store for tests. */
