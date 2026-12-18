@@ -1,11 +1,11 @@
-// Renovate keeps npm packages, Cargo crates (the workspace at the root) and GitHub Actions current: one pull request a
-// week for every non-major update and security fix, and one per major, against release/next, gated by CI, merged by a
-// person (no automerge).
+// Renovate keeps npm packages, Cargo crates (the workspace at the root) and GitHub Actions current: at most two grouped
+// pull requests a week against release/next (all non-major, all major), gated by CI, merged by a person (no automerge).
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
   // github>GravionLabs/ci: 7 days minimum release age (security fixes exempt), actions pinned to commit SHAs.
   // github>GravionLabs/ci:release-next: pull requests against release/next, one group "all non-major dependencies"
-  // (minor, patch, pin, digest and security fixes); no groupName here, a later rule would split that group again.
+  // (minor, patch, pin, digest and security fixes) and one group "all major dependencies"; no groupName here, a later
+  // rule would split those groups again. A version this repository must not take stays out with allowedVersions.
   extends: [
     "config:recommended",
     ":semanticCommits",
@@ -35,7 +35,7 @@
   osvVulnerabilityAlerts: true,
   packageRules: [
     {
-      // Majors get their own pull requests, labelled, and a person decides.
+      // Majors are labelled, and a person decides.
       matchUpdateTypes: ["major"],
       addLabels: ["major"],
     },
