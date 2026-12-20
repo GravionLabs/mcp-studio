@@ -5,6 +5,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.0] — 2026-12-20
+
+### Documentation
+- **site**: Public site on GitHub Pages (#418) (#424)
+
+
+### Features
+- **demo**: Demo backend so the app runs in a browser without Tauri (#416) (#421)
+- **site**: Generated screenshots in light and dark (`pnpm screenshots`) (#417) (#423)
+
+
 ## [1.2.2] — 2026-12-13
 
 ### Refactoring
