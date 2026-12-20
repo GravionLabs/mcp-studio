@@ -31,6 +31,18 @@ A command without an answer fails and its name is added to `window.__demoFailure
 starts to call a new command, answer it in `src/demo/answers.ts`. Commands that would change stored
 data or reach the network are left unanswered.
 
+## Screenshots
+
+`pnpm screenshots [name...] [--out <dir>]` writes the pictures of the README and the site as
+`<name>-<theme>.png` (light and dark) into `site/public/screenshots`. It builds the demo, serves it on
+a local port and drives it in headless Chromium (install it once with
+`pnpm exec playwright install chromium`), with a fixed clock, window and no animation, so two runs on
+the same commit and machine give the same images; other machines may render fonts differently.
+
+The views are in `scripts/screenshots/views.mjs`. A command without a demo answer fails the run with
+its name, and a failed view leaves a picture in `tmp/shots/`. Run it and commit the pictures when a
+view that is shown changes.
+
 ## Release builds and the CSP
 
 `pnpm tauri dev` runs without a Content Security Policy (`devCsp` is `null`), but installed builds
