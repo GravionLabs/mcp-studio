@@ -19,6 +19,18 @@ cargo build --workspace          # also builds the reference server and the prox
 pnpm tauri dev                   # starts the app with hot reload
 ```
 
+## Demo build
+
+`pnpm start:demo` serves the app at <http://localhost:1422> in a plain browser, without Tauri and
+without the Rust core. The `demo` build configuration replaces
+`src/app/core/backend-providers.ts` with the one in `src/demo/`, which answers the commands from
+fixed sample data (`src/demo/data.ts`, no clock and no randomness). The production build has no demo
+code.
+
+A command without an answer fails and its name is added to `window.__demoFailures`. When a view
+starts to call a new command, answer it in `src/demo/answers.ts`. Commands that would change stored
+data or reach the network are left unanswered.
+
 ## Release builds and the CSP
 
 `pnpm tauri dev` runs without a Content Security Policy (`devCsp` is `null`), but installed builds
