@@ -1,0 +1,57 @@
+---
+title: Features
+description: Register, test, inspect and trace MCP servers.
+---
+
+import Screenshot from "./src/components/Screenshot.astro";
+
+The pictures show the app with sample data and follow the theme of the site.
+
+## Register servers
+
+stdio servers (command, arguments, environment, working directory) and Streamable HTTP servers (URL, headers), with `{{variable}}` placeholders and environments. Secrets are stored in the OS keyring and never in the database. The sidebar lists your servers; a connected one shows its tools, resources and prompts.
+
+<Screenshot
+  src="server-list-dark.png"
+  light="server-list-light.png"
+  alt="The list of registered servers in the sidebar and a connected server with its tools"
+/>
+
+## Test tools, resources and prompts
+
+Call a tool with a form generated from its JSON Schema, or with raw JSON in an editor, with validation, progress and cancellation. Read resources and get prompts. Results are shown by content type: text, JSON, images, audio, resources and structured content. Requests can be saved in collections and run again from the history.
+
+<Screenshot
+  src="tool-call-dark.png"
+  light="tool-call-light.png"
+  alt="A tool call: the form of the tool, filled in, and its result"
+/>
+
+## Inspect the traffic
+
+A live, filterable timeline of every JSON-RPC message with durations, sizes and estimated token counts, a JSON detail view and a structural diff between two messages.
+
+<Screenshot
+  src="inspector-dark.png"
+  light="inspector-light.png"
+  alt="The inspector with the timeline of JSON-RPC messages and the JSON of a tool call"
+/>
+
+## Trace sessions and calls
+
+Every session is a trace and every tool call a span. The **Traces** page shows a waterfall with duration, estimated tokens and errors per span. Exporting spans to an OpenTelemetry collector is off by default; only names, timing, status and token estimates leave the app.
+
+<Screenshot
+  src="trace-dark.png"
+  light="trace-light.png"
+  alt="The Traces page: the waterfall of a session and the attributes of a tool call span"
+/>
+
+## And more
+
+- **Flows** combine LLM calls and tool calls, edited as a graph or as YAML; every tool call asks you first.
+- **Tool quality** checks flag vague descriptions, missing `required` fields, overlapping tools and oversized definitions, offline.
+- **Test suites** and the **Compare** page measure prompt and tool description variants against each other.
+- **Cost** shows how much context the tool definitions of a server take.
+
+The [README](https://github.com/GravionLabs/mcp-studio#features) lists all features.

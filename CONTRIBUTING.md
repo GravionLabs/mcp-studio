@@ -19,6 +19,46 @@ cargo build --workspace          # also builds the reference server and the prox
 pnpm tauri dev                   # starts the app with hot reload
 ```
 
+## Demo build
+
+`pnpm start:demo` serves the app at <http://localhost:1422> in a plain browser, without Tauri and
+without the Rust core. The `demo` build configuration replaces
+`src/app/core/backend-providers.ts` with the one in `src/demo/`, which answers the commands from
+fixed sample data (`src/demo/data.ts`, no clock and no randomness). The production build has no demo
+code.
+
+A command without an answer fails and its name is added to `window.__demoFailures`. When a view
+starts to call a new command, answer it in `src/demo/answers.ts`. Commands that would change stored
+data or reach the network are left unanswered.
+
+## Screenshots
+
+`pnpm screenshots [name...] [--out <dir>]` writes the pictures of the README and the site as
+`<name>-<theme>.png` (light and dark) into `site/public/screenshots`. It builds the demo, serves it on
+a local port and drives it in headless Chromium (install it once with
+`pnpm exec playwright install chromium`), with a fixed clock, window and no animation, so two runs on
+the same commit and machine give the same images; other machines may render fonts differently.
+
+The views are in `scripts/screenshots/views.mjs`. A command without a demo answer fails the run with
+its name, and a failed view leaves a picture in `tmp/shots/`. Run it and commit the pictures when a
+view that is shown changes.
+
+## Website
+
+`site/` is the public site at <https://gravionlabs.github.io/mcp-studio/> (Astro Starlight with the
+Helix theme), a pnpm project of its own with its own lockfile; `docs/` is not published.
+
+```bash
+pnpm --dir site install
+pnpm --dir site dev       # http://localhost:4321/mcp-studio/
+pnpm --dir site test
+pnpm --dir site run build # fails on a dead link
+```
+
+Links between pages start with `/mcp-studio/`. `.github/workflows/pages.yml` builds the site on pull
+requests and deploys it on a push to `main`. `.github/social-preview.png`, when present, is the
+`og:image` of the site.
+
 ## Release builds and the CSP
 
 `pnpm tauri dev` runs without a Content Security Policy (`devCsp` is `null`), but installed builds

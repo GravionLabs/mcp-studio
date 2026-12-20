@@ -5,11 +5,13 @@
   "scripts": {
     "ng": "ng",
     "start": "ng serve",
+    "start:demo": "ng serve --configuration demo",
     "build": "ng build",
     "watch": "ng build --watch --configuration development",
     "tauri": "tauri",
     "test": "vitest run",
     "test:watch": "vitest",
+    "screenshots": "node scripts/screenshots.mjs",
     "sidecars": "node scripts/build-sidecars.mjs",
     "bundle": "pnpm run sidecars && tauri build --config src-tauri/tauri.bundle.conf.json",
     "bindings": "UPDATE_BINDINGS=1 cargo test -p mcp-studio-core --test bindings",
@@ -60,6 +62,7 @@
     "oxfmt": "0.78.0",
     "oxlint": "1.93.0",
     "oxlint-tsgolint": "7.0.2007",
+    "playwright": "^1.66.0",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.71.0",
     "vitest": "^4.1.11"

@@ -9,6 +9,7 @@
   "env": { "builtin": true },
   "ignorePatterns": [
     "**/dist/**",
+    "**/.astro/**",
     "**/coverage/**",
     "**/node_modules/**",
     ".angular/**",

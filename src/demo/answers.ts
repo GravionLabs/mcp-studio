@@ -1,0 +1,340 @@
+// The answers of the demo backend: every command a view calls to show itself, plus connecting and
+// calling a tool. Commands that would change stored data or leave the machine have no answer on
+// purpose; calling one is recorded like any unanswered command.
+
+import type {
+  ContextCost,
+  Cost,
+  HistoryFilter,
+  LintReport,
+  MessageFilter,
+  SessionUsage,
+  SpanFilter,
+  ToolCallRequest,
+  ToolInfo,
+} from "../app/core/bindings";
+import { matchesFilter } from "../app/features/inspector/inspector.model";
+import type { Answers, Args } from "./demo-backend";
+import { DemoBackend } from "./demo-backend";
+import {
+  CITIES,
+  COLLECTIONS,
+  DEMO_NOW,
+  ENVIRONMENTS,
+  FLOW,
+  FLOW_ID,
+  FLOW_YAML,
+  HISTORY,
+  MESSAGES,
+  PRICES,
+  PROMPTS,
+  RESOURCES,
+  RESOURCE_TEMPLATES,
+  RUN,
+  SERVERS,
+  SPANS,
+  SUITES,
+  TOOLS,
+  WEATHER,
+  forecast,
+} from "./data";
+
+function text(args: Args, key: string): string {
+  const value = args[key];
+  return typeof value === "string" ? value : "";
+}
+
+function serverById(id: string) {
+  const server = SERVERS.find((s) => s.id === id);
+  if (!server) throw new Error(`unknown server ${id}`);
+  return server;
+}
+
+/** Rough and deterministic, like the offline estimate of the app. */
+const tokensOf = (value: unknown) => Math.ceil(JSON.stringify(value).length / 4);
+
+function priced(tokens: number, model: unknown): Cost | null {
+  const price = PRICES.find((p) => p.model === model);
+  if (!price) return null;
+  return { amount: (tokens * (price.inputPerMtok ?? 0)) / 1_000_000, currency: price.currency };
+}
+
+function queryMessages(filter: Partial<MessageFilter>) {
+  const state = {
+    serverId: filter.serverId ?? "",
+    method: filter.method ?? "",
+    direction: filter.direction ?? ("" as const),
+    errorsOnly: filter.errorsOnly ?? false,
+    search: filter.search ?? "",
+  };
+  const methodOf = (id: string | null, session: string) =>
+    MESSAGES.find((m) => m.sessionId === session && m.jsonrpcId === id && m.method)?.method ??
+    undefined;
+  return MESSAGES.filter((m) => matchesFilter(m, state, methodOf)).slice(-(filter.limit ?? 500));
+}
+
+function querySpans(filter: SpanFilter) {
+  const ofServer = new Set(
+    SPANS.filter(
+      (s) =>
+        s.parentId === null && (s.attributes as { serverId?: string }).serverId === filter.serverId,
+    ).map((s) => s.traceId),
+  );
+  return SPANS.filter(
+    (s) =>
+      (!filter.traceId || s.traceId === filter.traceId) &&
+      (!filter.serverId || ofServer.has(s.traceId)) &&
+      (!filter.rootsOnly || s.parentId === null),
+  ).slice(-(filter.limit ?? 1000));
+}
+
+function queryHistory(filter: HistoryFilter) {
+  const search = filter.search?.toLowerCase() ?? "";
+  return HISTORY.filter(
+    (e) =>
+      (!filter.serverId || e.serverId === filter.serverId) &&
+      (filter.beforeId === undefined || e.id < filter.beforeId) &&
+      `${e.target} ${JSON.stringify(e.arguments)} ${e.error ?? ""}`.toLowerCase().includes(search),
+  ).slice(0, filter.limit ?? 100);
+}
+
+function sessionUsage(sessionId: string, model: unknown): SessionUsage {
+  const messages = MESSAGES.filter((m) => m.sessionId === sessionId);
+  const calls = messages.filter((m) => m.method === "tools/call");
+  const ids = new Set(calls.map((m) => m.jsonrpcId));
+  const sum = (list: typeof messages) => list.reduce((total, m) => total + (m.tokens ?? 0), 0);
+  const argumentTokens = sum(calls);
+  const resultTokens = sum(messages.filter((m) => !m.method && ids.has(m.jsonrpcId)));
+  const definitionTokens = sum(messages) - argumentTokens - resultTokens;
+  return {
+    calls: calls.length,
+    argumentTokens,
+    resultTokens,
+    definitionTokens,
+    tokenSource: "estimate",
+    cost: priced(argumentTokens + resultTokens + definitionTokens, model),
+  };
+}
+
+function lint(tools: ToolInfo[]): LintReport {
+  return {
+    findings: tools
+      .filter((t) => (t.description?.length ?? 0) < 20)
+      .map((t) => ({
+        tool: t.name,
+        rule: "vagueDescription",
+        severity: "warning",
+        message: "The description does not say what the tool does.",
+        related: [],
+      })),
+    toolsChecked: tools.length,
+    totalTokens: tools.reduce((total, t) => total + tokensOf(t), 0),
+  };
+}
+
+function contextCost(tools: ToolInfo[], model: unknown): ContextCost {
+  const costs = tools
+    .map((t) => ({ name: t.name, tokens: tokensOf(t) }))
+    .sort((a, b) => b.tokens - a.tokens);
+  const tokens = costs.reduce((total, t) => total + t.tokens, 0);
+  return { tokens, tools: costs, tokenSource: "estimate", cost: priced(tokens, model) };
+}
+
+function callTool({ callId, toolName, arguments: input }: ToolCallRequest) {
+  const cityName = (input as { city?: unknown } | null)?.city;
+  const result =
+    toolName === "get_forecast"
+      ? forecast(typeof cityName === "string" && cityName !== "" ? cityName : "Zurich")
+      : { content: [{ type: "text", text: `Sample answer of ${toolName}` }], isError: false };
+  return { callId, result, isError: false, cancelled: false, durationMs: 240 };
+}
+
+/** A backend with the sample data; the weather server is connected. */
+export function createDemoBackend(): DemoBackend {
+  const connected = new Set([WEATHER]);
+  const logLevels = new Map<string, string>();
+  const status = (serverId: string) => ({
+    serverId,
+    sessionId: null,
+    state: connected.has(serverId) ? "connected" : "disconnected",
+    message: null,
+  });
+
+  const answers: Answers = {
+    // App shell, sidebar and start page
+    app_info: () => ({ name: "MCP Studio", version: "1.0.0" }),
+    update_check: () => null,
+    demo_server_path: () => "/opt/mcp-studio/mcp-studio-testserver",
+    server_list: () => SERVERS,
+    server_get: (a) => serverById(text(a, "id")),
+    environment_list: () => ENVIRONMENTS,
+    collections_tree: () => COLLECTIONS,
+    client_requests_pending: () => [],
+    proxy_set_environment: () => undefined,
+
+    // Server page
+    server_connect: (a, backend) => {
+      const { id } = serverById(text(a, "id"));
+      connected.add(id);
+      backend.emit("mcp://status", status(id));
+    },
+    server_disconnect: (a, backend) => {
+      const id = text(a, "id");
+      connected.delete(id);
+      logLevels.delete(id);
+      backend.emit("mcp://status", status(id));
+    },
+    server_logs: (a) =>
+      text(a, "id") === WEATHER
+        ? [
+            {
+              serverId: WEATHER,
+              source: "studio",
+              level: "info",
+              line: "Connected to https://weather.example.com/mcp",
+              ts: DEMO_NOW - 180_000,
+            },
+          ]
+        : [],
+    server_details: (a) => {
+      const server = serverById(text(a, "id"));
+      return {
+        protocolVersion: "2025-11-25",
+        name: server.name,
+        version: "1.4.0",
+        instructions: "Sample server of the demo.",
+        capabilities: { tools: {} },
+        hasTools: true,
+        hasResources: server.id in RESOURCES,
+        hasPrompts: server.id in PROMPTS,
+        canSubscribe: false,
+        hasCompletions: server.id === WEATHER,
+        hasLogging: server.id === WEATHER,
+      };
+    },
+    tools_list: (a) => TOOLS[text(a, "id")] ?? [],
+    resources_list: (a) => RESOURCES[text(a, "id")] ?? [],
+    resource_templates_list: (a) => RESOURCE_TEMPLATES[text(a, "id")] ?? [],
+    prompts_list: (a) => PROMPTS[text(a, "id")] ?? [],
+    session_state: (a) => ({ subscriptions: [], logLevel: logLevels.get(text(a, "id")) ?? null }),
+    server_set_log_level: (a) => void logLevels.set(text(a, "id"), text(a, "level")),
+    oauth_status: () => false,
+    resource_read: (a) => ({
+      contents: [{ uri: text(a, "uri"), mimeType: "text/plain", text: "-1 °C, light snow" }],
+    }),
+    prompt_get: (a) => ({
+      messages: [
+        {
+          role: "user",
+          content: {
+            type: "text",
+            text: `Plan a day in ${String((a["arguments"] as Args)["city"])}.`,
+          },
+        },
+      ],
+    }),
+    completion_complete: (a) => ({
+      values: CITIES.filter((c) => c.toLowerCase().startsWith(text(a, "value").toLowerCase())),
+      hasMore: false,
+    }),
+    proxy_info: () => ({
+      controlPort: 47_100,
+      proxyBinary: "/opt/mcp-studio/mcp-studio-proxy",
+      discoveryFile: "/home/demo/.local/share/mcp-studio/proxy.json",
+      httpPort: 47_101,
+    }),
+    tools_lint: (a) => lint(a["tools"] as ToolInfo[]),
+    tools_context_cost: (a) => contextCost(a["tools"] as ToolInfo[], a["model"]),
+    server_docs: (a) =>
+      [
+        `# ${serverById(text(a, "serverId")).name}`,
+        ...(a["tools"] as ToolInfo[]).map((t) => `## ${t.name}\n\n${t.description ?? ""}`),
+      ].join("\n\n"),
+
+    // Tool call, inspector, traces, history
+    tool_call: (a) => callTool(a["request"] as ToolCallRequest),
+    history_list: (a) => queryHistory(a["filter"] as HistoryFilter),
+    messages_query: (a) => queryMessages(a["filter"] as Partial<MessageFilter>),
+    session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
+    spans_query: (a) => querySpans(a["filter"] as SpanFilter),
+    trace_export_config: () => ({
+      enabled: false,
+      endpoint: "http://localhost:4318",
+      headers: {},
+    }),
+    trace_export_status: () => ({
+      lastAttemptAt: null,
+      lastSuccessAt: null,
+      lastError: null,
+      exported: 0,
+    }),
+
+    // Flows, suites and comparison
+    flow_list: () => [{ id: FLOW_ID, flow: FLOW, updatedAt: DEMO_NOW - 7_200_000 }],
+    flow_get: (a) => {
+      if (a["id"] !== FLOW_ID) throw new Error(`unknown flow ${text(a, "id")}`);
+      return { id: FLOW_ID, flow: FLOW, updatedAt: DEMO_NOW - 7_200_000 };
+    },
+    flow_validate: () => ({ issues: [], uncheckedServers: [] }),
+    flow_to_yaml: () => FLOW_YAML,
+    flow_run_list: (a) =>
+      a["flowId"] === null || a["flowId"] === FLOW_ID
+        ? [
+            {
+              id: RUN.id,
+              flowId: FLOW_ID,
+              flowName: FLOW.name,
+              status: RUN.status,
+              startedAt: RUN.startedAt,
+              endedAt: RUN.endedAt,
+              error: null,
+              replayOf: null,
+            },
+          ]
+        : [],
+    flow_run_get: () => RUN,
+    tool_policy_get: () => ({ allow: ["Weather/get_forecast"] }),
+    test_suite_list: (a) => SUITES.filter((s) => s.serverId === a["serverId"]),
+
+    // Settings, providers, prices, clients and import
+    retention_get: () => ({ maxAgeDays: 30, maxMessages: 100_000 }),
+    storage_info: () => ({
+      databaseBytes: 4_194_304,
+      messages: MESSAGES.length,
+      historyEntries: HISTORY.length,
+    }),
+    provider_status: () => ({
+      settings: { ollamaUrl: "http://localhost:11434", openaiUrl: "https://api.openai.com" },
+      anthropicKey: true,
+      openaiKey: false,
+    }),
+    ollama_models: () => ["llama3.1:8b", "qwen3:14b"],
+    price_list: () => PRICES,
+    token_counting_status: () => ({ model: "claude-sonnet-5-5", hasKey: true }),
+    client_entries: () => ({
+      entries: [
+        {
+          client: "Claude Code (user)",
+          origin: "top level",
+          kind: "http",
+          summary: "https://weather.example.com/mcp",
+          routed: false,
+          routeId: null,
+          unsupported: null,
+          path: "/home/demo/.claude.json",
+          pointer: "/mcpServers",
+          name: "weather",
+        },
+      ],
+      unreadable: [],
+    }),
+    import_sources: () => [
+      { label: "Claude Code (user)", path: "/home/demo/.claude.json", exists: true },
+    ],
+    import_preview: () => [
+      { input: serverById(WEATHER), origin: "Claude Code", duplicate: true, unsupported: null },
+    ],
+  };
+
+  return new DemoBackend(answers, { "mcp://status": () => [...connected].map(status) });
+}
