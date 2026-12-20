@@ -1,0 +1,29 @@
+---
+// `src` and `light` are files in site/public/screenshots: the picture of the dark theme and the one
+// shown instead when the site is in light mode.
+export interface Props {
+  src: string;
+  light: string;
+  alt: string;
+}
+
+const { src, light, alt } = Astro.props;
+const folder = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/screenshots`;
+---
+
+<figure class="not-content">
+  <img class="light:sl-hidden" src={`${folder}/${src}`} alt={alt} width="1440" height="900" loading="lazy" />
+  <img class="dark:sl-hidden" src={`${folder}/${light}`} alt={alt} width="1440" height="900" loading="lazy" />
+</figure>
+
+<style>
+  figure {
+    margin: 24px 0;
+  }
+  img {
+    width: 100%;
+    height: auto;
+    border: 1px solid var(--sl-color-hairline);
+    border-radius: 8px;
+  }
+</style>

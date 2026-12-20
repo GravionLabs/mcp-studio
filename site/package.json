@@ -1,0 +1,21 @@
+{
+  "name": "mcp-studio-site",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The public site of MCP Studio (GitHub Pages), built with Astro Starlight.",
+  "type": "module",
+  "packageManager": "pnpm@12.22.0",
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@astrojs/starlight": "~0.43.2",
+    "@gravionlabs/helix-starlight": "23.13.0",
+    "astro": "^7.4.14",
+    "starlight-links-validator": "^0.27.1",
+    "vitest": "5.1.0"
+  }
+}

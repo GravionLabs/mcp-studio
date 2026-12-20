@@ -6,6 +6,7 @@
   "associations": [{ "files": ["src/app/**/*.html"], "language": "angular-html" }],
   "ignorePatterns": [
     "**/dist",
+    "**/.astro",
     "**/coverage",
     "**/node_modules",
     ".angular",

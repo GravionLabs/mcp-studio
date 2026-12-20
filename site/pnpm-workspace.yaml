@@ -1,0 +1,11 @@
+# The site is a pnpm project of its own, apart from the app's workspace: what it needs (Astro, a newer
+# Vite, the Node types) stays out of the app's dependencies.
+packages:
+  - "."
+allowBuilds:
+  esbuild: true
+# 7 days, in minutes: a younger release reaches neither the lockfile nor an install (GravionLabs/ci#239).
+minimumReleaseAge: 10080
+minimumReleaseAgeExclude:
+  # Own design system, pinned on its own (not with the helix packages of the app).
+  - "@gravionlabs/helix-*"

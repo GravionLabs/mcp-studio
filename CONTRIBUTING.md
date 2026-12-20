@@ -43,6 +43,22 @@ The views are in `scripts/screenshots/views.mjs`. A command without a demo answe
 its name, and a failed view leaves a picture in `tmp/shots/`. Run it and commit the pictures when a
 view that is shown changes.
 
+## Website
+
+`site/` is the public site at <https://gravionlabs.github.io/mcp-studio/> (Astro Starlight with the
+Helix theme), a pnpm project of its own with its own lockfile; `docs/` is not published.
+
+```bash
+pnpm --dir site install
+pnpm --dir site dev       # http://localhost:4321/mcp-studio/
+pnpm --dir site test
+pnpm --dir site run build # fails on a dead link
+```
+
+Links between pages start with `/mcp-studio/`. `.github/workflows/pages.yml` builds the site on pull
+requests and deploys it on a push to `main`. `.github/social-preview.png`, when present, is the
+`og:image` of the site.
+
 ## Release builds and the CSP
 
 `pnpm tauri dev` runs without a Content Security Policy (`devCsp` is `null`), but installed builds

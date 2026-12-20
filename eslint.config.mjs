@@ -11,6 +11,9 @@ export default tseslint.config(
   {
     ignores: [
       "dist/**",
+      // The built site (`pnpm --dir site run build`).
+      "site/dist/**",
+      "site/.astro/**",
       ".angular/**",
       "node_modules/**",
       ".claude/**",
