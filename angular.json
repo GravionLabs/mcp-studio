@@ -51,6 +51,17 @@
               "optimization": false,
               "extractLicenses": false,
               "sourceMap": true
+            },
+            "demo": {
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "fileReplacements": [
+                {
+                  "replace": "src/app/core/backend-providers.ts",
+                  "with": "src/demo/backend-providers.ts"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"
@@ -66,6 +77,10 @@
             },
             "development": {
               "buildTarget": "mcp-studio:build:development"
+            },
+            "demo": {
+              "buildTarget": "mcp-studio:build:demo",
+              "port": 1422
             }
           },
           "defaultConfiguration": "development"
