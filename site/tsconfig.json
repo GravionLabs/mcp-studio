@@ -1,0 +1,16 @@
+// A project of its own, so that the type-aware lint of the app does not load the site's files (and
+// the Node types installed for them) together with the app's scripts. No `extends`: it has to load
+// without the site's dependencies, as in the app's CI.
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "target": "ES2022",
+    "module": "preserve",
+    "allowImportingTsExtensions": true
+  },
+  "include": ["**/*.ts", "**/*.mts", "**/*.mjs"],
+  "exclude": ["node_modules", "dist", ".astro"]
+}

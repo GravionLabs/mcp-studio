@@ -6,6 +6,8 @@ A desktop tool for registering, testing, debugging, and orchestrating
 Built with Tauri 2, a Rust core, and Angular 22. Everything runs locally; secrets live in your OS
 keyring.
 
+**Website**: <https://gravionlabs.github.io/mcp-studio/>, with getting started and the main features.
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/inspector-dark.png">
   <img src="site/public/screenshots/inspector-light.png" alt="MCP Studio: a connected server with its tools, and the inspector with every JSON-RPC message and the JSON of a tool call">

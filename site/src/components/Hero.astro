@@ -1,0 +1,19 @@
+---
+// The home hero: the theme's showcase hero with the inspector screenshot, one per theme, as wide media
+// in a window frame. The screenshots are served under the base of the site, which the front matter
+// cannot know, so the html is set here.
+import ThemeHero from "@gravionlabs/helix-starlight/components/Hero.astro";
+
+const folder = `${import.meta.env.BASE_URL.replace(/\/$/, "")}/screenshots`;
+const { data } = Astro.locals.starlightRoute.entry;
+const shot = (file: string, hiddenIn: "light" | "dark") =>
+  `<img class="${hiddenIn}:sl-hidden" src="${folder}/${file}" ` +
+  `alt="MCP Studio: a connected server with its tools, and the inspector with every JSON-RPC message" ` +
+  `width="1440" height="900" loading="eager" decoding="async">`;
+if (data.hero) {
+  const html = shot("inspector-light.png", "dark") + shot("inspector-dark.png", "light");
+  data.hero = { ...data.hero, image: { html } };
+}
+---
+
+<ThemeHero />

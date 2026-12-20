@@ -9,7 +9,8 @@ import { screenshotReferences } from "./screenshot-references";
 const root = join(import.meta.dirname, "../..");
 const sitePages = readdirSync(join(root, "site"), { recursive: true, encoding: "utf8" })
   .filter((f) => /\.(md|mdx|astro|html)$/.test(f))
-  .filter((f) => !/(^|\/|\\)(node_modules|dist|\.astro)(\/|\\)/.test(f))
+  // The last `$`: the build folder `.astro` itself ends like a component.
+  .filter((f) => !/(^|\/|\\)(node_modules|dist|\.astro)(\/|\\|$)/.test(f))
   .map((f) => join("site", f));
 const pages = ["README.md", ...sitePages];
 const read = (page: string) => readFileSync(join(root, page), "utf8");

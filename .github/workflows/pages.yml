@@ -1,0 +1,31 @@
+name: Pages
+
+# The public site on GitHub Pages (https://gravionlabs.github.io/mcp-studio/): site/ (Astro Starlight, a pnpm project
+# of its own with its own lockfile, apart from the app's workspace). docs/ stays in the repository and is not published.
+# Pull requests to main or release/** that touch the site build it as a dry run, so a dead link fails before the
+# merge; a push to main deploys it (Settings -> Pages -> Source must be "GitHub Actions"). A manual run is a dry run
+# too. Build, deploy and concurrency live in GravionLabs/ci; its input `deploy` (default true) is the switch.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, "release/**"]
+    paths:
+      - "site/**"
+      # The site's tests read the views of the screenshots.
+      - "scripts/screenshots/**"
+      - ".github/social-preview.png"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  pages:
+    uses: GravionLabs/ci/.github/workflows/pages.yml@v1
+    with:
+      site-path: site
+      package-manager: pnpm
