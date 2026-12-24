@@ -8,6 +8,18 @@ export interface ParameterRow {
   description: string;
 }
 
+/** The first protocol version without `initialize` and sessions. */
+const FIRST_STATELESS_VERSION = "2026-07-28";
+
+/**
+ * The protocol version with how a connection of that version starts: `server/discover` and no
+ * session, or `initialize` and a session. A string that is not a version date stays as it is.
+ */
+export function protocolLabel(version: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(version)) return version;
+  return `${version} · ${version >= FIRST_STATELESS_VERSION ? "stateless" : "session"}`;
+}
+
 /** Flattens a tool's `inputSchema` into a table of top-level parameters. */
 export function describeParameters(schema: unknown): ParameterRow[] {
   if (typeof schema !== "object" || schema === null) return [];

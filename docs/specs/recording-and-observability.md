@@ -24,7 +24,7 @@ sequenceDiagram
   participant C as Claude Code
   participant P as MCP Studio proxy
   participant S as Real MCP server
-  C->>P: initialize / tools/call
+  C->>P: server/discover or initialize, then tools/call
   P->>P: record (direction: in)
   P->>S: forward unchanged
   S-->>P: response
@@ -40,9 +40,10 @@ sequenceDiagram
   requests whose `Host` is not a loopback name with its own port and requests whose `Origin` is a
   page of another site (protection against DNS rebinding).
 - The HTTP proxy groups requests into recordings per server. A client with a session has one per
-  `Mcp-Session-Id`, from `initialize` to `DELETE`. A stateless client (2026-07-28) has one per client
-  info (`_meta`) and peer address, or per peer address alone when it sends no client info. Every
-  recording also ends after 15 minutes without a request.
+  `Mcp-Session-Id`, from `initialize` to `DELETE`; when the server assigns no session id, it has one
+  per peer address, from `initialize` on. A stateless client (2026-07-28) has no handshake and no
+  session, so it has one per client info (`_meta`) and peer address, or per peer address alone when
+  it sends no client info. Every recording also ends after 15 minutes without a request.
 - A proxy session stores the protocol version from the `Mcp-Protocol-Version` header or the request
   `_meta`, and server info and capabilities (secrets masked) from the answer to `initialize` or
   `server/discover`. What no message said stays empty.
@@ -77,6 +78,10 @@ Tokens are measured at three points because each answers a different question.
 - Implemented: a session is a trace (`trace_id` = session id) with a `session` root span; every
   `tools/call` is a `tool` child span from request to response (`error` or `cancelled` when it
   fails or gets no answer). Messages point at their span through `messages.span_id`.
+- A session here is one recording, which need not be an MCP session. A connection of MCP Studio is
+  one, with its `server/discover` probe and any fallback to `initialize`; so is a connection of the
+  stdio proxy. In the HTTP proxy it is one recording as described above: for a stateless client that
+  is one trace per client and idle time, not one per MCP session, which it does not have.
 - The OTLP exporter speaks OTLP over HTTP with JSON encoding (`POST <endpoint>/v1/traces`), is off
   by default, sends only spans recorded after it is turned on, and sends metadata only (names,
   ids, timing, status, estimated tokens), never payloads. Header values such as API keys are

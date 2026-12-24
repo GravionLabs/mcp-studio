@@ -29,6 +29,7 @@ import { callCost, formatCost, messageCost } from "../prices/prices.model";
 import { PricesStore } from "../prices/prices.store";
 
 const METHODS = [
+  "server/discover",
   "initialize",
   "tools/list",
   "tools/call",

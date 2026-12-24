@@ -42,3 +42,13 @@ Verified in the spike (`crates/mcp-studio-core/tests/it/rmcp_spike.rs`) against 
   changing this design.
 - Reference server: `mcp-studio-testserver` (stdio, or `--http <port>` for Streamable HTTP) is the
   fixture for all integration tests.
+
+## Note (2026-12-25)
+
+The decision stands. Since protocol version 2026-07-28 there are two lifecycles, so the text above,
+which names only `initialize`, describes servers of older versions. A 2026-07-28 server has no
+handshake and no session: a connection starts with `server/discover`, which the same wrapper records.
+MCP Studio probes with `server/discover` and falls back to `initialize`, and all attempts of one
+connection go into one recording; one connect timeout covers them. Because a stateless client of the
+HTTP proxy has no session, its recording, and so its trace, is one per client and idle time (see
+[recording-and-observability.md](../specs/recording-and-observability.md)).
