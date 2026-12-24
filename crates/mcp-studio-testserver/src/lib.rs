@@ -1,5 +1,7 @@
 //! A tiny deterministic MCP server for tests: `echo`, `add`, `sleep` and `fail` tools, and tools that
 //! ask the client for something: `sample` (sampling), `elicit` (elicitation) and `roots` (roots).
+//! Those three ask with a request to the client, or, from protocol 2026-07-28 on, with an
+//! `InputRequiredResult` that the client answers by calling the tool again.
 
 // Sampling and roots are deprecated in the MCP spec (SEP-2577), but servers still use them.
 #![allow(deprecated)]
@@ -12,22 +14,25 @@ use std::{
 };
 
 use rmcp::{
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    handler::server::{router::tool::ToolRouter, tool::InputResponses, wrapper::Parameters},
     model::{
-        CompleteRequestParams, CompleteResult, CompletionInfo, CreateMessageRequestParams,
-        DiscoverRequestMethod, DiscoverResult, ElicitRequestParams, ElicitationAction,
-        ElicitationSchema, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
-        ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, LoggingLevel,
-        PaginatedRequestParams, Prompt, PromptArgument, PromptMessage, ReadResourceRequestParams,
-        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ResourceTemplate,
-        ResourceUpdatedNotificationParam, Role, SamplingMessage, ServerCapabilities, ServerConfig,
-        SetLevelRequestParams, SubscribeRequestParams, UnsubscribeRequestParams,
+        CallToolResponse, CallToolResult, CompleteRequestParams, CompleteResult, CompletionInfo,
+        ContentBlock, CreateMessageRequest, CreateMessageRequestParams, CreateMessageResult,
+        DiscoverRequestMethod, DiscoverResult, ElicitRequest, ElicitRequestParams, ElicitResult,
+        ElicitationAction, ElicitationSchema, GetPromptRequestParams, GetPromptResponse,
+        GetPromptResult, InputRequest, InputRequiredResult, ListPromptsResult,
+        ListResourceTemplatesResult, ListResourcesResult, ListRootsRequest, ListRootsResult,
+        LoggingLevel, PaginatedRequestParams, Prompt, PromptArgument, PromptMessage,
+        ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+        Resource, ResourceContents, ResourceTemplate, ResourceUpdatedNotificationParam, Role,
+        SamplingMessage, ServerCapabilities, ServerConfig, SetLevelRequestParams,
+        SubscribeRequestParams, UnsubscribeRequestParams,
     },
     schemars,
     service::{MaybeSendFuture, RequestContext, RoleServer},
     tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler,
 };
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct EchoRequest {
@@ -65,6 +70,35 @@ pub struct TouchRequest {
     pub uri: String,
 }
 
+/// The key of the input request a tool sends to a 2026-07-28 client.
+const INPUT_KEY: &str = "input";
+
+/// Whether the client of this request takes input requests in results instead of requests of the
+/// server.
+fn answers_in_retry(context: &RequestContext<RoleServer>) -> bool {
+    context
+        .protocol_version()
+        .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28)
+}
+
+/// The client's response to the input request, or `None` if this call does not carry one yet.
+fn input_response<T: DeserializeOwned>(
+    responses: Option<rmcp::model::InputResponses>,
+) -> Result<Option<T>, serde_json::Error> {
+    responses
+        .and_then(|mut responses| responses.remove(INPUT_KEY))
+        .map(serde_json::from_value)
+        .transpose()
+}
+
+fn ask(request: InputRequest) -> CallToolResponse {
+    InputRequiredResult::from_input_requests([(INPUT_KEY.to_owned(), request)].into()).into()
+}
+
+fn answered(text: String) -> CallToolResponse {
+    CallToolResult::success(vec![ContentBlock::text(text)]).into()
+}
+
 /// Names the completions of the test server offer.
 const NAMES: [&str; 4] = ["alice", "alex", "bob", "carol"];
 
@@ -94,6 +128,15 @@ impl TestServer {
         Self {
             legacy: true,
             ..Self::new()
+        }
+    }
+
+    /// [`Self::legacy`] or [`Self::new`], as the `--legacy` flag says.
+    pub fn with_legacy(legacy: bool) -> Self {
+        if legacy {
+            Self::legacy()
+        } else {
+            Self::new()
         }
     }
 }
@@ -126,16 +169,28 @@ impl TestServer {
     async fn sample(
         &self,
         Parameters(SampleRequest { prompt }): Parameters<SampleRequest>,
+        InputResponses(responses): InputResponses,
         context: RequestContext<RoleServer>,
-    ) -> Result<String, String> {
+    ) -> Result<CallToolResponse, String> {
         let request =
             CreateMessageRequestParams::new(vec![SamplingMessage::user_text(prompt)], 256)
                 .with_system_prompt("You answer briefly.");
-        let answer = context
-            .peer
-            .create_message(request)
-            .await
-            .map_err(|e| format!("sampling failed: {e}"))?;
+        let answer: CreateMessageResult = if answers_in_retry(&context) {
+            match input_response(responses).map_err(|e| format!("sampling failed: {e}"))? {
+                Some(answer) => answer,
+                None => {
+                    return Ok(ask(InputRequest::CreateMessage(CreateMessageRequest::new(
+                        request,
+                    ))))
+                }
+            }
+        } else {
+            context
+                .peer
+                .create_message(request)
+                .await
+                .map_err(|e| format!("sampling failed: {e}"))?
+        };
         let text = serde_json::to_value(&answer.message.content)
             .ok()
             .and_then(|content| {
@@ -145,7 +200,7 @@ impl TestServer {
                     .map(str::to_owned)
             })
             .unwrap_or_default();
-        Ok(format!("{} said: {text}", answer.model))
+        Ok(answered(format!("{} said: {text}", answer.model)))
     }
 
     #[tool(
@@ -154,43 +209,67 @@ impl TestServer {
     async fn elicit(
         &self,
         Parameters(ElicitToolRequest { question }): Parameters<ElicitToolRequest>,
+        InputResponses(responses): InputResponses,
         context: RequestContext<RoleServer>,
-    ) -> Result<String, String> {
+    ) -> Result<CallToolResponse, String> {
         let schema = ElicitationSchema::builder()
             .required_string("answer")
             .build()
             .map_err(|e| e.to_string())?;
-        let result = context
-            .peer
-            .create_elicitation(ElicitRequestParams::FormElicitationParams {
-                meta: None,
-                message: question,
-                requested_schema: schema,
-            })
-            .await
-            .map_err(|e| format!("elicitation failed: {e}"))?;
-        Ok(match result.action {
+        let request = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: question,
+            requested_schema: schema,
+        };
+        let result: ElicitResult = if answers_in_retry(&context) {
+            match input_response(responses).map_err(|e| format!("elicitation failed: {e}"))? {
+                Some(result) => result,
+                None => return Ok(ask(InputRequest::Elicitation(ElicitRequest::new(request)))),
+            }
+        } else {
+            context
+                .peer
+                .create_elicitation(request)
+                .await
+                .map_err(|e| format!("elicitation failed: {e}"))?
+        };
+        Ok(answered(match result.action {
             ElicitationAction::Accept => {
                 format!("accept: {}", result.content.unwrap_or_default())
             }
             ElicitationAction::Decline => "decline".to_owned(),
             _ => "cancel".to_owned(),
-        })
+        }))
     }
 
     #[tool(description = "List the roots the client offers, one URI per line")]
-    async fn roots(&self, context: RequestContext<RoleServer>) -> Result<String, String> {
-        let roots = context
-            .peer
-            .list_roots()
-            .await
-            .map_err(|e| format!("roots failed: {e}"))?;
-        Ok(roots
-            .roots
-            .iter()
-            .map(|r| r.uri.clone())
-            .collect::<Vec<_>>()
-            .join("\n"))
+    async fn roots(
+        &self,
+        InputResponses(responses): InputResponses,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, String> {
+        let roots: ListRootsResult = if answers_in_retry(&context) {
+            match input_response(responses).map_err(|e| format!("roots failed: {e}"))? {
+                Some(roots) => roots,
+                None => {
+                    return Ok(ask(InputRequest::ListRoots(ListRootsRequest::default())));
+                }
+            }
+        } else {
+            context
+                .peer
+                .list_roots()
+                .await
+                .map_err(|e| format!("roots failed: {e}"))?
+        };
+        Ok(answered(
+            roots
+                .roots
+                .iter()
+                .map(|r| r.uri.clone())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
     }
 
     #[tool(description = "Tell the client that a resource changed (only if it is subscribed to)")]

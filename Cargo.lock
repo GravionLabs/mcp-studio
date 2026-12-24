@@ -2875,6 +2875,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "reqwest",
  "rmcp",
  "schemars 1.2.2",
  "serde",
