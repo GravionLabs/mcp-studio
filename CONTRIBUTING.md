@@ -76,7 +76,7 @@ Before a release, try an installed build (or `pnpm tauri build --debug`), not on
 | `src-tauri/`                    | Thin Tauri layer: commands, events, plugins                                   |
 | `crates/mcp-studio-core/`       | Domain logic without Tauri: registry, sessions, recording, proxies, storage   |
 | `crates/mcp-studio-llm/`        | LLM providers: Anthropic, OpenAI-compatible and Ollama                        |
-| `crates/mcp-studio-cli/`        | Command-line program that runs flow files (`run --help`)                      |
+| `crates/mcp-studio-cli/`        | Command-line program for flows and test suites (`run --help`, `test --help`)  |
 | `crates/mcp-studio-proxy/`      | Program a client starts to reach a server through MCP Studio                  |
 | `crates/mcp-studio-testserver/` | Deterministic reference MCP server (stdio and HTTP) used by integration tests |
 | `docs/`                         | Product spec, architecture, data model, and architecture decision records     |

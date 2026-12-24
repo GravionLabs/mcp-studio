@@ -1,16 +1,19 @@
-//! What `run` prints about a finished run: text for people, or one JSON object for scripts.
+//! What `run` and `test` print: text for people, or one JSON object for scripts.
 //!
-//! Both forms are built here from the stored run, and every value of the run is masked before it is
-//! written.
+//! Every value is masked before it is written, and before it is escaped or written as JSON, which
+//! would turn a secret into another text.
 
 use mcp_studio_core::{
+    compare::{CaseResult, VariantResult},
     flow_runs::{FlowRun, RunStatus, StepStatus},
     secrets::Redactor,
 };
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 
-/// The version of the JSON shape. Raise it when a field changes its meaning or goes away.
+use crate::common::masked;
+
+/// The version of the JSON shape of `run`. Raise it when a field changes its meaning or goes away.
 const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -123,67 +126,97 @@ impl Report {
     }
 }
 
-/// Masks every text of `value`, and every number that shows a secret. This happens before the value
-/// is written as JSON, which would escape a secret into another text.
-fn masked(value: &Value, redactor: &Redactor) -> Value {
-    match value {
-        Value::String(text) => Value::String(redactor.redact(text)),
-        Value::Number(number) => {
-            let text = number.to_string();
-            let redacted = redactor.redact(&text);
-            if redacted == text {
-                value.clone()
-            } else {
-                Value::String(redacted)
-            }
-        }
-        Value::Array(items) => items.iter().map(|item| masked(item, redactor)).collect(),
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| (redactor.redact(key), masked(value, redactor)))
-                .collect(),
-        ),
-        other => other.clone(),
+/// A finished run of a suite.
+pub struct Tested<'a> {
+    pub suite: &'a str,
+    pub server: &'a str,
+    pub model: &'a str,
+    pub result: &'a VariantResult,
+}
+
+/// The lines to print: one per case and the totals as text, or one JSON object.
+pub fn lines(tested: &Tested<'_>, format: Format, redactor: &Redactor) -> Vec<String> {
+    match format {
+        Format::Text => text(tested.result, redactor),
+        Format::Json => vec![masked(&object(tested), redactor).to_string()],
     }
 }
 
-/// The secrets and how each of them looks inside a JSON text, which a server or the engine may have
-/// written into a value.
-pub fn redactor(secrets: Vec<String>) -> Redactor {
-    let escaped: Vec<String> = secrets
+fn text(result: &VariantResult, redactor: &Redactor) -> Vec<String> {
+    let mut lines: Vec<String> = result
+        .results
         .iter()
-        .filter_map(|secret| {
-            let quoted = Value::String(secret.clone()).to_string();
-            let inner = &quoted[1..quoted.len() - 1];
-            (inner != secret).then(|| inner.to_owned())
+        .enumerate()
+        .map(|(index, case)| case_line(index + 1, case, redactor))
+        .collect();
+    lines.push(format!("{}/{} passed", result.passed, result.total));
+    lines.push(format!(
+        "tokens: {} input, {} output",
+        result.input_tokens, result.output_tokens
+    ));
+    lines
+}
+
+fn case_line(number: usize, case: &CaseResult, redactor: &Redactor) -> String {
+    let verdict = if case.passed { "pass" } else { "fail" };
+    // `{:?}` keeps a text with line breaks on one line.
+    let did = match (&case.error, &case.called_tool) {
+        (Some(error), _) => format!("error: {}", redactor.redact(error)),
+        (None, Some(tool)) => format!("the model called the tool {}", redactor.redact(tool)),
+        (None, None) if case.answer.is_empty() => {
+            "the model called no tool and said nothing".into()
+        }
+        (None, None) => format!(
+            "the model called no tool and answered {:?}",
+            redactor.redact(&case.answer)
+        ),
+    };
+    let line = format!(
+        "{verdict} {number} {:?}: expected that {}; {did}",
+        redactor.redact(&case.input),
+        redactor.redact(&case.expectation.describe()),
+    );
+    line.replace(|c: char| c.is_control(), " ")
+}
+
+fn object(tested: &Tested<'_>) -> Value {
+    let result = tested.result;
+    let cases: Vec<Value> = result
+        .results
+        .iter()
+        .enumerate()
+        .map(|(index, case)| {
+            json!({
+                "number": index + 1,
+                "input": case.input,
+                "expectation": case.expectation,
+                "passed": case.passed,
+                "calledTool": case.called_tool,
+                "answer": case.answer,
+                "inputTokens": case.input_tokens,
+                "outputTokens": case.output_tokens,
+                "error": case.error,
+            })
         })
         .collect();
-    Redactor::new(secrets.into_iter().chain(escaped))
+    json!({
+        "version": 1,
+        "suite": tested.suite,
+        "server": tested.server,
+        "model": tested.model,
+        "passed": result.passed,
+        "total": result.total,
+        "inputTokens": result.input_tokens,
+        "outputTokens": result.output_tokens,
+        "cases": cases,
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use mcp_studio_core::secrets::MASK;
     use serde_json::json;
 
     use super::*;
-
-    #[test]
-    fn secrets_are_masked_inside_structured_outputs() {
-        let redactor = redactor(vec!["a\"b".to_owned(), "4711".to_owned()]);
-        let value = json!({ "list": ["x a\"b y"], "n": 1, "pin": 4711, "a\"b": true });
-        assert_eq!(
-            masked(&value, &redactor),
-            json!({ "list": [format!("x {MASK} y")], "n": 1, "pin": MASK, MASK: true })
-        );
-    }
-
-    #[test]
-    fn a_secret_written_as_json_inside_a_text_is_masked() {
-        let redactor = redactor(vec!["a\"b\\c".to_owned()]);
-        let text = json!({ "token": "a\"b\\c" }).to_string();
-        assert_eq!(redactor.redact(&text), format!("{{\"token\":\"{MASK}\"}}"));
-    }
 
     #[test]
     fn a_denial_explains_a_run_that_has_no_error_of_its_own() {
