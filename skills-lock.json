@@ -50,20 +50,6 @@
       "source": "GravionLabs/skills",
       "sourceType": "github"
     },
-    "rust-implementation": {
-      "commit": "0315734f8cd2209d4d1fabc33c019fe0fef50314",
-      "computedHash": "d9fbc65f59d74e98dec58c5b578415e098b54280e5545f4c1f6490de2668085d",
-      "skillPath": "skills/rust/rust-implementation/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "rust-test": {
-      "commit": "474afe4b24896933bd05fa4aad3df6103356b9ac",
-      "computedHash": "7f393b8e651ba1ca256176de949be55a489d9cd594bd4685419cee09db7f3049",
-      "skillPath": "skills/rust/rust-test/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
     "setup-oxc-husky": {
       "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
       "computedHash": "96264fae0243f39dcd1b18229677ec8be404b48d5b498fc9bd4f6f5638913595",
