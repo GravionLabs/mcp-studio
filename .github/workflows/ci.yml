@@ -71,16 +71,14 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     env:
-      # Debug info and incremental data make the target directory huge (Tauri, rmcp, sqlx);
-      # the runner's disk fills up otherwise.
+      # Debug info and incremental data make the target directory, and with it the cache, huge
+      # (Tauri, rmcp, sqlx).
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
       CARGO_PROFILE_TEST_DEBUG: 0
       # Also run the compatibility tests against the official reference server (needs Node.js).
       MCP_STUDIO_EVERYTHING: 1
     steps:
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -103,6 +101,9 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      - name: Measure the disk (temporary)
+        if: always()
+        run: df -h / && du -sh target
 
   determine-version:
     name: Determine version
