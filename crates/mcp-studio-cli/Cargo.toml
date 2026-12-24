@@ -1,6 +1,6 @@
 [package]
 name = "mcp-studio-cli"
-description = "MCP Studio command-line program: runs flow files. Not a Tauri sidecar and not part of the installers."
+description = "MCP Studio command-line program: runs flow files and test suites. Not a Tauri sidecar and not part of the installers."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

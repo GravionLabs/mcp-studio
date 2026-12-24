@@ -2,4 +2,5 @@
 
 mod cli;
 mod run;
+mod suite;
 mod support;

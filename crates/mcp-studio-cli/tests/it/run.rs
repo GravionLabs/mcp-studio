@@ -13,13 +13,13 @@ use crate::support::{command, server_binary};
 
 /// A servers file with a marker on the command line of its server, by which a test can tell whether
 /// a process of it is left.
-struct Servers {
-    dir: TempDir,
+pub(crate) struct Servers {
+    pub(crate) dir: TempDir,
     marker: String,
 }
 
 impl Servers {
-    fn new(template: impl FnOnce(&Path, &str) -> String) -> Self {
+    pub(crate) fn new(template: impl FnOnce(&Path, &str) -> String) -> Self {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let marker = format!(
             "marker-{}",
@@ -31,7 +31,7 @@ impl Servers {
     }
 
     /// The fixture with the reference server.
-    fn reference() -> Self {
+    pub(crate) fn reference() -> Self {
         Self::new(|_, marker| {
             std::fs::read_to_string(fixture("servers.json.template"))
                 .expect("the fixture")
@@ -40,11 +40,11 @@ impl Servers {
         })
     }
 
-    fn json(definition: serde_json::Value) -> Self {
+    pub(crate) fn json(definition: serde_json::Value) -> Self {
         Self::new(|_, _| json!({ "mcpServers": { "test": definition } }).to_string())
     }
 
-    fn file(&self) -> PathBuf {
+    pub(crate) fn file(&self) -> PathBuf {
         self.dir.path().join("servers.json")
     }
 
@@ -74,7 +74,7 @@ impl Servers {
             .success()
     }
 
-    fn assert_no_server_left(&self) {
+    pub(crate) fn assert_no_server_left(&self) {
         #[cfg(unix)]
         assert!(!self.running(), "a server process is left: {}", self.marker);
         #[cfg(not(unix))]
@@ -82,14 +82,14 @@ impl Servers {
     }
 }
 
-fn fixture(name: &str) -> PathBuf {
+pub(crate) fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(name)
 }
 
 /// The exit code, stdout and stderr.
-fn parts(output: &Output) -> (Option<i32>, String, String) {
+pub(crate) fn parts(output: &Output) -> (Option<i32>, String, String) {
     (
         output.status.code(),
         String::from_utf8_lossy(&output.stdout).into_owned(),
@@ -149,7 +149,7 @@ fn a_failing_step_exits_1_and_the_text_shows_which_one() {
 }
 
 /// Exit code 2, nothing on stdout, and stderr with every one of `named`.
-fn assert_config_error(output: &Output, named: &[&str]) {
+pub(crate) fn assert_config_error(output: &Output, named: &[&str]) {
     let (code, stdout, stderr) = parts(output);
     assert_eq!(code, Some(2), "{stdout}{stderr}");
     assert_eq!(stdout, "");

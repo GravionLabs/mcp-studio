@@ -1,0 +1,6 @@
+kind: mcp-studio-suite
+version: 1
+name: empty
+server: test
+systemPrompt: Be brief.
+cases: []

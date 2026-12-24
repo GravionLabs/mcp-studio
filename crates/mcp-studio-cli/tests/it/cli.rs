@@ -49,6 +49,33 @@ fn run_help_documents_every_option_and_the_exit_codes() {
 }
 
 #[test]
+fn test_help_documents_every_option_and_the_exit_codes() {
+    let output = cli()
+        .args(["test", "--help"])
+        .output()
+        .expect("run the binary");
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    for text in [
+        "<SUITE.YAML>",
+        "--servers <FILE>",
+        "--model <PROVIDER:MODEL>",
+        "--format <FORMAT>",
+        "text, json",
+        "--timeout <SECONDS>",
+        "--ollama-url <URL>",
+        "--openai-url <URL>",
+        "Exit codes:",
+        "0  every case passed",
+        "1  a case failed",
+        "2  usage or configuration error",
+    ] {
+        assert!(stdout.contains(text), "{text} is missing in {stdout}");
+    }
+}
+
+#[test]
 fn a_wrong_call_is_a_usage_error() {
     for args in [
         vec![],
@@ -56,6 +83,27 @@ fn a_wrong_call_is_a_usage_error() {
         vec!["run", "flow.yaml"],
         vec!["run", "f", "--servers", "s", "--input", "novalue"],
         vec!["run", "f", "--servers", "s", "--timeout", "0"],
+        vec!["test", "suite.yaml", "--servers", "s"],
+        vec![
+            "test",
+            "s",
+            "--servers",
+            "s",
+            "--model",
+            "m",
+            "--format",
+            "xml",
+        ],
+        vec![
+            "test",
+            "s",
+            "--servers",
+            "s",
+            "--model",
+            "m",
+            "--timeout",
+            "0",
+        ],
     ] {
         let output = cli().args(&args).output().expect("run the binary");
         assert_eq!(output.status.code(), Some(2), "{args:?}");

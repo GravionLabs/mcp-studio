@@ -1,0 +1,10 @@
+kind: mcp-studio-suite
+version: 1
+name: unknown
+server: nowhere
+systemPrompt: Be brief.
+cases:
+  - input: Please echo hi
+    expectation:
+      kind: tool
+      name: echo
