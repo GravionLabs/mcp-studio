@@ -44,16 +44,20 @@ impl AnthropicProvider {
         }
     }
 
-    /// Creates the provider with the API key from the OS keyring.
+    /// Creates the provider with the API key from the secret store.
     pub fn from_store(store: &dyn SecretStore) -> Result<Self, LlmError> {
         let key = store
             .get(ANTHROPIC_KEY_NAME)
             .map_err(|e| LlmError::new(LlmErrorKind::Other, e.to_string()))?
             .filter(|k| !k.trim().is_empty())
             .ok_or_else(|| {
+                let message = "Add an Anthropic API key to use Anthropic models";
                 LlmError::new(
                     LlmErrorKind::Auth,
-                    "Add an Anthropic API key to use Anthropic models",
+                    match store.missing_hint(ANTHROPIC_KEY_NAME) {
+                        Some(hint) => format!("{message}: {hint}"),
+                        None => message.to_owned(),
+                    },
                 )
             })?;
         Ok(Self::new(key))
@@ -451,7 +455,10 @@ mod tests {
         routing::post,
         Router,
     };
-    use mcp_studio_core::{llm::ToolDefinition, secrets::MemoryStore};
+    use mcp_studio_core::{
+        llm::ToolDefinition,
+        secrets::{EnvStore, MemoryStore},
+    };
 
     use super::*;
 
@@ -753,6 +760,17 @@ mod tests {
         store.set(ANTHROPIC_KEY_NAME, "sk-real").unwrap();
         let provider = AnthropicProvider::from_store(&store).unwrap();
         assert_eq!(provider.name(), "anthropic");
+    }
+
+    #[test]
+    fn a_missing_key_names_the_variables_to_set() {
+        let store = EnvStore::new(|_| None);
+        let missing = AnthropicProvider::from_store(&store).err().unwrap();
+        assert_eq!(
+            missing.message,
+            "Add an Anthropic API key to use Anthropic models: set the environment variable \
+             MCP_STUDIO_SECRET_ANTHROPIC_API_KEY or ANTHROPIC_API_KEY"
+        );
     }
 
     #[test]
