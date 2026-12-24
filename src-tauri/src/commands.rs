@@ -16,6 +16,7 @@ use mcp_studio_core::{
     },
     flow::{self, Flow, FlowValidation, ToolCatalog},
     flow_gen::{self, GeneratedFlow},
+    flow_live::{ConfiguredModels, SessionTools},
     flow_replay::ReplayTools,
     flow_run::{self, Decision, FlowEngine, RunRequest, ToolPolicy},
     flow_runs::{FlowRun, RunSummary},
@@ -382,7 +383,7 @@ pub async fn flow_run_start(
     if state.running_flows.lock().unwrap().contains_key(&run_id) {
         return Err(CommandError("this run is already going".into()));
     }
-    let tools = Arc::new(crate::flow_runtime::SessionTools {
+    let tools = Arc::new(SessionTools {
         sessions: state.sessions.clone(),
         registry: state.registry.clone(),
         environment_id,
@@ -421,9 +422,13 @@ async fn spawn_run(
     let engine = FlowEngine::new(
         state.db.clone(),
         tools,
-        Arc::new(crate::flow_runtime::ConfiguredModels {
+        Arc::new(ConfiguredModels {
             settings,
             secrets: state.secrets.clone(),
+            resolver: |settings, secrets, model| {
+                mcp_studio_llm::resolve(settings, secrets, model)
+                    .map(|resolved| (resolved.provider, resolved.model))
+            },
         }),
         Arc::new(crate::flow_runtime::AskInWebview {
             app: app.clone(),
@@ -474,7 +479,7 @@ pub async fn flow_run_replay(
         source.flow.clone()
     };
     // Servers that are still around describe their tools; otherwise the record does.
-    let live = Arc::new(crate::flow_runtime::SessionTools {
+    let live = Arc::new(SessionTools {
         sessions: state.sessions.clone(),
         registry: state.registry.clone(),
         environment_id,
