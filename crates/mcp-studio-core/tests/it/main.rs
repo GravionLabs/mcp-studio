@@ -8,6 +8,7 @@ mod client_routes;
 mod everything;
 mod http_proxy;
 mod http_proxy_auth;
+mod lifecycle;
 mod oauth;
 mod proxy;
 mod rmcp_spike;

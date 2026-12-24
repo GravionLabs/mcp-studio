@@ -23,6 +23,7 @@ pub mod flow_yaml;
 pub mod flows;
 pub mod history;
 pub mod http_proxy;
+mod lifecycle;
 pub mod lint;
 pub mod llm;
 pub mod message_store;

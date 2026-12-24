@@ -26,18 +26,19 @@ use rmcp::{
         ClientCapabilities, ClientConfig, ClientRequest, CreateMessageRequestParams,
         CreateMessageResult, ElicitRequestParams, ElicitResult, ElicitationAction,
         ElicitationCapability, ErrorCode, FormElicitationCapability, Implementation,
-        ListRootsResult, ProgressNotificationParam, ResourceUpdatedNotificationParam, Root,
-        RootsCapabilities, SamplingCapability, SamplingMessage, ServerResult,
+        ListRootsResult, ProgressNotificationParam, ProtocolVersion,
+        ResourceUpdatedNotificationParam, Root, RootsCapabilities, SamplingCapability,
+        SamplingMessage, ServerResult,
     },
     service::{
         MaybeSendFuture, NotificationContext, Peer, PeerRequestOptions, QuitReason, RequestContext,
         RunningService, RunningServiceCancellationToken,
     },
     transport::{
-        streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
-        TokioChildProcess,
+        streamable_http_client::{StreamableHttpClient, StreamableHttpClientTransportConfig},
+        StreamableHttpClientTransport, TokioChildProcess,
     },
-    ClientHandler, ErrorData as McpError, RoleClient, ServiceExt,
+    ClientHandler, ErrorData as McpError, RoleClient,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -57,6 +58,7 @@ use crate::{
         ResourceUpdatedEvent, StatusEvent,
     },
     history::{History, NewEntry},
+    lifecycle::{self, Cancellable, SilentProbe},
     message_store::MessageWriter,
     model::JsonValue,
     oauth::{self, KeyringCredentialStore, UrlOpener},
@@ -96,7 +98,7 @@ pub struct ToolCallResult {
     pub duration_ms: i64,
 }
 
-/// How long a server may take to answer `initialize` before the attempt is abandoned.
+/// How long connecting may take, `server/discover` and a fallback to `initialize` together.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delays before automatic reconnect attempts after an unexpected disconnect.
 const RECONNECT_DELAYS: [Duration; 3] = [
@@ -256,6 +258,8 @@ impl ClientHandler for StudioClient {
     fn get_info(&self) -> ClientConfig {
         let mut config = ClientConfig::default();
         config.client_info = Implementation::new("mcp-studio", env!("CARGO_PKG_VERSION"));
+        // The version of the handshake; the probe before it asks for 2026-07-28.
+        config.protocol_version = ProtocolVersion::LATEST_WITH_INITIALIZE;
         let mut capabilities = ClientCapabilities::default();
         capabilities.sampling = Some(SamplingCapability::default());
         capabilities.elicitation =
@@ -547,12 +551,12 @@ impl SessionManager {
         })
     }
 
-    /// Changes how long connecting may take (default 30 seconds).
     /// Uses `credential` instead of the Azure CLI for servers that sign in with the Azure login.
     pub fn set_azure_credential(&self, credential: Arc<dyn TokenCredential>) {
         *self.azure_credential.lock().unwrap() = Some(credential);
     }
 
+    /// Changes how long connecting may take (default 30 seconds).
     pub fn set_connect_timeout(&self, timeout: Duration) {
         *self.connect_timeout.lock().unwrap() = timeout;
     }
@@ -724,31 +728,31 @@ impl SessionManager {
         let connected: DbResult<RunningService<RoleClient, StudioClient>> = async {
             match prepared.transport {
                 TransportKind::Stdio => {
-                    let (process, stderr) = spawn_stdio(&prepared)?;
-                    if let Some(stderr) = stderr {
-                        let logger = self.logger.clone();
-                        let id = server_id.to_owned();
-                        tokio::spawn(async move {
-                            let mut lines = BufReader::new(stderr).lines();
-                            while let Ok(Some(line)) = lines.next_line().await {
-                                logger.log(&id, LogSource::Stderr, "info", &line);
-                            }
-                        });
-                    }
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(process, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    lifecycle::connect(handler, timeout, SilentProbe::SameTransport, || {
+                        let (process, stderr) = spawn_stdio(&prepared)?;
+                        if let Some(stderr) = stderr {
+                            let logger = self.logger.clone();
+                            let id = server_id.to_owned();
+                            tokio::spawn(async move {
+                                let mut lines = BufReader::new(stderr).lines();
+                                while let Ok(Some(line)) = lines.next_line().await {
+                                    logger.log(&id, LogSource::Stderr, "info", &line);
+                                }
+                            });
+                        }
+                        let transport =
+                            RecordingTransport::<_, RoleClient>::new(process, writer.recorder());
+                        Ok((transport, None))
+                    })
+                    .await
                 }
                 TransportKind::Http if server.input.oauth => {
                     let store = KeyringCredentialStore::new(self.secrets.clone(), server_id);
                     let scopes_configured = server.input.oauth_scopes.is_some();
                     let client =
                         oauth::auth_client(&prepared.url, store, scopes_configured).await?;
-                    let http =
-                        StreamableHttpClientTransport::with_client(client, http_config(&prepared)?);
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    let config = http_config(&prepared)?;
+                    connect_http(handler, timeout, client, config, &writer).await
                 }
                 TransportKind::Http if server.input.azure_credentials => {
                     let credential = self.azure_credential.lock().unwrap().clone();
@@ -758,17 +762,13 @@ impl SessionManager {
                         credential,
                     )
                     .await?;
-                    let http =
-                        StreamableHttpClientTransport::with_client(client, http_config(&prepared)?);
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    let config = http_config(&prepared)?;
+                    connect_http(handler, timeout, client, config, &writer).await
                 }
                 TransportKind::Http => {
-                    let http = StreamableHttpClientTransport::from_config(http_config(&prepared)?);
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    let config = http_config(&prepared)?;
+                    let client = default_http_client()?;
+                    connect_http(handler, timeout, client, config, &writer).await
                 }
             }
         }
@@ -1227,23 +1227,47 @@ fn tool_result(reply: ServerResult) -> Option<CallToolResult> {
     Some(result)
 }
 
-async fn initialize<T, E, A>(
+/// The client `StreamableHttpClientTransport::from_config` builds, which rmcp does not export:
+/// no idle pooling, and only same-origin 307 and 308 redirects, so that the headers of a server never
+/// reach another host.
+fn default_http_client() -> DbResult<reqwest::Client> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        let keeps_body = matches!(attempt.status().as_u16(), 307 | 308);
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if keeps_body && same_origin && attempt.previous().len() <= 10 {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .redirect(redirects)
+        .build()
+        .map_err(|e| DbError::Connection(format!("could not build the HTTP client: {e}")))
+}
+
+/// Connects over Streamable HTTP, with a new transport and recording tap for every attempt.
+async fn connect_http<C>(
     handler: StudioClient,
-    transport: T,
     timeout: Duration,
+    client: C,
+    config: StreamableHttpClientTransportConfig,
+    writer: &MessageWriter,
 ) -> DbResult<RunningService<RoleClient, StudioClient>>
 where
-    T: rmcp::transport::IntoTransport<RoleClient, E, A>,
-    E: std::error::Error + Send + Sync + 'static,
+    C: StreamableHttpClient + Sync,
 {
-    match tokio::time::timeout(timeout, handler.serve(transport)).await {
-        Ok(Ok(running)) => Ok(running),
-        Ok(Err(error)) => Err(DbError::Connection(format!("initialize failed: {error}"))),
-        Err(_) => Err(DbError::Connection(format!(
-            "the server did not answer initialize within {} seconds",
-            timeout.as_secs().max(1)
-        ))),
-    }
+    lifecycle::connect(handler, timeout, SilentProbe::NewTransport, || {
+        let (client, guard) = Cancellable::new(client.clone());
+        let http = StreamableHttpClientTransport::with_client(client, config.clone());
+        let transport = RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
+        Ok((transport, Some(guard)))
+    })
+    .await
 }
 
 /// The command line of a stdio server, with environment, working directory, and the login-shell
