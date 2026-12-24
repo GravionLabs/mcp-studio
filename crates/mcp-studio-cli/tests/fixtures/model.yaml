@@ -1,0 +1,9 @@
+version: 1
+name: asks a model
+steps:
+  - id: ask
+    type: llm
+    model: claude-sonnet-5-5
+    prompt: Say hello.
+outputs:
+  answer: "{{ steps.ask.text }}"

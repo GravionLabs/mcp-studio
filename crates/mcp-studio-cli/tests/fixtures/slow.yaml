@@ -1,0 +1,10 @@
+version: 1
+name: a slow call
+steps:
+  - id: wait
+    type: tool
+    server: test
+    tool: sleep
+    arguments: { ms: 600000 }
+outputs:
+  answer: "{{ steps.wait.result }}"
