@@ -39,6 +39,13 @@ sequenceDiagram
   forwards to the upstream URL, including auth headers. Because it adds credentials, it refuses
   requests whose `Host` is not a loopback name with its own port and requests whose `Origin` is a
   page of another site (protection against DNS rebinding).
+- The HTTP proxy groups requests into recordings per server. A client with a session has one per
+  `Mcp-Session-Id`, from `initialize` to `DELETE`. A stateless client (2026-07-28) has one per client
+  info (`_meta`) and peer address, or per peer address alone when it sends no client info. Every
+  recording also ends after 15 minutes without a request.
+- A proxy session stores the protocol version from the `Mcp-Protocol-Version` header or the request
+  `_meta`, and server info and capabilities (secrets masked) from the answer to `initialize` or
+  `server/discover`. What no message said stays empty.
 - The UI offers a "copy client config" button that generates the snippet for Claude Code
   (`.mcp.json`) and Claude Desktop.
 - Proxy sessions are stored with `sessions.origin = 'proxy'`.

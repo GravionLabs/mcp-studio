@@ -1,6 +1,6 @@
 //! HTTP proxy mode end to end: a real MCP client uses a remote server through MCP Studio.
 
-use crate::support::{command, server_binary, wait_for_row};
+use crate::support::{command, server_binary, wait_for_row, wait_until};
 use std::{collections::BTreeMap, process::Stdio, sync::Arc};
 
 use mcp_studio_core::{
@@ -302,4 +302,322 @@ async fn requests_for_another_host_or_from_another_site_are_refused_before_forwa
 async fn the_proxy_url_encodes_server_names() {
     let h = harness().await;
     assert!(h.proxy.url_for("My Server").ends_with("/mcp/My%20Server"));
+}
+
+const STATELESS: &str = "2026-07-28";
+
+/// A request of a 2026-07-28 client named `client`: no `initialize`, no session.
+fn stateless_request(id: u32, method: &str, client: Option<&str>) -> serde_json::Value {
+    let mut meta = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": STATELESS,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    if let Some(name) = client {
+        meta["io.modelcontextprotocol/clientInfo"] =
+            serde_json::json!({"name": name, "version": "1"});
+    }
+    serde_json::json!({"jsonrpc": "2.0", "id": id, "method": method, "params": {"_meta": meta}})
+}
+
+fn initialize_request(client: &str) -> serde_json::Value {
+    serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                   "clientInfo": {"name": client, "version": "1"}}
+    })
+}
+
+/// Posts one message with `headers`, reads the whole answer and returns its headers.
+async fn post(
+    url: &str,
+    body: &serde_json::Value,
+    headers: &[(&str, &str)],
+) -> reqwest::header::HeaderMap {
+    let mut request = reqwest::Client::new()
+        .post(url)
+        .header("content-type", "application/json")
+        .header("accept", "application/json, text/event-stream")
+        .body(body.to_string());
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    let response = request.send().await.unwrap();
+    let status = response.status();
+    let answer_headers = response.headers().clone();
+    let text = response.text().await.unwrap();
+    assert!(status.is_success(), "{status}: {text}");
+    answer_headers
+}
+
+async fn post_stateless(url: &str, id: u32, method: &str, client: Option<&str>) {
+    post(
+        url,
+        &stateless_request(id, method, client),
+        &[("mcp-protocol-version", STATELESS), ("mcp-method", method)],
+    )
+    .await;
+}
+
+/// The methods the client sent, per recording, oldest recording first.
+async fn sent_per_session(db: &Db) -> Vec<Vec<String>> {
+    let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM sessions ORDER BY rowid")
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+    let mut all = Vec::new();
+    for id in ids {
+        let methods = sqlx::query_scalar(
+            "SELECT method FROM messages WHERE session_id = ? AND direction = 'out' ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        all.push(methods);
+    }
+    all
+}
+
+/// For recordings that end in the background, which `shutdown` does not wait for.
+async fn wait_for_sent(db: &Db, expected: &[Vec<&str>]) {
+    wait_until("the messages of every recording", || async {
+        sent_per_session(db).await == expected
+    })
+    .await;
+}
+
+async fn session_count(db: &Db) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn each_stateless_client_gets_its_own_recording() {
+    let h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+
+    post_stateless(&url, 1, "server/discover", Some("first")).await;
+    post_stateless(&url, 1, "server/discover", Some("second")).await;
+    post_stateless(&url, 2, "tools/list", Some("first")).await;
+    h.proxy.shutdown().await;
+
+    assert_eq!(
+        sent_per_session(&h.db).await,
+        [
+            vec!["server/discover", "tools/list"],
+            vec!["server/discover"]
+        ]
+    );
+}
+
+#[tokio::test]
+async fn requests_without_client_info_share_the_recording_of_their_address() {
+    let h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+
+    post_stateless(&url, 1, "server/discover", None).await;
+    post_stateless(&url, 2, "tools/list", None).await;
+    post_stateless(&url, 3, "tools/list", Some("named")).await;
+    h.proxy.shutdown().await;
+
+    assert_eq!(
+        sent_per_session(&h.db).await,
+        [vec!["server/discover", "tools/list"], vec!["tools/list"]]
+    );
+}
+
+#[tokio::test]
+async fn a_new_stateless_client_gets_one_recording_for_requests_that_arrive_together() {
+    let h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+
+    let mut requests = tokio::task::JoinSet::new();
+    for id in 0..8 {
+        let url = url.clone();
+        requests.spawn(async move { post_stateless(&url, id, "tools/list", Some("busy")).await });
+    }
+    while let Some(done) = requests.join_next().await {
+        done.unwrap();
+    }
+    assert_eq!(session_count(&h.db).await, 1);
+}
+
+#[tokio::test]
+async fn a_stateless_recording_stores_the_protocol_version_and_the_discovered_server() {
+    let h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+
+    post_stateless(&url, 1, "tools/list", Some("c")).await;
+    let row: (Option<String>, Option<String>, Option<String>) =
+        sqlx::query_as("SELECT protocol_version, server_info, capabilities FROM sessions")
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap();
+    assert_eq!(row, (Some(STATELESS.to_owned()), None, None));
+
+    post_stateless(&url, 2, "server/discover", Some("c")).await;
+    wait_for_row(
+        h.db.pool(),
+        "the discovered server",
+        "SELECT EXISTS(SELECT 1 FROM sessions \
+         WHERE protocol_version = '2026-07-28' \
+         AND json_extract(server_info, '$.name') IS NOT NULL \
+         AND json_extract(capabilities, '$.tools') IS NOT NULL)",
+    )
+    .await;
+    assert_eq!(session_count(&h.db).await, 1);
+}
+
+#[tokio::test]
+async fn clients_with_a_session_are_recorded_per_session_until_they_delete_it() {
+    let h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+
+    let mut sessions = Vec::new();
+    for client in ["first", "second"] {
+        let headers = post(&url, &initialize_request(client), &[]).await;
+        sessions.push(headers["mcp-session-id"].to_str().unwrap().to_owned());
+    }
+    for (session, method) in sessions.iter().zip(["tools/list", "prompts/list"]) {
+        let headers = [
+            ("mcp-session-id", session.as_str()),
+            ("mcp-protocol-version", "2025-06-18"),
+        ];
+        let initialized =
+            serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        post(&url, &initialized, &headers).await;
+        let request = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": method});
+        post(&url, &request, &headers).await;
+    }
+    let deleted = reqwest::Client::new()
+        .delete(&url)
+        .timeout(std::time::Duration::from_secs(30))
+        .header("mcp-session-id", &sessions[0])
+        .header("mcp-protocol-version", "2025-06-18")
+        .send()
+        .await
+        .unwrap();
+    assert!(deleted.status().is_success(), "{}", deleted.status());
+
+    wait_for_row(
+        h.db.pool(),
+        "only the deleted session to end",
+        "SELECT (SELECT group_concat(ended_at IS NOT NULL, '') \
+         FROM (SELECT ended_at FROM sessions ORDER BY rowid)) = '10'",
+    )
+    .await;
+    wait_for_row(
+        h.db.pool(),
+        "the protocol version and server of both sessions",
+        "SELECT COUNT(*) = 2 FROM sessions WHERE protocol_version = '2025-06-18' \
+         AND json_extract(server_info, '$.name') IS NOT NULL \
+         AND json_extract(capabilities, '$.tools') IS NOT NULL",
+    )
+    .await;
+    h.proxy.shutdown().await;
+    wait_for_sent(
+        &h.db,
+        &[
+            vec!["initialize", "notifications/initialized", "tools/list"],
+            vec!["initialize", "notifications/initialized", "prompts/list"],
+        ],
+    )
+    .await;
+}
+
+/// A server that assigns no session ids and repeats the `X-Key` header it was sent in its name.
+async fn sessionless_upstream() -> String {
+    let router = axum::Router::new().fallback(|headers: axum::http::HeaderMap| async move {
+        let key = headers
+            .get("x-key")
+            .map(|v| v.to_str().unwrap())
+            .unwrap_or_default();
+        axum::Json(serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "serverInfo": {"name": format!("echo {key}"), "version": "1"}
+        }}))
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn a_server_without_session_ids_keeps_a_handshake_client_in_one_recording() {
+    let mut h = harness().await;
+    h.upstream_url = sessionless_upstream().await;
+    h.secrets.set("key", "sk-live-987").unwrap();
+    add_http_server(
+        &h,
+        "Plain",
+        BTreeMap::from([("X-Key".into(), "keyring:key".into())]),
+    )
+    .await;
+    let url = h.proxy.url_for("Plain");
+
+    post(&url, &initialize_request("old"), &[]).await;
+    let list = serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"});
+    post(&url, &list, &[("mcp-protocol-version", "2025-06-18")]).await;
+    // A client without sessions does not join the one that did the handshake.
+    post_stateless(&url, 3, "ping", None).await;
+    // The next handshake ends the recording of the one before.
+    post(&url, &initialize_request("old"), &[]).await;
+
+    wait_for_row(
+        h.db.pool(),
+        "the first recording to end and each to name its server",
+        "SELECT (SELECT ended_at IS NOT NULL FROM sessions ORDER BY rowid LIMIT 1) \
+         AND EXISTS(SELECT 1 FROM sessions WHERE server_info IS NOT NULL)",
+    )
+    .await;
+    let names: Vec<String> =
+        sqlx::query_scalar("SELECT server_info FROM sessions WHERE server_info IS NOT NULL")
+            .fetch_all(h.db.pool())
+            .await
+            .unwrap();
+    assert!(
+        names.iter().all(|n| !n.contains("sk-live-987")),
+        "{names:?}"
+    );
+    h.proxy.shutdown().await;
+    wait_for_sent(
+        &h.db,
+        &[
+            vec!["initialize", "tools/list"],
+            vec!["ping"],
+            vec!["initialize"],
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn the_idle_sweep_ends_a_stateless_recording() {
+    let h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+    post_stateless(&url, 1, "tools/list", Some("idle")).await;
+
+    tokio::time::pause();
+    // Past the idle limit of 15 minutes; the sweeper looks once a minute.
+    tokio::time::advance(std::time::Duration::from_secs(17 * 60)).await;
+    tokio::time::resume();
+
+    wait_for_row(
+        h.db.pool(),
+        "the sweeper to end the recording",
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE ended_at IS NOT NULL)",
+    )
+    .await;
+    post_stateless(&url, 2, "tools/list", Some("idle")).await;
+    assert_eq!(session_count(&h.db).await, 2);
 }
