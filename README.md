@@ -146,6 +146,167 @@ exists (set `MCP_STUDIO_DEMO_SERVER_BIN` to point elsewhere) and otherwise the M
 through `npx`. The design is described in
 [Recording, proxy, token metering, and tracing](docs/specs/recording-and-observability.md).
 
+## Run flows in CI
+
+`mcp-studio-cli` runs a [flow file](docs/specs/flows.md) without the app, for scripts and CI. It
+keeps everything in memory and writes nothing to disk. It is not part of the installers: build or
+install it with a current stable Rust toolchain and a C compiler.
+
+```bash
+# Install from the repository; add `--rev <commit>` to pin a version
+cargo install --locked --git https://github.com/GravionLabs/mcp-studio mcp-studio-cli
+
+# Or build it in a checkout; the program is target/release/mcp-studio-cli
+cargo build --release -p mcp-studio-cli
+```
+
+### An example
+
+The servers a flow names come from a client config in the `mcpServers` format. This `servers.json`
+starts the test server of this repository (`cargo install --locked --path
+crates/mcp-studio-testserver`), which stands for your server:
+
+```json
+{
+  "mcpServers": {
+    "test": {
+      "command": "mcp-studio-testserver",
+      "env": { "API_TOKEN": "keyring:api-token" }
+    }
+  }
+}
+```
+
+The flow `flow.yaml` calls its `echo` tool:
+
+```yaml
+version: 1
+name: echo a message
+inputs:
+  message: { type: string }
+steps:
+  - id: call
+    type: tool
+    server: test
+    tool: echo
+    arguments:
+      message: "{{ inputs.message }}"
+outputs:
+  answer: "{{ steps.call.result }}"
+```
+
+```sh
+export MCP_STUDIO_SECRET_API_TOKEN=example-token
+mcp-studio-cli run flow.yaml --servers servers.json --input message=hello --allow-tools
+mcp-studio-cli run flow.yaml --servers servers.json --input message=hello --allow-tools --format json
+```
+
+`--input <name>=<value>` sets an input of the flow (repeat it for more), and `--timeout <seconds>`
+cancels a run that takes longer. `mcp-studio-cli run --help` lists every option.
+
+### Secrets
+
+A `keyring:<name>` value in the servers file is not read from your keyring but from the environment
+variable `MCP_STUDIO_SECRET_<NAME>`: the name in upper case, every other character than a letter or
+digit as `_` (`keyring:api-token` is `MCP_STUDIO_SECRET_API_TOKEN`). The keys of the models a flow
+asks may also come from `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`. A server only gets the secrets its
+definition names; it does not inherit the `MCP_STUDIO_SECRET_*` variables. Servers that sign in with
+OAuth or the Azure login are not supported.
+
+Secret values are printed as `••••••••`, in both formats. This covers the secrets the servers file
+references, the model keys, and values written in clear text (four characters or more) under a name
+that looks like a secret. A value that a server changes before it returns it, for example encodes or
+splits, is not recognized.
+
+### Allowing tools
+
+Nothing runs without consent, and in CI there is nobody to ask: without `--allow-tools` every tool
+call is denied and the run fails. With it every call of the flow is allowed, also the calls a model
+chooses, so only run flows and servers you trust. Questions that a server asks (sampling,
+elicitation) are declined.
+
+### Exit codes
+
+| Code | Meaning                                                                                                  |
+| ---- | -------------------------------------------------------------------------------------------------------- |
+| 0    | the run succeeded                                                                                        |
+| 1    | the run failed or was cancelled (a step failed, a tool call was denied, Ctrl-C, timeout)                 |
+| 2    | usage or configuration error: unreadable file, invalid flow, unknown server, missing secret, wrong input |
+
+### JSON output
+
+With `--format json` (the default is `text`) stdout holds one JSON object and nothing else; warnings
+and hints go to stderr. After exit code 2 no run started and stdout is empty. The second command
+above prints this, here spread over several lines:
+
+```json
+{
+  "version": 1,
+  "status": "succeeded",
+  "error": null,
+  "outputs": { "answer": "hello" },
+  "steps": [
+    {
+      "id": "inputs",
+      "status": "succeeded",
+      "durationMs": 1,
+      "error": null,
+      "output": { "message": "hello" }
+    },
+    {
+      "id": "call",
+      "status": "succeeded",
+      "durationMs": 3,
+      "error": null,
+      "output": {
+        "content": [{ "type": "text", "text": "hello" }],
+        "isError": false,
+        "result": "hello",
+        "structured": null
+      }
+    },
+    {
+      "id": "outputs",
+      "status": "succeeded",
+      "durationMs": 1,
+      "error": null,
+      "output": { "answer": "hello" }
+    }
+  ]
+}
+```
+
+| Field                | Value                                                                        |
+| -------------------- | ---------------------------------------------------------------------------- |
+| `version`            | `1`. It rises when a field changes its meaning or is removed                 |
+| `status`             | `succeeded`, `failed` or `cancelled`                                         |
+| `error`              | why the run did not succeed, else `null`                                     |
+| `outputs`            | the outputs of the flow by name; `null` when the run did not succeed         |
+| `steps`              | the steps the run reached, in order; a step after a failure is not listed    |
+| `steps[].id`         | the `id` of the step; `inputs` and `outputs` for those of the flow           |
+| `steps[].status`     | `succeeded`, `failed`, `skipped` (a condition jumped over it) or `cancelled` |
+| `steps[].durationMs` | milliseconds, or `null` when the step did not end                            |
+| `steps[].error`      | the error of the step, else `null`                                           |
+| `steps[].output`     | what the step produced, by the type of the step; `null` without an output    |
+
+A later version may add fields without raising `version`.
+
+### GitHub Actions
+
+With `flow.yaml` and `servers.json` in your repository, and your server installed by an earlier step:
+
+```yaml
+- uses: dtolnay/rust-toolchain@stable
+- run: cargo install --locked --git https://github.com/GravionLabs/mcp-studio mcp-studio-cli
+- run: >
+    mcp-studio-cli run flow.yaml --servers servers.json --input message=hello
+    --allow-tools --timeout 300 --format json > result.json
+  env:
+    MCP_STUDIO_SECRET_API_TOKEN: ${{ secrets.API_TOKEN }}
+```
+
+The step fails when the run does, with the exit codes above; `result.json` then holds the error.
+
 ## Documents
 
 - [Product spec](docs/specs/product-spec.md)

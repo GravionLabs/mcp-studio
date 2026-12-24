@@ -6,7 +6,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use serde_json::json;
+use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use crate::support::{command, server_binary};
@@ -148,6 +148,137 @@ fn a_failing_step_exits_1_and_the_text_shows_which_one() {
     servers.assert_no_server_left();
 }
 
+/// The exit code, the one JSON object stdout holds, and stderr.
+fn json_parts(output: &Output) -> (Option<i32>, Value, String) {
+    let (code, stdout, stderr) = parts(output);
+    assert_eq!(stdout.lines().count(), 1, "{stdout}{stderr}");
+    let report =
+        serde_json::from_str(&stdout).unwrap_or_else(|error| panic!("{error}: {stdout}{stderr}"));
+    (code, report, stderr)
+}
+
+/// The entry of a step in a JSON report.
+fn step<'a>(report: &'a Value, id: &str) -> &'a Value {
+    report["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .find(|step| step["id"] == id)
+        .unwrap_or_else(|| panic!("no step {id} in {report}"))
+}
+
+fn step_ids(report: &Value) -> Vec<&str> {
+    report["steps"]
+        .as_array()
+        .expect("steps")
+        .iter()
+        .map(|step| step["id"].as_str().expect("an id"))
+        .collect()
+}
+
+#[test]
+fn json_output_holds_the_status_the_outputs_and_every_step() {
+    let servers = Servers::reference();
+
+    let (code, report, stderr) = json_parts(&servers.run(
+        "echo.yaml",
+        &[
+            "--allow-tools",
+            "--input",
+            "message=hello",
+            "--format",
+            "json",
+        ],
+    ));
+
+    assert_eq!(code, Some(0), "{report}{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(report["version"], 1);
+    assert_eq!(report["status"], "succeeded");
+    assert_eq!(report["error"], Value::Null);
+    assert_eq!(report["outputs"], json!({ "answer": "hello" }));
+    // The inputs and the outputs of a flow are steps of its run.
+    assert_eq!(step_ids(&report), ["inputs", "call", "outputs"], "{report}");
+    let call = step(&report, "call");
+    assert_eq!(call["status"], "succeeded");
+    assert!(call["durationMs"].is_u64(), "{report}");
+    assert_eq!(call["error"], Value::Null);
+    assert_eq!(call["output"]["result"], "hello");
+    servers.assert_no_server_left();
+}
+
+#[test]
+fn json_output_of_a_failed_run_holds_the_error_of_the_failing_step() {
+    let servers = Servers::reference();
+
+    let (code, report, stderr) =
+        json_parts(&servers.run("failing.yaml", &["--allow-tools", "--format", "json"]));
+
+    assert_eq!(code, Some(1), "{report}{stderr}");
+    assert_eq!(report["status"], "failed");
+    assert!(
+        report["error"].as_str().unwrap().contains("step `broken`"),
+        "{report}"
+    );
+    assert_eq!(report["outputs"], Value::Null);
+    assert_eq!(step_ids(&report), ["first", "broken"], "{report}");
+    assert_eq!(step(&report, "first")["status"], "succeeded");
+    let broken = step(&report, "broken");
+    assert_eq!(broken["status"], "failed");
+    assert!(!broken["error"].as_str().unwrap().is_empty(), "{report}");
+    servers.assert_no_server_left();
+}
+
+#[test]
+fn json_output_of_a_denied_run_keeps_the_hint_off_stdout() {
+    let servers = Servers::reference();
+
+    let (code, report, stderr) = json_parts(&servers.run(
+        "echo.yaml",
+        &["--input", "message=hello", "--format", "json"],
+    ));
+
+    assert_eq!(code, Some(1), "{report}{stderr}");
+    assert_eq!(report["status"], "failed");
+    assert!(report["error"].is_string(), "{report}");
+    assert!(stderr.contains("--allow-tools"), "{stderr}");
+}
+
+#[test]
+fn json_output_masks_secrets_and_keeps_warnings_off_stdout() {
+    let servers = Servers::new(|_, _| {
+        json!({ "mcpServers": { "test": {
+            "command": server_binary(),
+            "env": { "API_TOKEN": "keyring:my-token", "API_KEY": "clear-text-value" }
+        } } })
+        .to_string()
+    });
+
+    let output = servers
+        .run_command("echo.yaml")
+        .args([
+            "--allow-tools",
+            "--format",
+            "json",
+            "--input",
+            "message=stored\"value clear-text-value model-key-value",
+        ])
+        .env("MCP_STUDIO_SECRET_MY_TOKEN", "stored\"value")
+        .env("ANTHROPIC_API_KEY", "model-key-value")
+        .output()
+        .expect("run the binary");
+
+    let (code, report, stderr) = json_parts(&output);
+    assert_eq!(code, Some(0), "{report}{stderr}");
+    assert_eq!(report["outputs"]["answer"], "•••••••• •••••••• ••••••••");
+    let text = report.to_string();
+    for value in ["stored", "clear-text-value", "model-key-value"] {
+        assert!(!text.contains(value), "{value} is in {text}");
+        assert!(!stderr.contains(value), "{value} is in {stderr}");
+    }
+    assert!(stderr.contains("warning:"), "{stderr}");
+}
+
 /// Exit code 2, nothing on stdout, and stderr with every one of `named`.
 fn assert_config_error(output: &Output, named: &[&str]) {
     let (code, stdout, stderr) = parts(output);
@@ -162,6 +293,9 @@ fn assert_config_error(output: &Output, named: &[&str]) {
 fn a_flow_that_names_an_unknown_server_exits_2() {
     let servers = Servers::reference();
     let output = servers.run("unknown-server.yaml", &["--allow-tools"]);
+    assert_config_error(&output, &["\"nowhere\""]);
+    // Before a run there is no report, also when one was asked for.
+    let output = servers.run("unknown-server.yaml", &["--format", "json"]);
     assert_config_error(&output, &["\"nowhere\""]);
 }
 
