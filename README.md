@@ -6,7 +6,9 @@ A desktop tool for registering, testing, debugging, and orchestrating
 Built with Tauri 2, a Rust core, and Angular 22. Everything runs locally; secrets live in your OS
 keyring.
 
-**Website**: <https://gravionlabs.github.io/mcp-studio/>, with getting started and the main features.
+**[Download the latest release](https://github.com/GravionLabs/mcp-studio/releases/latest)** for
+Windows, macOS or Linux ([install steps](#install)). The
+[website](https://gravionlabs.github.io/mcp-studio/) shows the main features.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/inspector-dark.png">
@@ -16,7 +18,57 @@ keyring.
 > Status: 1.0. Flows, token metering, tracing, and AI assistance are in; see the
 > [product spec](docs/specs/product-spec.md) for the design.
 
+## Install
+
+Download the file for your system from the
+[latest release](https://github.com/GravionLabs/mcp-studio/releases/latest); `<version>` below is its
+version number. Then make your first tool call with
+[Getting started](https://gravionlabs.github.io/mcp-studio/getting-started/) on the website.
+
+### Windows (64-bit x86)
+
+1. Download `MCP.Studio_<version>_x64-setup.exe` (setup program) or
+   `MCP.Studio_<version>_x64_en-US.msi` (Windows Installer).
+2. Run it and follow the installer.
+
+The Windows installers are not code-signed. SmartScreen may show **Windows protected your PC**:
+choose **More info**, then **Run anyway**. If Windows asks whether to allow the app to make changes,
+it names an **Unknown publisher**: choose **Yes**. Where Smart App Control is on, Windows can block
+an unsigned installer without offering a way to run it.
+
+### macOS
+
+1. Download the `.dmg` for your processor: `MCP.Studio_<version>_aarch64.dmg` for Apple silicon,
+   `MCP.Studio_<version>_x64.dmg` for Intel.
+2. Open it and drag **MCP Studio** into **Applications**.
+
+The app is signed with a Developer ID and notarized by Apple. On the first start macOS only says that
+it was downloaded from the internet: choose **Open**.
+
+### Linux (64-bit x86)
+
+Download one of these files and install or run it:
+
+- AppImage: `chmod +x MCP.Studio_<version>_amd64.AppImage`, then
+  `./MCP.Studio_<version>_amd64.AppImage`. If it reports that FUSE is missing, install your
+  distribution's FUSE 2 package (`libfuse2`, on Ubuntu 24.04 `libfuse2t64`).
+- Debian and Ubuntu: `sudo apt install ./MCP.Studio_<version>_amd64.deb`
+- Fedora and other RPM distributions: `sudo dnf install ./MCP.Studio-<version>-1.x86_64.rpm`
+
+The Linux packages carry no package signature. An AppImage starts without a question; if your package
+manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dnf` command.
+
 ## Features
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/tool-call-dark.png">
+  <img src="site/public/screenshots/tool-call-light.png" alt="MCP Studio: the form of the tool get_forecast with its result, beside the list of JSON-RPC messages">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="site/public/screenshots/trace-dark.png">
+  <img src="site/public/screenshots/trace-light.png" alt="MCP Studio: the Traces page with a waterfall of one session and its two tool calls, one of them with an error">
+</picture>
 
 - **Register servers**: stdio (command, arguments, environment, working directory) and Streamable
   HTTP (URL, headers), with `{{variable}}` placeholders and environments. Secrets are stored in the OS
@@ -59,25 +111,6 @@ keyring.
   Nothing is checked in the background.
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
-
-## Getting started
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the toolchain and the Linux system packages. Then:
-
-```bash
-pnpm install
-cargo build --workspace
-pnpm tauri dev
-```
-
-`pnpm bundle` builds installers including the proxy program and the test server as sidecars
-(`pnpm sidecars` builds just those).
-
-## Agent skills
-
-The stack skills from [GravionLabs/skills](https://github.com/GravionLabs/skills) are committed in
-`.agents/skills` and `.claude/skills` and pinned in `skills-lock.json`. Update them with
-`npx skills update`; `/skills-manage` installs the skills of a new stack.
 
 ## Record a real client
 
@@ -124,7 +157,30 @@ through `npx`. The design is described in
 - [ADR 0001 — Stack and architecture](docs/adr/0001-stack-and-architecture.md)
 - [ADR 0002 — Record at the rmcp transport layer](docs/adr/0002-recording-at-the-rmcp-transport-layer.md)
 
-## Issue hierarchy
+## For contributors
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and the checks.
+
+### Getting started
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the toolchain and the Linux system packages. Then:
+
+```bash
+pnpm install
+cargo build --workspace
+pnpm tauri dev
+```
+
+`pnpm bundle` builds installers including the proxy program and the test server as sidecars
+(`pnpm sidecars` builds just those).
+
+### Agent skills
+
+The stack skills from [GravionLabs/skills](https://github.com/GravionLabs/skills) are committed in
+`.agents/skills` and `.claude/skills` and pinned in `skills-lock.json`. Update them with
+`npx skills update`; `/skills-manage` installs the skills of a new stack.
+
+### Issue hierarchy
 
 Work is tracked as Epic → Feature → PBI → Task using GitHub's native sub-issues.
 
