@@ -78,6 +78,11 @@ that name (ignoring case); a name that server already has gets a number. A file 
 not exist, of another `kind` or `version`, with unknown keys (outside an expectation) or with a
 missing value is rejected, and nothing is stored.
 
+`mcp-studio-cli test <suite.yaml> --servers <file> --model <provider:model>` runs such a file
+without the app: the server of that name (with the same case) is taken from a `mcpServers` config,
+and each case is checked like the baseline of a comparison. A file without cases is rejected. See
+`test --help`.
+
 ## Variant comparison
 
 The **Compare** page runs a test suite against variants of the system prompt and the tool

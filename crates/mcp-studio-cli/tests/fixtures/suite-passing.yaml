@@ -1,0 +1,17 @@
+kind: mcp-studio-suite
+version: 1
+name: passing
+server: test
+systemPrompt: Be brief.
+cases:
+  - input: Please echo hi
+    expectation:
+      kind: tool
+      name: echo
+  - input: Say hello
+    expectation:
+      kind: noTool
+  - input: Greet the reader
+    expectation:
+      kind: answer
+      contains: hello

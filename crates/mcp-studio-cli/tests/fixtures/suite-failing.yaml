@@ -1,0 +1,14 @@
+kind: mcp-studio-suite
+version: 1
+name: failing
+server: test
+systemPrompt: Be brief.
+cases:
+  - input: Please echo hi
+    expectation:
+      kind: tool
+      name: echo
+  - input: Add 1 and 2
+    expectation:
+      kind: tool
+      name: add

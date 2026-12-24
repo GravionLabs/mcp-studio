@@ -3,4 +3,5 @@
 mod cli;
 mod readme;
 mod run;
+mod suite;
 mod support;
