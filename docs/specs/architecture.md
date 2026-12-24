@@ -56,7 +56,9 @@ webview never sees an API key.
   (`http://127.0.0.1:38465/mcp/<server>`, `http_proxy.rs`) forward to real servers. Claude Desktop or
   Claude Code point at them, and every call shows up in the inspector.
 - **Persistence**: SQLite via `sqlx` (servers, collections, history, traces, flows). Secrets in the
-  OS keyring (`keyring` crate), never in the database. See [data-model.md](data-model.md).
+  OS keyring (`keyring` crate), never in the database. See [data-model.md](data-model.md). For runs
+  without a keyring, `secrets::EnvStore` reads them from `MCP_STUDIO_SECRET_<NAME>` variables,
+  read-only (`secrets::variable_names`).
 - **Async**: `tokio`; long-running calls are cancellable (`notifications/cancelled`) and report
   progress as Tauri events.
 - **Plugins**: `tauri-plugin-store` (UI settings), `tauri-plugin-single-instance`,
