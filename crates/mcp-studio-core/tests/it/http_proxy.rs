@@ -94,6 +94,7 @@ async fn add_http_server(h: &Harness, name: &str, headers: BTreeMap<String, Stri
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();
@@ -247,6 +248,7 @@ async fn unknown_and_stdio_servers_are_rejected_with_a_clear_message() {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();

@@ -50,7 +50,7 @@
   @if (snapshot().details; as details) {
     <p class="muted meta">
       {{ details.name }} {{ details.version }} · protocol
-      {{ protocolLabel(details.protocolVersion) }}
+      {{ protocolSummary(details.protocolVersion, details.requestedProtocolVersion) }}
       @if (details.instructions) {
         · <span [title]="details.instructions">has instructions</span>
       }

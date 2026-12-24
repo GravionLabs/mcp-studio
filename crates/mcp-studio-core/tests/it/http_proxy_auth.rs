@@ -114,6 +114,7 @@ async fn add_server(h: &Harness, name: &str, oauth: bool, azure: bool) -> String
             oauth_callback_port: None,
             azure_credentials: azure,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap()

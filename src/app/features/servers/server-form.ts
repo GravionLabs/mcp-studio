@@ -19,6 +19,7 @@ import {
   emptyForm,
   formToInputWithSecrets,
   inputToForm,
+  protocolOptions,
   validateForm,
 } from "./server-form.model";
 import { ServersStore } from "./servers.store";
@@ -45,6 +46,7 @@ export class ServerForm {
   protected readonly submitted = signal(false);
   protected readonly saving = signal(false);
   protected readonly problems = computed(() => validateForm(this.form()));
+  protected readonly versions = computed(() => protocolOptions(this.form().protocolVersion));
   protected readonly editing = computed(() => this.id() !== undefined);
 
   constructor() {
@@ -65,7 +67,7 @@ export class ServerForm {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
+    return (event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value;
   }
 
   /** OAuth sign-in and the Azure login are alternatives; turning one on turns the other off. */

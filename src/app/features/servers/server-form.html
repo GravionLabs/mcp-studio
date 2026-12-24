@@ -141,6 +141,20 @@
   }
 
   <label>
+    <span>Protocol version</span>
+    <select (change)="patch({ protocolVersion: text($event) })">
+      @for (option of versions(); track option.value) {
+        <option [value]="option.value" [selected]="form().protocolVersion === option.value">
+          {{ option.label }}
+        </option>
+      }
+    </select>
+    <small class="muted"
+      >A chosen version is the only one tried, to test how the server treats such a client.</small
+    >
+  </label>
+
+  <label>
     <span>Roots</span>
     <textarea
       class="mono"

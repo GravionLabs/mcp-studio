@@ -200,6 +200,7 @@ export function createDemoBackend(): DemoBackend {
       const server = serverById(text(a, "id"));
       return {
         protocolVersion: "2025-11-25",
+        requestedProtocolVersion: null,
         name: server.name,
         version: "1.4.0",
         instructions: "Sample server of the demo.",

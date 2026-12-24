@@ -265,3 +265,63 @@ async fn columns_this_version_does_not_know_are_ignored() {
         .unwrap();
     assert_eq!(count, 1);
 }
+
+async fn versions(db: &Db) -> Vec<(String, Option<String>)> {
+    sqlx::query_as("SELECT id, protocol_version FROM servers ORDER BY id")
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn the_protocol_version_of_a_server_is_exported_and_imported() {
+    let source = filled().await;
+    run(
+        &source,
+        "UPDATE servers SET protocol_version = '2025-06-18' WHERE id = 's2'",
+    )
+    .await;
+    let bundle = workspace::export(&source).await.unwrap();
+    let target = Db::open_in_memory().await.unwrap();
+
+    workspace::import(&target, &MemoryStore::default(), &bundle)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        versions(&target).await,
+        [
+            ("s1".into(), None),
+            ("s2".into(), Some("2025-06-18".into()))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_bundle_without_the_protocol_version_imports_as_automatic() {
+    let source = filled().await;
+    let mut bundle: Value =
+        serde_json::from_str(&workspace::export(&source).await.unwrap()).unwrap();
+    assert_eq!(bundle["version"], 1);
+    for server in bundle["tables"]["servers"].as_array_mut().unwrap() {
+        server.as_object_mut().unwrap().remove("protocol_version");
+    }
+    let bundle = bundle.to_string();
+    let secrets = MemoryStore::default();
+
+    let target = Db::open_in_memory().await.unwrap();
+    workspace::import(&target, &secrets, &bundle).await.unwrap();
+    assert_eq!(
+        versions(&target).await,
+        [("s1".into(), None), ("s2".into(), None)]
+    );
+
+    // Also over a server that is pinned here.
+    run(
+        &source,
+        "UPDATE servers SET protocol_version = '2025-06-18' WHERE id = 's1'",
+    )
+    .await;
+    workspace::import(&source, &secrets, &bundle).await.unwrap();
+    assert_eq!(versions(&source).await[0], ("s1".into(), None));
+}

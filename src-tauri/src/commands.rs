@@ -1074,7 +1074,7 @@ pub fn server_logs(state: State<'_, AppState>, id: String) -> Vec<LogEvent> {
 
 #[tauri::command]
 pub fn server_details(state: State<'_, AppState>, id: String) -> CommandResult<ServerDetails> {
-    Ok(explorer::details(&state.sessions.peer(&id)?)?)
+    Ok(state.sessions.details(&id)?)
 }
 
 #[tauri::command]

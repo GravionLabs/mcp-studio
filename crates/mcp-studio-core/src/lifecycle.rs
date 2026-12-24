@@ -8,6 +8,9 @@
 //! 2. Only `initialize`, for a server that did not survive the probe.
 //! 3. Only `server/discover`, for a server that was slow to answer the probe and has no handshake.
 //!
+//! That is the automatic choice. A server pinned to a version gets one attempt without a fallback:
+//! `initialize` for a version that has the handshake, `server/discover` for a newer one.
+//!
 //! rmcp's own probe wait is 10 seconds and cannot be set, hence [`ProbeTransport`].
 
 use std::{
@@ -310,6 +313,8 @@ struct Attempts<S, F> {
     silent: SilentProbe,
     wait: Duration,
     progress: SharedProgress,
+    /// The version the user chose; none is automatic.
+    pinned: Option<ProtocolVersion>,
 }
 
 impl<S, F, T> Attempts<S, F>
@@ -375,6 +380,9 @@ where
     }
 
     async fn run(&mut self) -> DbResult<RunningService<RoleClient, S>> {
+        if let Some(version) = self.pinned.clone() {
+            return self.run_pinned(version).await;
+        }
         let auto = ClientLifecycleMode::Auto {
             preferred_versions: vec![ProtocolVersion::V_2026_07_28],
             legacy_version: Some(ProtocolVersion::LATEST_WITH_INITIALIZE),
@@ -399,14 +407,38 @@ where
         }
         Err(error)
     }
+
+    /// The only attempt for a chosen version.
+    async fn run_pinned(
+        &mut self,
+        version: ProtocolVersion,
+    ) -> DbResult<RunningService<RoleClient, S>> {
+        // The handshake offers the version of the service's `ClientConfig`.
+        let lifecycle = if version.has_initialize() {
+            ClientLifecycleMode::Initialize
+        } else {
+            ClientLifecycleMode::Discover {
+                preferred_versions: vec![version.clone()],
+            }
+        };
+        match self.attempt(lifecycle).await {
+            Ok(running) => Ok(running),
+            Err(Failed::Open(error)) => Err(error),
+            Err(Failed::Serve(error)) => Err(DbError::Connection(format!(
+                "protocol version {version}: {error}"
+            ))),
+        }
+    }
 }
 
-/// Connects `service` within `timeout`, which covers every attempt. Dropping the future ends the
+/// Connects `service` within `timeout`, which covers every attempt. With a `pinned` version there is
+/// one attempt, and `service` offers that version in its handshake. Dropping the future ends the
 /// child process or the open HTTP request.
 pub(crate) async fn connect<S, F, T>(
     service: S,
     timeout: Duration,
     silent: SilentProbe,
+    pinned: Option<ProtocolVersion>,
     open: F,
 ) -> DbResult<RunningService<RoleClient, S>>
 where
@@ -421,6 +453,7 @@ where
         silent,
         wait: probe_wait(timeout),
         progress: progress.clone(),
+        pinned: pinned.clone(),
     };
     match tokio::time::timeout(timeout, attempts.run()).await {
         Ok(result) => result,
@@ -431,8 +464,9 @@ where
             } else {
                 ""
             };
+            let version = pinned.map_or_else(String::new, |v| format!(" (protocol version {v})"));
             Err(DbError::Connection(format!(
-                "the server did not answer {} within {} seconds{before}",
+                "the server did not answer {} within {} seconds{before}{version}",
                 progress.step(),
                 timeout.as_secs().max(1)
             )))

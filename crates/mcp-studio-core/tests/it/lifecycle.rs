@@ -66,6 +66,7 @@ fn input(transport: TransportKind) -> ServerInput {
         oauth_callback_port: None,
         azure_credentials: false,
         roots: vec![],
+        protocol_version: None,
     }
 }
 
@@ -470,4 +471,116 @@ async fn headers_are_not_sent_to_the_target_of_a_cross_origin_redirect() {
     let server = h.registry.create(input).await.unwrap();
     assert!(h.manager.connect(&server.id, None).await.is_err());
     assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+fn pinned(mut server: ServerInput, version: &str) -> ServerInput {
+    server.protocol_version = Some(version.into());
+    server
+}
+
+/// The error of a connection that must fail.
+async fn refused(h: &Harness, id: &str) -> String {
+    h.manager
+        .connect(id, None)
+        .await
+        .err()
+        .expect("must fail")
+        .to_string()
+}
+
+#[tokio::test]
+async fn a_server_pinned_to_an_older_version_gets_only_the_handshake_with_it() {
+    let h = harness().await;
+    let server = pinned(stdio(&server_command(), &[]), "2025-06-18");
+    let recorded = connect(&h, server).await;
+    assert_eq!(recorded.version, "2025-06-18");
+    assert_eq!(recorded.sent, ["initialize", "notifications/initialized"]);
+    let payload: String =
+        sqlx::query_scalar("SELECT payload FROM messages WHERE method = 'initialize'")
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap();
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["params"]["protocolVersion"], "2025-06-18");
+}
+
+#[tokio::test]
+async fn a_server_pinned_to_the_newest_version_is_only_discovered() {
+    let h = harness().await;
+    let server = pinned(stdio(&server_command(), &[]), "2026-07-28");
+    let recorded = connect(&h, server).await;
+    assert_eq!(recorded.version, "2026-07-28");
+    assert_eq!(recorded.sent, ["server/discover"]);
+}
+
+#[tokio::test]
+async fn a_server_pinned_to_the_newest_version_without_discover_fails_without_a_fallback() {
+    let h = harness().await;
+    let server = pinned(stdio(&server_command(), &["--legacy"]), "2026-07-28");
+    let server = h.registry.create(server).await.unwrap();
+    let error = refused(&h, &server.id).await;
+    assert!(error.contains("protocol version 2026-07-28"), "{error}");
+    assert_eq!(sent(&h).await, ["server/discover"]);
+    one_ended_session(&h).await;
+}
+
+#[tokio::test]
+async fn a_silent_server_pinned_to_a_version_is_tried_once_and_the_error_names_it() {
+    let h = harness().await;
+    h.manager.set_connect_timeout(Duration::from_secs(2));
+    let server = h
+        .registry
+        .create(pinned(shell(":"), "2026-07-28"))
+        .await
+        .unwrap();
+    let error = refused(&h, &server.id).await;
+    assert!(
+        error.contains("did not answer discover within 2 seconds (protocol version 2026-07-28)"),
+        "{error}"
+    );
+    assert_eq!(sent(&h).await, ["server/discover"]);
+    one_ended_session(&h).await;
+}
+
+#[tokio::test]
+async fn an_answer_with_another_version_connects_and_the_details_show_both() {
+    let h = harness().await;
+    let server = h
+        .registry
+        .create(pinned(shell(HANDSHAKE), "2025-03-26"))
+        .await
+        .unwrap();
+    h.manager.connect(&server.id, None).await.expect("connect");
+    // An edit after connecting does not change what this connection asked for.
+    h.registry
+        .update(&server.id, shell(HANDSHAKE))
+        .await
+        .unwrap();
+    let details = h.manager.details(&server.id).unwrap();
+    assert_eq!(details.protocol_version, "2025-06-18");
+    assert_eq!(
+        details.requested_protocol_version.as_deref(),
+        Some("2025-03-26")
+    );
+    h.manager.disconnect(&server.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_stored_version_that_is_not_known_is_reported_on_connect() {
+    let h = harness().await;
+    let server = h
+        .registry
+        .create(stdio(&server_command(), &[]))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE servers SET protocol_version = '1999-01-01'")
+        .execute(h.db.pool())
+        .await
+        .unwrap();
+    let error = refused(&h, &server.id).await;
+    assert!(
+        error.contains("does not know protocol version \"1999-01-01\""),
+        "{error}"
+    );
+    assert!(sent(&h).await.is_empty());
 }
