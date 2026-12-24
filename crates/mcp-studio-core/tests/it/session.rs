@@ -260,14 +260,17 @@ async fn connects_over_streamable_http_with_headers() {
     assert_eq!(states(&h.sink).last(), Some(&ConnectionState::Disconnected));
 }
 
-#[tokio::test]
-async fn unexpected_exit_is_reported_as_error_and_reconnects() {
+/// Kills a connected server and waits for the new session, whose protocol version must be `version`.
+async fn exit_and_reconnect(args: &[&str], version: &str) {
     let h = harness().await;
     // The unique marker argument lets us find exactly this server process (the server ignores it).
     let marker = format!("--marker-{}", mcp_studio_core::db::new_id());
     let server = h
         .registry
-        .create(stdio_server(&server_command(), &[&marker]))
+        .create(stdio_server(
+            &server_command(),
+            &[args, &[marker.as_str()]].concat(),
+        ))
         .await
         .unwrap();
     let session = h.manager.connect(&server.id, None).await.unwrap();
@@ -297,7 +300,20 @@ async fn unexpected_exit_is_reported_as_error_and_reconnects() {
     .await
     .expect("reconnected with a new session");
     assert!(states(&h.sink).contains(&ConnectionState::Error));
+    let session = h.manager.session(&server.id).unwrap();
+    let details = mcp_studio_core::explorer::details(&session.peer).unwrap();
+    assert_eq!(details.protocol_version, version);
     h.manager.disconnect_all().await;
+}
+
+#[tokio::test]
+async fn unexpected_exit_is_reported_as_error_and_reconnects() {
+    exit_and_reconnect(&[], "2026-07-28").await;
+}
+
+#[tokio::test]
+async fn a_server_without_discover_reconnects_with_the_handshake() {
+    exit_and_reconnect(&["--legacy"], "2025-11-25").await;
 }
 
 #[tokio::test]

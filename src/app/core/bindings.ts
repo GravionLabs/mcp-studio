@@ -690,7 +690,7 @@ export type ServerDefinition = {
 	updatedAt: number,
 } & ServerInput;
 
-/**  What the server told us during `initialize`. */
+/**  What the server told us when connecting, in its answer to `server/discover` or `initialize`. */
 export type ServerDetails = {
 	protocolVersion: string,
 	name: string,

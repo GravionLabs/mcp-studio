@@ -1,5 +1,6 @@
 //! `mcp-studio-testserver` (stdio), `--http <port>` (Streamable HTTP at /mcp), or `--oauth <port>`
-//! (OAuth-protected HTTP server with its own tiny authorization server).
+//! (OAuth-protected HTTP server with its own tiny authorization server). `--legacy` over stdio leaves
+//! out `server/discover`, like a server from before 2026-07-28.
 
 use mcp_studio_testserver::TestServer;
 use rmcp::{
@@ -46,7 +47,12 @@ async fn main() -> anyhow::Result<()> {
         println!("listening on http://{}/mcp", listener.local_addr()?);
         axum::serve(listener, router).await?;
     } else {
-        TestServer::new().serve(stdio()).await?.waiting().await?;
+        let server = if args.iter().any(|a| a == "--legacy") {
+            TestServer::legacy()
+        } else {
+            TestServer::new()
+        };
+        server.serve(stdio()).await?.waiting().await?;
     }
     Ok(())
 }
