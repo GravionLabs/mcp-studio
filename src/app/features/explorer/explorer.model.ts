@@ -20,6 +20,15 @@ export function protocolLabel(version: string): string {
   return `${version} · ${version >= FIRST_STATELESS_VERSION ? "stateless" : "session"}`;
 }
 
+/**
+ * {@link protocolLabel} of the negotiated version, with the version chosen for the server when the
+ * server answered with another one.
+ */
+export function protocolSummary(negotiated: string, requested: string | null): string {
+  const label = protocolLabel(negotiated);
+  return requested && requested !== negotiated ? `${label} (chosen: ${requested})` : label;
+}
+
 /** Flattens a tool's `inputSchema` into a table of top-level parameters. */
 export function describeParameters(schema: unknown): ParameterRow[] {
   if (typeof schema !== "object" || schema === null) return [];

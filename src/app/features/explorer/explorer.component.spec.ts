@@ -17,6 +17,7 @@ describe("Explorer", () => {
     const ipc = fakeIpc({
       serverDetails: {
         protocolVersion: "2025-11-25",
+        requestedProtocolVersion: "2025-06-18",
         name: "Weather",
         version: "1.4.0",
         instructions: "Sample server.",
@@ -43,7 +44,7 @@ describe("Explorer", () => {
     const rows = () => Array.from(page.querySelectorAll(".list .name"), textOf);
 
     expect(textOf(page.querySelector(".meta")!)).toContain(
-      "Weather 1.4.0 · protocol 2025-11-25 · session",
+      "Weather 1.4.0 · protocol 2025-11-25 · session (chosen: 2025-06-18)",
     );
     expect(button(page, "Tools 3")).toBeTruthy();
     expect(rows()).toEqual(["Get forecast", "Get alerts", "convert"]);

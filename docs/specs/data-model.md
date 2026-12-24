@@ -7,7 +7,7 @@ versioned migrations. Secrets are stored only as keyring references.
 
 | Table          | Key fields                                                                                                                                                                                                       |
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `servers`      | id, name, transport (`stdio` \| `http`), command, args (JSON), env (JSON, secrets as `keyring:` references), cwd, url, headers (JSON), tags, roots (JSON, folders offered to the server), created_at, updated_at |
+| `servers`      | id, name, transport (`stdio` \| `http`), command, args (JSON), env (JSON, secrets as `keyring:` references), cwd, url, headers (JSON), tags, roots (JSON, folders offered to the server), protocol_version (`NULL` = automatic), created_at, updated_at |
 | `environments` | id, name, variables (JSON) — for `{{var}}` placeholders in args, headers, and tool arguments                                                                                                                     |
 | `collections`  | id, parent_id, name, sort_order — a folder tree                                                                                                                                                                  |
 | `requests`     | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                         |
@@ -50,6 +50,7 @@ versioned migrations. Secrets are stored only as keyring references.
 | `0009_server_azure_credentials` | `servers.azure_credentials`                   |
 | `0010_client_routes`            | `client_routes`                               |
 | `0011_server_roots`             | `servers.roots`                               |
+| `0012_server_protocol_version`  | `servers.protocol_version`                    |
 
 ## Routing clients
 

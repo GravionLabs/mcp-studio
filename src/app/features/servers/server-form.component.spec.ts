@@ -37,11 +37,19 @@ describe("ServerForm", () => {
     expect(ipc.calls.map((c) => c.command)).not.toContain("serverUpdate");
 
     type(field(page, "Name"), "Forecasts");
+    const version = page.querySelector<HTMLSelectElement>("select")!;
+    expect(version.selectedOptions[0]!.textContent?.trim()).toBe("Automatic (newest)");
+    version.value = "2025-06-18";
+    version.dispatchEvent(new Event("change"));
     button(page, "Save").click();
     await settle(fixture);
     expect(ipc.calls.find((c) => c.command === "serverUpdate")?.args).toEqual([
       WEATHER,
-      expect.objectContaining({ name: "Forecasts", url: "https://weather.example.com/mcp" }),
+      expect.objectContaining({
+        name: "Forecasts",
+        url: "https://weather.example.com/mcp",
+        protocolVersion: "2025-06-18",
+      }),
     ]);
     expect(TestBed.inject(Router).url).toBe(`/servers/${WEATHER}`);
     expect(ipc.unanswered).toEqual([]);

@@ -59,6 +59,7 @@ fn input(roots: Vec<String>) -> ServerInput {
         oauth_callback_port: None,
         azure_credentials: false,
         roots,
+        protocol_version: None,
     }
 }
 

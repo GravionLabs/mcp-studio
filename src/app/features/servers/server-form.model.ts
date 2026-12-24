@@ -28,6 +28,30 @@ export interface ServerFormState {
   azureCredentials: boolean;
   /** Folders offered to the server as its roots, one per line. */
   roots: string;
+  /** The protocol version to connect with; empty is automatic. */
+  protocolVersion: string;
+}
+
+/**
+ * The protocol versions a server can be pinned to, newest first: `ProtocolVersion::KNOWN_VERSIONS`
+ * of rmcp (a test of the core compares the two).
+ */
+export const PROTOCOL_VERSIONS: readonly string[] = [
+  "2026-07-28",
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+];
+
+/** What the version select offers; a stored version this app does not know stays visible. */
+export function protocolOptions(selected: string): { value: string; label: string }[] {
+  const unknown = selected !== "" && !PROTOCOL_VERSIONS.includes(selected);
+  return [
+    { value: "", label: "Automatic (newest)" },
+    ...PROTOCOL_VERSIONS.map((value) => ({ value, label: value })),
+    ...(unknown ? [{ value: selected, label: `${selected} (unknown)` }] : []),
+  ];
 }
 
 /** The address of Azure DevOps MCP servers; the organization name is appended. */
@@ -50,6 +74,7 @@ export function emptyForm(transport: TransportKind = "stdio"): ServerFormState {
     oauthCallbackPort: "",
     azureCredentials: false,
     roots: "",
+    protocolVersion: "",
   };
 }
 
@@ -153,6 +178,7 @@ function buildInput(
     oauthCallbackPort: oauth ? parsePort(form.oauthCallbackPort) : null,
     azureCredentials: azure,
     roots: parseRoots(form.roots),
+    protocolVersion: form.protocolVersion || null,
   };
 }
 
@@ -173,6 +199,7 @@ export function inputToForm(input: ServerInput): ServerFormState {
     oauthCallbackPort: input.oauthCallbackPort?.toString() ?? "",
     azureCredentials: input.azureCredentials ?? false,
     roots: (input.roots ?? []).join("\n"),
+    protocolVersion: input.protocolVersion ?? "",
   };
 }
 

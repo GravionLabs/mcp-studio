@@ -95,6 +95,9 @@ pub struct PromptInfo {
 #[serde(rename_all = "camelCase")]
 pub struct ServerDetails {
     pub protocol_version: String,
+    /// The version the server was pinned to; `None` for automatic. It can differ from the
+    /// negotiated `protocol_version`.
+    pub requested_protocol_version: Option<String>,
     pub name: String,
     pub version: String,
     pub instructions: Option<String>,
@@ -136,6 +139,7 @@ pub fn details(peer: &Peer<RoleClient>) -> DbResult<ServerDetails> {
         .unwrap_or_default();
     Ok(ServerDetails {
         protocol_version: protocol,
+        requested_protocol_version: None,
         name: info
             .server_info
             .as_ref()

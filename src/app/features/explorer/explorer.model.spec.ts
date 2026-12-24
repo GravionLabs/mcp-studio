@@ -4,6 +4,7 @@ import {
   fillTemplate,
   matches,
   protocolLabel,
+  protocolSummary,
   templateVariables,
 } from "./explorer.model";
 
@@ -22,6 +23,19 @@ describe("protocolLabel", () => {
     expect(protocolLabel("DRAFT-2026-v1")).toBe("DRAFT-2026-v1");
     expect(protocolLabel("x")).toBe("x");
     expect(protocolLabel("")).toBe("");
+  });
+});
+
+describe("protocolSummary", () => {
+  it("shows one version when none was chosen or the server used the chosen one", () => {
+    expect(protocolSummary("2025-06-18", null)).toBe("2025-06-18 · session");
+    expect(protocolSummary("2025-06-18", "2025-06-18")).toBe("2025-06-18 · session");
+  });
+
+  it("shows both when the server answered with another version", () => {
+    expect(protocolSummary("2025-06-18", "2025-03-26")).toBe(
+      "2025-06-18 · session (chosen: 2025-03-26)",
+    );
   });
 });
 

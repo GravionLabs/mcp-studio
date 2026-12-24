@@ -57,6 +57,7 @@ use crate::{
         ConnectionState, EventSink, ListChangedEvent, ListKind, LogEvent, LogSource, ProgressEvent,
         ResourceUpdatedEvent, StatusEvent,
     },
+    explorer::ServerDetails,
     history::{History, NewEntry},
     lifecycle::{self, Cancellable, SilentProbe},
     message_store::MessageWriter,
@@ -65,6 +66,7 @@ use crate::{
     path_env,
     placeholders::{placeholders_in, resolve_json, resolve_str},
     recording::RecordingTransport,
+    registry::known_protocol_version,
     registry::{root_uri, Registry, ServerDefinition, TransportKind},
     secrets::{resolve_values, Redactor, SecretStore},
 };
@@ -226,6 +228,8 @@ struct StudioClient {
     requests: Arc<ClientRequests>,
     /// What `roots/list` answers; replaced when the roots of the server are edited.
     roots: Arc<Mutex<Vec<Root>>>,
+    /// The protocol version the user chose for the server; none is automatic.
+    pinned: Option<ProtocolVersion>,
 }
 
 /// The roots of a server as MCP sends them.
@@ -259,7 +263,11 @@ impl ClientHandler for StudioClient {
         let mut config = ClientConfig::default();
         config.client_info = Implementation::new("mcp-studio", env!("CARGO_PKG_VERSION"));
         // The version of the handshake; the probe before it asks for 2026-07-28.
-        config.protocol_version = ProtocolVersion::LATEST_WITH_INITIALIZE;
+        config.protocol_version = self
+            .pinned
+            .clone()
+            .filter(ProtocolVersion::has_initialize)
+            .unwrap_or(ProtocolVersion::LATEST_WITH_INITIALIZE);
         let mut capabilities = ClientCapabilities::default();
         capabilities.sampling = Some(SamplingCapability::default());
         capabilities.elicitation =
@@ -484,6 +492,8 @@ pub struct LiveSession {
     pub server_id: String,
     pub peer: Peer<RoleClient>,
     roots: Arc<Mutex<Vec<Root>>>,
+    /// The version the server was pinned to when this connection was opened.
+    requested_protocol_version: Option<String>,
     cancel: Mutex<Option<RunningServiceCancellationToken>>,
     user_requested: AtomicBool,
     closed: watch::Receiver<bool>,
@@ -628,6 +638,17 @@ impl SessionManager {
         self.live.lock().unwrap().get(server_id).cloned()
     }
 
+    /// What a connected server said about itself, with the protocol version chosen when the
+    /// connection was opened.
+    pub fn details(&self, server_id: &str) -> DbResult<ServerDetails> {
+        let session = self
+            .session(server_id)
+            .ok_or_else(|| DbError::Connection("the server is not connected".into()))?;
+        let mut details = crate::explorer::details(&session.peer)?;
+        details.requested_protocol_version = session.requested_protocol_version.clone();
+        Ok(details)
+    }
+
     /// The MCP peer of a connected server.
     pub fn peer(&self, server_id: &str) -> DbResult<Peer<RoleClient>> {
         self.session(server_id)
@@ -692,6 +713,15 @@ impl SessionManager {
             Some(id) => self.environments.get(id).await?.input.variables,
             None => BTreeMap::new(),
         };
+        let pinned = match server.input.protocol_version.as_deref() {
+            Some(version) => Some(known_protocol_version(version).ok_or_else(|| {
+                DbError::Invalid(format!(
+                    "this version of MCP Studio does not know protocol version \"{version}\"; \
+                     choose another one in the server settings"
+                ))
+            })?),
+            None => None,
+        };
         let prepared = prepare(&server, &variables, self.secrets.as_ref())?;
         self.logger
             .set_redactor(server_id, prepared.redactor.clone());
@@ -720,6 +750,7 @@ impl SessionManager {
             progress: self.progress.clone(),
             requests: self.requests.clone(),
             roots: roots.clone(),
+            pinned: pinned.clone(),
         };
 
         let timeout = *self.connect_timeout.lock().unwrap();
@@ -728,7 +759,7 @@ impl SessionManager {
         let connected: DbResult<RunningService<RoleClient, StudioClient>> = async {
             match prepared.transport {
                 TransportKind::Stdio => {
-                    lifecycle::connect(handler, timeout, SilentProbe::SameTransport, || {
+                    lifecycle::connect(handler, timeout, SilentProbe::SameTransport, pinned, || {
                         let (process, stderr) = spawn_stdio(&prepared)?;
                         if let Some(stderr) = stderr {
                             let logger = self.logger.clone();
@@ -802,6 +833,7 @@ impl SessionManager {
             server_id: server_id.to_owned(),
             peer,
             roots,
+            requested_protocol_version: server.input.protocol_version.clone(),
             cancel: Mutex::new(Some(running.cancellation_token())),
             user_requested: AtomicBool::new(false),
             closed: closed_rx,
@@ -1261,7 +1293,8 @@ async fn connect_http<C>(
 where
     C: StreamableHttpClient + Sync,
 {
-    lifecycle::connect(handler, timeout, SilentProbe::NewTransport, || {
+    let pinned = handler.pinned.clone();
+    lifecycle::connect(handler, timeout, SilentProbe::NewTransport, pinned, || {
         let (client, guard) = Cancellable::new(client.clone());
         let http = StreamableHttpClientTransport::with_client(client, config.clone());
         let transport = RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
@@ -1400,6 +1433,7 @@ mod tests {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         }
     }
 

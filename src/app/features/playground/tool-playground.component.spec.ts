@@ -14,6 +14,7 @@ describe("ToolPlayground", () => {
       serverList: SERVERS,
       serverDetails: {
         protocolVersion: "2025-11-25",
+        requestedProtocolVersion: null,
         name: "Weather",
         version: "1.4.0",
         instructions: null,

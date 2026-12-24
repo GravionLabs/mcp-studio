@@ -102,13 +102,17 @@ are wrapped by hand in `TauriIpcService`, one method per command.
   automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
 - **Lifecycle** (`lifecycle.rs`): there are two. A 2026-07-28 server is stateless: the connection
   starts with `server/discover` and has no handshake and no session. An older server needs the
-  `initialize` handshake. Every connection probes with `server/discover` first and falls back to
+  `initialize` handshake. By default a connection probes with `server/discover` first and falls back to
   `initialize` when the server rejects the probe, ignores it (3 s, at most half the connect timeout)
   or does not survive it. Over stdio the fallback for an ignored probe goes to the same process; over
   Streamable HTTP, and after a server that did not survive the probe, it uses a new transport. A
   server that was slow to answer the probe and rejects or fails `initialize` gets `server/discover`
   once more. One connect timeout (30 s by default) covers the probe and every fallback, and the
-  automatic reconnect connects the same way.
+  automatic reconnect connects the same way. A server can be pinned to a protocol version
+  (`protocol_version`): a version with the handshake sends only `initialize` with that version,
+  2026-07-28 sends only `server/discover`, each once and without a fallback, and the error names the
+  version. A server that answers `initialize` with another version still connects; the explorer
+  shows both.
 - **OAuth** (`oauth.rs`): browser sign-in through `rmcp`'s `AuthorizationManager` (discovery, dynamic client
   registration, PKCE) with a loopback redirect listener; credentials are one keyring entry per server
   (`oauth/<server id>`) and refresh automatically.

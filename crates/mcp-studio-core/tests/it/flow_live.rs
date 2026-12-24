@@ -64,6 +64,7 @@ async fn session_tools(db: &Db) -> Arc<SessionTools> {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();

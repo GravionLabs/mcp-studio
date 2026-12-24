@@ -22,7 +22,7 @@ import {
   describeParameters,
   fillTemplate,
   matches,
-  protocolLabel,
+  protocolSummary,
   templateVariables,
 } from "./explorer.model";
 import { ExplorerStore } from "./explorer.store";
@@ -177,7 +177,7 @@ export class Explorer implements OnInit {
     this.query.set("");
   }
 
-  protected readonly protocolLabel = protocolLabel;
+  protected readonly protocolSummary = protocolSummary;
 
   protected text(event: Event): string {
     return (event.target as HTMLInputElement).value;

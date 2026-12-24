@@ -218,6 +218,7 @@ async fn server_everything_over_stdio() {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();
@@ -276,6 +277,7 @@ async fn server_everything_over_streamable_http() {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();

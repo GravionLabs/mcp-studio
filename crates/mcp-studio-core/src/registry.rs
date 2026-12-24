@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use rmcp::model::ProtocolVersion;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use sqlx::FromRow;
@@ -60,6 +61,18 @@ pub struct ServerInput {
     /// Folders offered to the server as its roots: absolute paths or `file://` URIs.
     #[serde(default)]
     pub roots: Vec<String>,
+    /// The protocol version to connect with, one of the versions rmcp knows. Empty: automatic (the
+    /// newest, with the fallback to `initialize`).
+    #[serde(default)]
+    pub protocol_version: Option<String>,
+}
+
+/// The version of this name, when this app knows it.
+pub fn known_protocol_version(version: &str) -> Option<ProtocolVersion> {
+    ProtocolVersion::KNOWN_VERSIONS
+        .iter()
+        .find(|known| known.as_str() == version)
+        .cloned()
 }
 
 /// A stored server definition.
@@ -133,6 +146,14 @@ impl ServerInput {
                 self.args.clear();
                 self.env.clear();
                 self.cwd = None;
+            }
+        }
+        self.protocol_version = clean(self.protocol_version);
+        if let Some(version) = &self.protocol_version {
+            if known_protocol_version(version).is_none() {
+                return Err(DbError::Invalid(format!(
+                    "unknown protocol version \"{version}\""
+                )));
             }
         }
         self.roots = normalize_roots(self.roots)?;
@@ -216,6 +237,7 @@ struct Row {
     oauth_callback_port: Option<u16>,
     azure_credentials: bool,
     roots: String,
+    protocol_version: Option<String>,
     created_at: i64,
     updated_at: i64,
 }
@@ -248,6 +270,8 @@ impl TryFrom<Row> for ServerDefinition {
                 oauth_callback_port: row.oauth_callback_port,
                 azure_credentials: row.azure_credentials,
                 roots: serde_json::from_str(&row.roots).map_err(json)?,
+                // Not checked here: a version this app no longer knows must not break the list.
+                protocol_version: row.protocol_version.clone(),
             },
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -257,10 +281,10 @@ impl TryFrom<Row> for ServerDefinition {
 
 const SELECT_ALL: &str =
     "SELECT id, name, transport, command, args, env, cwd, url, headers, tags, \
-     oauth, oauth_client_id, oauth_scopes, oauth_callback_port, azure_credentials, roots, created_at, updated_at FROM servers ORDER BY name COLLATE NOCASE";
+     oauth, oauth_client_id, oauth_scopes, oauth_callback_port, azure_credentials, roots, protocol_version, created_at, updated_at FROM servers ORDER BY name COLLATE NOCASE";
 const SELECT_ONE: &str =
     "SELECT id, name, transport, command, args, env, cwd, url, headers, tags, \
-     oauth, oauth_client_id, oauth_scopes, oauth_callback_port, azure_credentials, roots, created_at, updated_at FROM servers WHERE id = ?";
+     oauth, oauth_client_id, oauth_scopes, oauth_callback_port, azure_credentials, roots, protocol_version, created_at, updated_at FROM servers WHERE id = ?";
 
 /// Access to stored server definitions.
 #[derive(Clone, Debug)]
@@ -294,8 +318,8 @@ impl Registry {
         let now = now_ms();
         sqlx::query(
             "INSERT INTO servers (id, name, transport, command, args, env, cwd, url, headers, tags, oauth, \
-             oauth_client_id, oauth_scopes, oauth_callback_port, azure_credentials, roots, created_at, updated_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             oauth_client_id, oauth_scopes, oauth_callback_port, azure_credentials, roots, protocol_version, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&id)
         .bind(&input.name)
@@ -313,6 +337,7 @@ impl Registry {
         .bind(input.oauth_callback_port)
         .bind(input.azure_credentials)
         .bind(serde_json::to_string(&input.roots).unwrap_or_default())
+        .bind(&input.protocol_version)
         .bind(now)
         .bind(now)
         .execute(self.db.pool())
@@ -326,7 +351,7 @@ impl Registry {
         let result = sqlx::query(
             "UPDATE servers SET name = ?, transport = ?, command = ?, args = ?, env = ?, cwd = ?, url = ?, \
              headers = ?, tags = ?, oauth = ?, \
-             oauth_client_id = ?, oauth_scopes = ?, oauth_callback_port = ?, azure_credentials = ?, roots = ?, updated_at = ? WHERE id = ?",
+             oauth_client_id = ?, oauth_scopes = ?, oauth_callback_port = ?, azure_credentials = ?, roots = ?, protocol_version = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&input.name)
         .bind(input.transport.as_str())
@@ -343,6 +368,7 @@ impl Registry {
         .bind(input.oauth_callback_port)
         .bind(input.azure_credentials)
         .bind(serde_json::to_string(&input.roots).unwrap_or_default())
+        .bind(&input.protocol_version)
         .bind(now_ms())
         .bind(id)
         .execute(self.db.pool())
@@ -401,6 +427,7 @@ mod tests {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         }
     }
 
@@ -421,6 +448,7 @@ mod tests {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         }
     }
 
@@ -601,5 +629,80 @@ mod tests {
             root_uri("/work/app").unwrap(),
             ("file:///work/app".into(), "app".into())
         );
+    }
+
+    #[tokio::test]
+    async fn create_and_update_reject_an_unknown_protocol_version() {
+        let registry = registry().await;
+        let mut input = stdio("Pinned");
+        input.protocol_version = Some("2025-01-01".into());
+        let error = registry.create(input.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("2025-01-01"), "{error}");
+        assert!(registry.list().await.unwrap().is_empty());
+
+        input.protocol_version = Some(" 2025-06-18 ".into());
+        let created = registry.create(input.clone()).await.unwrap();
+        assert_eq!(
+            created.input.protocol_version.as_deref(),
+            Some("2025-06-18")
+        );
+
+        input.protocol_version = Some("latest".into());
+        assert!(registry.update(&created.id, input.clone()).await.is_err());
+        input.protocol_version = Some("".into());
+        let updated = registry.update(&created.id, input).await.unwrap();
+        assert_eq!(updated.input.protocol_version, None);
+    }
+
+    #[tokio::test]
+    async fn a_stored_version_that_is_no_longer_known_does_not_break_the_list() {
+        let registry = registry().await;
+        let created = registry.create(stdio("Old")).await.unwrap();
+        sqlx::query("UPDATE servers SET protocol_version = '1999-01-01'")
+            .execute(registry.db.pool())
+            .await
+            .unwrap();
+        let listed = registry.list().await.unwrap();
+        assert_eq!(listed[0].id, created.id);
+        assert_eq!(
+            listed[0].input.protocol_version.as_deref(),
+            Some("1999-01-01")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_existing_database_migrates_with_every_server_on_automatic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("studio.db");
+        let pool = sqlx::SqlitePool::connect_with(
+            sqlx::sqlite::SqliteConnectOptions::new()
+                .filename(&path)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(11, &pool)
+            .await
+            .unwrap();
+        for id in ["a", "b"] {
+            sqlx::query(
+                "INSERT INTO servers (id, name, transport, command, created_at, updated_at) \
+                 VALUES (?, ?, 'stdio', 'npx', 1, 1)",
+            )
+            .bind(id)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        pool.close().await;
+
+        let servers = Registry::new(Db::open(&path).await.unwrap())
+            .list()
+            .await
+            .unwrap();
+        assert_eq!(servers.len(), 2);
+        assert!(servers.iter().all(|s| s.input.protocol_version.is_none()));
     }
 }

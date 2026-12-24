@@ -143,6 +143,7 @@ async fn add_server(h: &Harness, scopes: Option<&str>, oauth: bool) -> String {
             oauth_callback_port: None,
             azure_credentials: !oauth,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap()
@@ -267,6 +268,7 @@ async fn add_plain_server(h: &Harness, path: &str, azure: bool) -> String {
             oauth_callback_port: None,
             azure_credentials: azure,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap()

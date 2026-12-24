@@ -693,6 +693,11 @@ export type ServerDefinition = {
 /**  What the server told us when connecting, in its answer to `server/discover` or `initialize`. */
 export type ServerDetails = {
 	protocolVersion: string,
+	/**
+	 *  The version the server was pinned to; `None` for automatic. It can differ from the
+	 *  negotiated `protocol_version`.
+	 */
+	requestedProtocolVersion: string | null,
 	name: string,
 	version: string,
 	instructions: string | null,
@@ -741,6 +746,11 @@ export type ServerInput = {
 	azureCredentials?: boolean,
 	/**  Folders offered to the server as its roots: absolute paths or `file://` URIs. */
 	roots?: string[],
+	/**
+	 *  The protocol version to connect with, one of the versions rmcp knows. Empty: automatic (the
+	 *  newest, with the fallback to `initialize`).
+	 */
+	protocolVersion?: string | null,
 };
 
 /**  What was set up in a live session. It ends with the session: a new connection starts clean. */
