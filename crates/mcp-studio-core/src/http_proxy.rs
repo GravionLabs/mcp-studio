@@ -9,17 +9,21 @@
 //! Because the endpoint adds credentials, it only answers requests that were addressed to it as a
 //! loopback host and that do not come from a web page of another site: a page that points its own
 //! domain at 127.0.0.1 (DNS rebinding) would otherwise use the server with the user's credentials.
+//!
+//! What goes into one recording: a client with a session (`initialize`, `Mcp-Session-Id`) has one per
+//! session. A stateless client (2026-07-28) has neither, so it has one per client info and peer
+//! address. A recording ends on `DELETE` or after 15 minutes without a request.
 
 use std::{
-    collections::HashMap,
-    net::SocketAddr,
+    collections::{hash_map::Entry, HashMap},
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::Duration,
 };
 
 use axum::{
     body::{Body, Bytes},
-    extract::{Path, Request, State},
+    extract::{ConnectInfo, Path, Request, State},
     http::{header, uri::Authority, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri},
     response::Response,
     routing::any,
@@ -28,7 +32,7 @@ use axum::{
 #[allow(deprecated)]
 use azure_core::credentials::TokenCredential;
 use futures_util::StreamExt;
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, time::Instant};
 
 use crate::{
     azure_auth::{self, TokenCache},
@@ -39,7 +43,7 @@ use crate::{
     oauth::{KeyringCredentialStore, TokenSource},
     recording::{Direction, RecordedMessage, Recorder},
     registry::{Registry, ServerDefinition, TransportKind},
-    secrets::SecretStore,
+    secrets::{Redactor, SecretStore},
     session::{prepare, Prepared},
 };
 
@@ -48,6 +52,12 @@ pub const DEFAULT_PORT: u16 = 38465;
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
 const SESSION_IDLE: Duration = Duration::from_secs(15 * 60);
 const SESSION_ID_HEADER: &str = "mcp-session-id";
+const PROTOCOL_VERSION_HEADER: &str = "mcp-protocol-version";
+/// The first protocol version without `initialize` and sessions.
+const FIRST_STATELESS_VERSION: &str = "2026-07-28";
+const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_INFO_META: &str = "io.modelcontextprotocol/clientInfo";
+const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 
 /// Connection headers that must not be forwarded.
 const HOP_BY_HOP: [&str; 9] = [
@@ -62,11 +72,71 @@ const HOP_BY_HOP: [&str; 9] = [
     "host",
 ];
 
+/// Which requests of a server share a recording.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum ClientKey {
+    /// An `initialize` that is not answered yet; holds the id of its own recording, so that two
+    /// clients that connect at the same time stay apart.
+    Initializing(String),
+    /// The `Mcp-Session-Id` the server assigned.
+    Session(String),
+    /// A client that sent `initialize` to a server that assigns no session id.
+    Handshake(IpAddr),
+    /// A client without a session, by peer address and, when it names itself, client name and
+    /// version.
+    Stateless(IpAddr, Option<(String, String)>),
+}
+
+/// (server id, client)
+type RecordingKey = (String, ClientKey);
+
+/// What a request says about who sent it.
+struct RequestFacts {
+    is_initialize: bool,
+    session: Option<String>,
+    protocol_version: Option<String>,
+    client_info: Option<(String, String)>,
+    peer: IpAddr,
+}
+
+impl RequestFacts {
+    fn read(headers: &HeaderMap, messages: &[serde_json::Value], peer: IpAddr) -> Self {
+        let meta = |name: &str| {
+            messages
+                .iter()
+                .find_map(|m| m["params"]["_meta"].get(name))
+                .cloned()
+        };
+        let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+        Self {
+            is_initialize: messages.iter().any(|m| m["method"] == "initialize"),
+            session: header_text(headers, SESSION_ID_HEADER),
+            protocol_version: header_text(headers, PROTOCOL_VERSION_HEADER)
+                .or_else(|| meta(PROTOCOL_VERSION_META)?.as_str().map(str::to_owned)),
+            client_info: meta(CLIENT_INFO_META)
+                .filter(serde_json::Value::is_object)
+                .map(|info| (text(&info["name"]), text(&info["version"]))),
+            peer,
+        }
+    }
+
+    /// Whether the request can be one of a client that did the `initialize` handshake.
+    fn may_follow_a_handshake(&self) -> bool {
+        self.client_info.is_none()
+            && self
+                .protocol_version
+                .as_deref()
+                .is_none_or(|version| version < FIRST_STATELESS_VERSION)
+    }
+}
+
 struct ProxySession {
     session_id: String,
     writer: Option<MessageWriter>,
     recorder: Arc<dyn Recorder>,
-    last_used: std::time::Instant,
+    /// As stored in the database.
+    protocol_version: Option<String>,
+    last_used: Instant,
 }
 
 struct Inner {
@@ -79,8 +149,9 @@ struct Inner {
     /// The port the endpoint listens on; a request's `Host` must name it.
     port: u16,
     environment: Mutex<Option<String>>,
-    /// (server id, upstream `Mcp-Session-Id` or empty) -> recording session.
-    sessions: Mutex<HashMap<(String, String), ProxySession>>,
+    /// The open recordings. The lock is held while a recording is created, so that requests that
+    /// arrive together get the same one.
+    sessions: tokio::sync::Mutex<HashMap<RecordingKey, ProxySession>>,
     /// Token sources of the servers that sign in with OAuth, by server id and URL.
     oauth: tokio::sync::Mutex<HashMap<String, Arc<TokenSource>>>,
     /// Token caches of the servers that sign in with the Azure login, by server id, URL and scopes.
@@ -124,7 +195,7 @@ impl HttpProxy {
             client,
             port: addr.port(),
             environment: Mutex::new(None),
-            sessions: Mutex::default(),
+            sessions: Default::default(),
             oauth: Default::default(),
             azure: Default::default(),
             azure_credential: Mutex::new(None),
@@ -133,7 +204,8 @@ impl HttpProxy {
             .route("/mcp/{server}", any(forward))
             .with_state(inner.clone());
         tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
+            let service = router.into_make_service_with_connect_info::<SocketAddr>();
+            let _ = axum::serve(listener, service).await;
         });
         let proxy = Self { inner, addr };
         proxy.spawn_sweeper();
@@ -169,7 +241,7 @@ impl HttpProxy {
             .inner
             .sessions
             .lock()
-            .unwrap()
+            .await
             .drain()
             .map(|(_, s)| s)
             .collect();
@@ -185,7 +257,7 @@ impl HttpProxy {
                 tokio::time::sleep(Duration::from_secs(60)).await;
                 let Some(inner) = inner.upgrade() else { break };
                 let expired: Vec<ProxySession> = {
-                    let mut all = inner.sessions.lock().unwrap();
+                    let mut all = inner.sessions.lock().await;
                     let keys: Vec<_> = all
                         .iter()
                         .filter(|(_, s)| s.last_used.elapsed() > SESSION_IDLE)
@@ -194,7 +266,10 @@ impl HttpProxy {
                     keys.into_iter().filter_map(|k| all.remove(&k)).collect()
                 };
                 for session in expired {
-                    end(&inner.db, session).await;
+                    // Not awaited: it may wait for a response stream of that recording that is
+                    // still open, and the other recordings must still end.
+                    let db = inner.db.clone();
+                    tokio::spawn(async move { end(&db, session).await });
                 }
             }
         });
@@ -274,13 +349,14 @@ fn check_local(headers: &HeaderMap, uri: &Uri, port: u16) -> Result<(), String> 
 
 async fn forward(
     State(inner): State<Arc<Inner>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(key): Path<String>,
     request: Request,
 ) -> Response {
     if let Err(message) = check_local(request.headers(), request.uri(), inner.port) {
         return error(StatusCode::FORBIDDEN, message);
     }
-    match handle(&inner, &key, request).await {
+    match handle(&inner, &key, peer.ip(), request).await {
         Ok(response) => response,
         Err((status, message)) => error(status, message),
     }
@@ -289,6 +365,7 @@ async fn forward(
 async fn handle(
     inner: &Arc<Inner>,
     key: &str,
+    peer: IpAddr,
     request: Request,
 ) -> Result<Response, (StatusCode, String)> {
     let server = find_server(inner, key)
@@ -318,19 +395,18 @@ async fn handle(
             )
         })?;
 
-    let client_session = header_text(&parts.headers, SESSION_ID_HEADER);
-    let recording_key = (
-        server.id.clone(),
-        client_session.clone().unwrap_or_default(),
-    );
-    let is_initialize = json_messages(&body)
+    let messages = json_messages(&body);
+    let facts = RequestFacts::read(&parts.headers, &messages, peer);
+    let (session_id, recorder) = session_recorder(inner, &server, &prepared, &facts).await?;
+    // The answers to these describe the server.
+    let describing: Vec<serde_json::Value> = messages
         .iter()
-        .any(|m| m["method"] == "initialize");
-    let recorder =
-        session_recorder(inner, &recording_key, &server, &prepared, is_initialize).await?;
+        .filter(|m| m["method"] == "initialize" || m["method"] == "server/discover")
+        .filter_map(|m| m.get("id").cloned())
+        .collect();
 
     if parts.method == Method::POST {
-        for message in json_messages(&body) {
+        for message in messages {
             recorder.record(recorded(Direction::Out, message));
         }
     }
@@ -373,22 +449,38 @@ async fn handle(
 
     // The upstream tells us the session id in the answer to `initialize`: re-key the recording.
     let upstream_session = header_text(&headers, SESSION_ID_HEADER);
-    if let Some(id) = &upstream_session {
-        rekey(inner, &recording_key, (server.id.clone(), id.clone()));
+    let new_client = match upstream_session {
+        Some(id) => Some(ClientKey::Session(id)),
+        None => facts.is_initialize.then_some(ClientKey::Handshake(peer)),
+    };
+    if let Some(client) = new_client {
+        rekey(inner, &session_id, (server.id.clone(), client)).await;
     }
     if parts.method == Method::DELETE {
-        let key = (
-            server.id.clone(),
-            upstream_session.or(client_session).unwrap_or_default(),
-        );
-        let session = inner.sessions.lock().unwrap().remove(&key);
+        let session = {
+            let mut all = inner.sessions.lock().await;
+            key_of(&all, &session_id).and_then(|key| all.remove(&key))
+        };
         if let Some(session) = session {
-            end(&inner.db, session).await;
+            // Not awaited: this request still holds the recorder the writer waits for.
+            let db = inner.db.clone();
+            tokio::spawn(async move { end(&db, session).await });
         }
     }
 
     let is_sse =
         header_text(&headers, "content-type").is_some_and(|t| t.starts_with("text/event-stream"));
+    let recorder: Arc<dyn Recorder> = if describing.is_empty() {
+        recorder
+    } else {
+        Arc::new(ServerDescription {
+            inner: recorder,
+            ids: describing,
+            db: inner.db.clone(),
+            session_id,
+            redactor: prepared.redactor.clone(),
+        })
+    };
     let tap = Tap::new(recorder, is_sse);
     let stream = response.bytes_stream().map(move |chunk| {
         chunk
@@ -598,64 +690,146 @@ async fn prepare_server(inner: &Inner, server: &ServerDefinition) -> DbResult<Pr
     prepare(server, &variables, inner.secrets.as_ref())
 }
 
-/// The recorder for this request's session, creating the session when needed.
+/// The id and recorder of the recording this request belongs to, creating it when needed.
 async fn session_recorder(
-    inner: &Arc<Inner>,
-    key: &(String, String),
+    inner: &Inner,
     server: &ServerDefinition,
     prepared: &Prepared,
-    is_initialize: bool,
-) -> Result<Arc<dyn Recorder>, (StatusCode, String)> {
-    {
-        let mut all = inner.sessions.lock().unwrap();
-        // A new `initialize` always starts a new recording, even without a session header.
-        if !is_initialize {
-            if let Some(existing) = all.get_mut(key) {
-                existing.last_used = std::time::Instant::now();
-                return Ok(existing.recorder.clone());
-            }
-        }
-    }
+    facts: &RequestFacts,
+) -> Result<(String, Arc<dyn Recorder>), (StatusCode, String)> {
+    let internal = |e: sqlx::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let mut all = inner.sessions.lock().await;
     let session_id = new_id();
-    sqlx::query(
-        "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, 'proxy', ?)",
-    )
-    .bind(&session_id)
-    .bind(&server.id)
-    .bind(now_ms())
-    .execute(inner.db.pool())
-    .await
-    .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
-    let writer = MessageWriter::spawn(
-        inner.db.clone(),
-        session_id.clone(),
-        server.id.clone(),
-        prepared.redactor.clone(),
-        inner.sink.clone(),
-    );
-    let recorder = writer.recorder();
-    let previous = inner.sessions.lock().unwrap().insert(
-        key.clone(),
-        ProxySession {
-            session_id,
-            writer: Some(writer),
-            recorder: recorder.clone(),
-            last_used: std::time::Instant::now(),
-        },
-    );
-    if let Some(previous) = previous {
-        end(&inner.db, previous).await;
+    let client = if facts.is_initialize {
+        // A new `initialize` always starts a new recording.
+        ClientKey::Initializing(session_id.clone())
+    } else if let Some(id) = &facts.session {
+        ClientKey::Session(id.clone())
+    } else if facts.may_follow_a_handshake()
+        && all.contains_key(&(server.id.clone(), ClientKey::Handshake(facts.peer)))
+    {
+        ClientKey::Handshake(facts.peer)
+    } else {
+        ClientKey::Stateless(facts.peer, facts.client_info.clone())
+    };
+    let session = match all.entry((server.id.clone(), client)) {
+        Entry::Occupied(entry) => entry.into_mut(),
+        Entry::Vacant(entry) => {
+            sqlx::query(
+                "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, 'proxy', ?)",
+            )
+            .bind(&session_id)
+            .bind(&server.id)
+            .bind(now_ms())
+            .execute(inner.db.pool())
+            .await
+            .map_err(internal)?;
+            let writer = MessageWriter::spawn(
+                inner.db.clone(),
+                session_id.clone(),
+                server.id.clone(),
+                prepared.redactor.clone(),
+                inner.sink.clone(),
+            );
+            entry.insert(ProxySession {
+                session_id,
+                recorder: writer.recorder(),
+                writer: Some(writer),
+                protocol_version: None,
+                last_used: Instant::now(),
+            })
+        }
+    };
+    session.last_used = Instant::now();
+    let version = facts
+        .protocol_version
+        .as_deref()
+        .map(|v| prepared.redactor.redact(v));
+    if version.is_some() && version != session.protocol_version {
+        sqlx::query("UPDATE sessions SET protocol_version = ? WHERE id = ?")
+            .bind(&version)
+            .bind(&session.session_id)
+            .execute(inner.db.pool())
+            .await
+            .map_err(internal)?;
+        session.protocol_version = version;
     }
-    Ok(recorder)
+    Ok((session.session_id.clone(), session.recorder.clone()))
 }
 
-fn rekey(inner: &Inner, from: &(String, String), to: (String, String)) {
-    if *from == to {
+fn key_of(all: &HashMap<RecordingKey, ProxySession>, session_id: &str) -> Option<RecordingKey> {
+    all.iter()
+        .find(|(_, s)| s.session_id == session_id)
+        .map(|(k, _)| k.clone())
+}
+
+/// Moves a recording to the key its client will be known by, ending one that had that key.
+async fn rekey(inner: &Inner, session_id: &str, to: RecordingKey) {
+    let mut all = inner.sessions.lock().await;
+    let Some(from) = key_of(&all, session_id) else {
+        return;
+    };
+    // A stateless client stays one: its recording is never handed to a session.
+    if from == to || matches!(from.1, ClientKey::Stateless(..)) {
         return;
     }
-    let mut all = inner.sessions.lock().unwrap();
-    if let Some(session) = all.remove(from) {
-        all.insert(to, session);
+    let Some(session) = all.remove(&from) else {
+        return;
+    };
+    if let Some(previous) = all.insert(to, session) {
+        // Not awaited: it may wait for a response stream of that recording that is still open.
+        let db = inner.db.clone();
+        tokio::spawn(async move { end(&db, previous).await });
+    }
+}
+
+/// Records the answers to `initialize` and `server/discover` and stores what they say about the
+/// server with the recording.
+struct ServerDescription {
+    inner: Arc<dyn Recorder>,
+    /// JSON-RPC ids of those requests.
+    ids: Vec<serde_json::Value>,
+    db: Db,
+    session_id: String,
+    redactor: Redactor,
+}
+
+impl Recorder for ServerDescription {
+    fn record(&self, message: RecordedMessage) {
+        let payload = &message.payload;
+        if payload.get("id").is_some_and(|id| self.ids.contains(id)) {
+            let result = &payload["result"];
+            let stored = |value: Option<&serde_json::Value>| {
+                value
+                    .filter(|v| v.is_object())
+                    .map(|v| self.redactor.redact(&v.to_string()))
+            };
+            // `initialize` names the server in the result, `server/discover` in its `_meta`.
+            let server_info = stored(
+                result
+                    .get("serverInfo")
+                    .or_else(|| result["_meta"].get(SERVER_INFO_META)),
+            );
+            let capabilities = stored(result.get("capabilities"));
+            if server_info.is_some() || capabilities.is_some() {
+                let (db, session_id) = (self.db.clone(), self.session_id.clone());
+                // `record` must not block, and a JSON answer is recorded from a `drop`.
+                if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    runtime.spawn(async move {
+                        let _ = sqlx::query(
+                            "UPDATE sessions SET server_info = COALESCE(?, server_info), \
+                             capabilities = COALESCE(?, capabilities) WHERE id = ?",
+                        )
+                        .bind(server_info)
+                        .bind(capabilities)
+                        .bind(session_id)
+                        .execute(db.pool())
+                        .await;
+                    });
+                }
+            }
+        }
+        self.inner.record(message);
     }
 }
 
