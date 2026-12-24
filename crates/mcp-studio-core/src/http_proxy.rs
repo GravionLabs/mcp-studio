@@ -420,12 +420,15 @@ impl Signer {
         let input = &server.input;
         let url_key = format!("{}|{}", server.id, prepared.url);
         if input.oauth {
+            let scopes_configured = input.oauth_scopes.is_some();
+            // A source opened before scopes were added or removed is not reused.
+            let url_key = format!("{url_key}|{scopes_configured}");
             let mut all = inner.oauth.lock().await;
             if let Some(source) = all.get(&url_key) {
                 return Ok(Self::Oauth(source.clone(), url_key, input.name.clone()));
             }
             let store = KeyringCredentialStore::new(inner.secrets.clone(), &server.id);
-            return match TokenSource::open(&prepared.url, store).await {
+            return match TokenSource::open(&prepared.url, store, scopes_configured).await {
                 Ok(source) => {
                     let source = Arc::new(source);
                     all.insert(url_key.clone(), source.clone());

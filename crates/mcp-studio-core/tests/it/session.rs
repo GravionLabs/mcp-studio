@@ -630,3 +630,83 @@ async fn history_records_calls_with_unresolved_arguments_and_masked_results() {
     assert_eq!(prompt.arguments.0["name"], "Ada");
     h.manager.disconnect_all().await;
 }
+
+/// A Streamable HTTP server that answers `tools/call` with the raw result the tool is named after.
+/// The reference server cannot do this: its SDK always writes `content`.
+async fn raw_result_server() -> String {
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+    use serde_json::{json, Value};
+
+    async fn answer(Json(message): Json<Value>) -> axum::response::Response {
+        let Some(id) = message.get("id") else {
+            return StatusCode::ACCEPTED.into_response();
+        };
+        let result = match message["method"].as_str() {
+            Some("initialize") => json!({
+                "protocolVersion": message["params"]["protocolVersion"],
+                "capabilities": { "tools": {} },
+                "serverInfo": { "name": "raw", "version": "1" },
+            }),
+            Some("tools/call") => {
+                serde_json::from_str(message["params"]["name"].as_str().unwrap()).unwrap()
+            }
+            _ => json!({}),
+        };
+        Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })).into_response()
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let router = Router::new().route("/mcp", post(answer));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn a_tool_result_without_content_is_a_result() {
+    let h = harness().await;
+    let mut input = stdio_server("unused", &[]);
+    input.name = "raw".into();
+    input.transport = TransportKind::Http;
+    input.command = None;
+    input.url = Some(raw_result_server().await);
+    let server = h.registry.create(input).await.unwrap();
+    h.manager.connect(&server.id, None).await.expect("connect");
+
+    let call = |result: &str| mcp_studio_core::session::ToolCallRequest {
+        server_id: server.id.clone(),
+        tool_name: result.to_owned(),
+        arguments: Default::default(),
+        environment_id: None,
+        call_id: "call".into(),
+    };
+
+    for result in [
+        r#"{}"#,
+        r#"{"_meta":{"trace":"a"}}"#,
+        r#"{"resultType":"complete"}"#,
+    ] {
+        let outcome = h.manager.call_tool(call(result)).await.expect(result);
+        assert!(!outcome.is_error && !outcome.cancelled, "{result}");
+        assert_eq!(
+            outcome.result.0["content"],
+            serde_json::json!([]),
+            "{result}"
+        );
+        if result.contains("_meta") {
+            assert_eq!(outcome.result.0["_meta"]["trace"], "a");
+        }
+    }
+
+    // Anything else is still not a tool result.
+    let error = h
+        .manager
+        .call_tool(call(r#"{"unrelated":1}"#))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("unexpected result type"),
+        "{error}"
+    );
+    h.manager.disconnect(&server.id).await.unwrap();
+}

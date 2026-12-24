@@ -22,12 +22,12 @@ use azure_core::credentials::TokenCredential;
 use rmcp::model::{LoggingLevel, LoggingMessageNotificationParam};
 use rmcp::{
     model::{
-        CallToolRequest, CallToolRequestParams, CancelledNotificationParam, ClientCapabilities,
-        ClientConfig, ClientRequest, CreateMessageRequestParams, CreateMessageResult,
-        ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationCapability, ErrorCode,
-        FormElicitationCapability, Implementation, ListRootsResult, ProgressNotificationParam,
-        ResourceUpdatedNotificationParam, Root, RootsCapabilities, SamplingCapability,
-        SamplingMessage, ServerResult,
+        CallToolRequest, CallToolRequestParams, CallToolResult, CancelledNotificationParam,
+        ClientCapabilities, ClientConfig, ClientRequest, CreateMessageRequestParams,
+        CreateMessageResult, ElicitRequestParams, ElicitResult, ElicitationAction,
+        ElicitationCapability, ErrorCode, FormElicitationCapability, Implementation,
+        ListRootsResult, ProgressNotificationParam, ResourceUpdatedNotificationParam, Root,
+        RootsCapabilities, SamplingCapability, SamplingMessage, ServerResult,
     },
     service::{
         MaybeSendFuture, NotificationContext, Peer, PeerRequestOptions, QuitReason, RequestContext,
@@ -741,7 +741,9 @@ impl SessionManager {
                 }
                 TransportKind::Http if server.input.oauth => {
                     let store = KeyringCredentialStore::new(self.secrets.clone(), server_id);
-                    let client = oauth::auth_client(&prepared.url, store).await?;
+                    let scopes_configured = server.input.oauth_scopes.is_some();
+                    let client =
+                        oauth::auth_client(&prepared.url, store, scopes_configured).await?;
                     let http =
                         StreamableHttpClientTransport::with_client(client, http_config(&prepared)?);
                     let transport =
@@ -1079,16 +1081,18 @@ impl SessionManager {
                 })
             }
             Some(Err(error)) => Err(DbError::Connection(error.to_string())),
-            Some(Ok(ServerResult::CallToolResult(result))) => Ok(ToolCallResult {
-                call_id: request.call_id,
-                is_error: result.is_error.unwrap_or(false),
-                result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
-                cancelled: false,
-                duration_ms,
-            }),
-            Some(Ok(_)) => Err(DbError::Connection(
-                "the server answered with an unexpected result type".into(),
-            )),
+            Some(Ok(reply)) => {
+                let result = tool_result(reply).ok_or_else(|| {
+                    DbError::Connection("the server answered with an unexpected result type".into())
+                })?;
+                Ok(ToolCallResult {
+                    call_id: request.call_id,
+                    is_error: result.is_error.unwrap_or(false),
+                    result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
+                    cancelled: false,
+                    duration_ms,
+                })
+            }
         }
     }
 
@@ -1198,6 +1202,29 @@ mod erased_json {
             serde_json::to_string(self).unwrap_or_default()
         }
     }
+}
+
+/// The reply to `tools/call` as a tool result; `None` when it is something else. A reply without
+/// `content` decodes as one of the other variants. rmcp recovers it only in its own `call_tool`,
+/// which we do not use, because progress and cancellation need the request handle.
+fn tool_result(reply: ServerResult) -> Option<CallToolResult> {
+    let (result_type, meta) = match reply {
+        ServerResult::CallToolResult(result) => return Some(result),
+        ServerResult::EmptyResult(_) => (None, None),
+        ServerResult::TaskAckResult(ack) => (Some(ack.result_type), ack.meta),
+        ServerResult::CustomResult(custom) => match custom.0 {
+            serde_json::Value::Object(mut map) if map.len() == 1 => (
+                None,
+                Some(serde_json::from_value(map.remove("_meta")?).ok()?),
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut result = CallToolResult::default();
+    result.result_type = result_type;
+    result.meta = meta;
+    Some(result)
 }
 
 async fn initialize<T, E, A>(

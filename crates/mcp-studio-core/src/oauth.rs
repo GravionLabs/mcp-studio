@@ -17,6 +17,7 @@ use rmcp::transport::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
+    sync::Mutex,
 };
 
 use crate::{
@@ -199,15 +200,35 @@ pub async fn sign_in(
     Ok(())
 }
 
+/// Makes the next refresh ask for the scopes the server granted. `rmcp` sends no `scope` on a
+/// refresh by itself, and providers such as Microsoft Entra ID may require it. The granted scopes are
+/// used, not the configured ones: Entra expands `.default` and leaves out `offline_access`, so those
+/// are never part of the grant and the refresh would fail.
+async fn refresh_with_granted_scopes(
+    manager: &mut AuthorizationManager,
+    store: &KeyringCredentialStore,
+) -> DbResult<()> {
+    let granted = store
+        .load()
+        .await
+        .map_err(|e| oauth_error("could not read the stored credentials", e))?
+        .map(|c| c.granted_scopes)
+        .unwrap_or_default();
+    manager.set_refresh_scopes(granted);
+    Ok(())
+}
+
 /// Loads the stored credentials of a signed-in server into a manager that refreshes them.
+/// `scopes_configured` tells whether the server has scopes of its own to request.
 async fn signed_in_manager(
     url: &str,
     store: KeyringCredentialStore,
+    scopes_configured: bool,
 ) -> DbResult<AuthorizationManager> {
     let mut manager = AuthorizationManager::new(url)
         .await
         .map_err(|e| oauth_error("could not set up authorization", e))?;
-    manager.set_credential_store(store);
+    manager.set_credential_store(store.clone());
     let has_credentials = manager
         .initialize_from_store()
         .await
@@ -217,16 +238,20 @@ async fn signed_in_manager(
             "sign-in required: this server needs you to sign in first".into(),
         ));
     }
+    if scopes_configured {
+        refresh_with_granted_scopes(&mut manager, &store).await?;
+    }
     Ok(manager)
 }
 
 /// Builds an authorized HTTP client for a signed-in server. Tokens are refreshed automatically and
-/// written back to the store.
+/// written back to the store. With `scopes_configured`, a refresh sends the granted scopes.
 pub async fn auth_client(
     url: &str,
     store: KeyringCredentialStore,
+    scopes_configured: bool,
 ) -> DbResult<AuthClient<reqwest::Client>> {
-    let manager = signed_in_manager(url, store).await?;
+    let manager = signed_in_manager(url, store, scopes_configured).await?;
     Ok(AuthClient::new(reqwest::Client::new(), manager))
 }
 
@@ -234,19 +259,32 @@ pub async fn auth_client(
 /// proxy). The token is refreshed shortly before it expires and the new one is written back to the
 /// store; signing out is noticed on the next request.
 pub struct TokenSource {
-    manager: AuthorizationManager,
+    manager: Mutex<AuthorizationManager>,
+    /// Where the granted scopes are read from, for a server with configured scopes.
+    scopes_from: Option<KeyringCredentialStore>,
 }
 
 impl TokenSource {
     /// Fails with "sign-in required" when the server was never signed in to.
-    pub async fn open(url: &str, store: KeyringCredentialStore) -> DbResult<Self> {
+    pub async fn open(
+        url: &str,
+        store: KeyringCredentialStore,
+        scopes_configured: bool,
+    ) -> DbResult<Self> {
+        let manager = signed_in_manager(url, store.clone(), scopes_configured).await?;
         Ok(Self {
-            manager: signed_in_manager(url, store).await?,
+            manager: Mutex::new(manager),
+            scopes_from: scopes_configured.then_some(store),
         })
     }
 
     pub async fn token(&self) -> DbResult<String> {
-        self.manager.get_access_token().await.map_err(|e| match e {
+        let mut manager = self.manager.lock().await;
+        // Signing in again may have changed the grant since this source was opened.
+        if let Some(store) = &self.scopes_from {
+            refresh_with_granted_scopes(&mut manager, store).await?;
+        }
+        manager.get_access_token().await.map_err(|e| match e {
             AuthError::AuthorizationRequired => {
                 DbError::Connection("sign-in required: the sign-in has ended".into())
             }
@@ -364,7 +402,7 @@ mod tests {
     async fn an_unauthenticated_server_reports_that_sign_in_is_required() {
         let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
         let store = KeyringCredentialStore::new(secrets, "srv");
-        let error = auth_client("http://127.0.0.1:9/mcp", store)
+        let error = auth_client("http://127.0.0.1:9/mcp", store, false)
             .await
             .map(|_| ())
             .expect_err("not signed in");
