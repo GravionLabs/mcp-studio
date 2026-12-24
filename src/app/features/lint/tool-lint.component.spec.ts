@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { LintReport } from "../../core/bindings";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import { button, settle, textOf } from "../../../testing/screen";
+import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToolLint } from "./tool-lint";
 
 const report = (tool: string): LintReport => ({
@@ -31,13 +32,12 @@ describe("ToolLint", () => {
 
   it("ignores the answer for a server that is no longer shown", async () => {
     let answerFirst: (r: LintReport) => void = () => undefined;
-    const ipc = fakeIpc({
-      toolsLint: (serverId) =>
-        serverId === "s1"
-          ? (new Promise<LintReport>((resolve) => (answerFirst = resolve)) as never)
-          : report("second"),
-    });
+    const first = new Promise<LintReport>((resolve) => (answerFirst = resolve));
+    const ipc = fakeIpc({});
     TestBed.configureTestingModule({ providers: ipc.providers });
+    // A canned answer of the fake is copied, so it cannot be one that is still pending.
+    TestBed.inject(TauriIpcService).toolsLint = (serverId) =>
+      serverId === "s1" ? first : Promise.resolve(report("second"));
     const fixture = TestBed.createComponent(ToolLint);
     fixture.componentRef.setInput("serverId", "s1");
     await settle(fixture);
