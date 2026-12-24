@@ -1,4 +1,5 @@
 mod processes;
+mod report;
 mod run;
 mod servers;
 
