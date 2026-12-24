@@ -100,9 +100,15 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Sessions** (`session.rs`): one `rmcp` client per server; the transport is wrapped in the
   `RecordingTransport`; stdio servers get the login-shell `PATH` and their stderr is captured;
   automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
-- **Lifecycle** (`lifecycle.rs`): a connection starts with `server/discover` (2026-07-28) and falls back
-  to the `initialize` handshake when the server rejects it, ignores it (3 s, at most half the connect
-  timeout) or does not survive it; one connect timeout covers all attempts.
+- **Lifecycle** (`lifecycle.rs`): there are two. A 2026-07-28 server is stateless: the connection
+  starts with `server/discover` and has no handshake and no session. An older server needs the
+  `initialize` handshake. Every connection probes with `server/discover` first and falls back to
+  `initialize` when the server rejects the probe, ignores it (3 s, at most half the connect timeout)
+  or does not survive it. Over stdio the fallback for an ignored probe goes to the same process; over
+  Streamable HTTP, and after a server that did not survive the probe, it uses a new transport. A
+  server that was slow to answer the probe and rejects or fails `initialize` gets `server/discover`
+  once more. One connect timeout (30 s by default) covers the probe and every fallback, and the
+  automatic reconnect connects the same way.
 - **OAuth** (`oauth.rs`): browser sign-in through `rmcp`'s `AuthorizationManager` (discovery, dynamic client
   registration, PKCE) with a loopback redirect listener; credentials are one keyring entry per server
   (`oauth/<server id>`) and refresh automatically.

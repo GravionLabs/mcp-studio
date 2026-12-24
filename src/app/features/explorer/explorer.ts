@@ -18,7 +18,13 @@ import { ResultView } from "../results/result-view";
 import { missingArguments, promptMessages, resourceBlocks } from "../results/mcp-content";
 import { JsonView } from "../../ui/json-view/json-view";
 import { CompletionSource } from "./completion-source";
-import { describeParameters, fillTemplate, matches, templateVariables } from "./explorer.model";
+import {
+  describeParameters,
+  fillTemplate,
+  matches,
+  protocolLabel,
+  templateVariables,
+} from "./explorer.model";
 import { ExplorerStore } from "./explorer.store";
 import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
@@ -170,6 +176,8 @@ export class Explorer implements OnInit {
     this.selectedName.set(null);
     this.query.set("");
   }
+
+  protected readonly protocolLabel = protocolLabel;
 
   protected text(event: Event): string {
     return (event.target as HTMLInputElement).value;

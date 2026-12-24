@@ -42,7 +42,9 @@ describe("Explorer", () => {
     await settle(fixture);
     const rows = () => Array.from(page.querySelectorAll(".list .name"), textOf);
 
-    expect(textOf(page.querySelector(".meta")!)).toContain("Weather 1.4.0 · protocol 2025-11-25");
+    expect(textOf(page.querySelector(".meta")!)).toContain(
+      "Weather 1.4.0 · protocol 2025-11-25 · session",
+    );
     expect(button(page, "Tools 3")).toBeTruthy();
     expect(rows()).toEqual(["Get forecast", "Get alerts", "convert"]);
     expect(textOf(page.querySelector(".detail")!)).toBe("Select an item to see its details.");
