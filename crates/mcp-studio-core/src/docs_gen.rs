@@ -110,6 +110,15 @@ fn definition_cell(text: &str) -> String {
     }
 }
 
+/// A type in a table cell. One such as `array<string>` is written as code, so that it stays readable.
+fn kind_cell(kind: &str) -> String {
+    if kind.contains('<') && !kind.contains('\\') {
+        inline_code(&cell(kind))
+    } else {
+        definition_cell(kind)
+    }
+}
+
 /// A code fence that the text cannot close early.
 fn fenced(language: &str, text: &str) -> String {
     let mut fence = "```".to_owned();
@@ -399,7 +408,7 @@ pub fn render_docs(input: &DocsInput) -> String {
                 out.push_str(&format!(
                     "| {} | {} | {} | {} |\n",
                     inline_code(&cell(&row.name)),
-                    definition_cell(&row.kind),
+                    kind_cell(&row.kind),
                     if row.required { "yes" } else { "no" },
                     definition_cell(&row.description),
                 ));
@@ -606,7 +615,10 @@ mod tests {
             md.contains("| `limit` | integer | no | How many (range: 1–100) |"),
             "{md}"
         );
-        assert!(md.contains("| `labels` | array<string> | no |  |"), "{md}");
+        assert!(
+            md.contains("| `labels` | `array<string>` | no |  |"),
+            "{md}"
+        );
         // Nested object parameters are listed with a dotted name.
         assert!(md.contains("| `filter` | object | no |  |"));
         assert!(
@@ -873,11 +885,12 @@ mod tests {
             "<img src=x> and `<kept>` code\n<script>alert(1)</script>",
             json!({ "type": "object", "properties": {
                 "a`<i>": { "type": "<u>", "description": "<a href=y> | `<s>`" },
+                "b": { "type": "\\|<u>" },
             } }),
         );
         t.title = Some("<h1>title</h1>".into());
         let md = render_docs(&input(&[t], &[]));
-        for html in ["<img", "<script", "<h1", "<u>", "<a ", "<s>"] {
+        for html in ["<img", "<script", "<h1", "<a ", "<s>"] {
             // Only the quotes of the security findings, which are code, may hold it.
             let text = md.split("### Security").next().unwrap();
             assert!(!text.contains(html), "{html}: {md}");
@@ -885,6 +898,9 @@ mod tests {
         assert!(md.contains("&lt;img src=x> and `<kept>` code"), "{md}");
         assert!(md.contains("## ``x`<b>``"), "{md}");
         assert!(md.contains("| ``a`<i>`` |"), "{md}");
+        // A type is code, or escaped where a backslash could end the code span.
+        assert!(md.contains("| `<u>` |"), "{md}");
+        assert!(md.contains("| \\\\|&lt;u> |"), "{md}");
     }
 
     #[test]
