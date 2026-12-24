@@ -1,9 +1,30 @@
 import { defineConfig } from "vitest/config";
+import { angularJit } from "./scripts/vitest/angular-jit.mjs";
+
+/** Specs that render a component; they run in the DOM project only. */
+const COMPONENT_SPECS = "src/**/*.component.spec.ts";
 
 export default defineConfig({
   test: {
-    include: ["src/**/*.spec.ts", "scripts/**/*.test.ts", "site/tests/**/*.test.ts"],
-    environment: "node",
-    setupFiles: ["./vitest.setup.ts"],
+    projects: [
+      {
+        test: {
+          name: "node",
+          include: ["src/**/*.spec.ts", "scripts/**/*.test.ts", "site/tests/**/*.test.ts"],
+          exclude: [COMPONENT_SPECS, "**/node_modules/**"],
+          environment: "node",
+          setupFiles: ["./vitest.setup.ts"],
+        },
+      },
+      {
+        plugins: [angularJit()],
+        test: {
+          name: "dom",
+          include: [COMPONENT_SPECS],
+          environment: "happy-dom",
+          setupFiles: ["./vitest.setup.ts", "./src/testing/dom-setup.ts"],
+        },
+      },
+    ],
   },
 });
