@@ -9,6 +9,7 @@ mod everything;
 mod flow_live;
 mod http_proxy;
 mod http_proxy_auth;
+mod lifecycle;
 mod oauth;
 mod proxy;
 mod rmcp_spike;

@@ -90,7 +90,7 @@ pub struct PromptInfo {
     pub arguments: Vec<PromptArgumentInfo>,
 }
 
-/// What the server told us during `initialize`.
+/// What the server told us when connecting, in its answer to `server/discover` or `initialize`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerDetails {
@@ -125,9 +125,9 @@ fn service_error(error: rmcp::ServiceError) -> DbError {
 }
 
 pub fn details(peer: &Peer<RoleClient>) -> DbResult<ServerDetails> {
-    let info = peer
-        .peer_info()
-        .ok_or_else(|| DbError::Connection("the server has not finished initializing".into()))?;
+    let info = peer.peer_info().ok_or_else(|| {
+        DbError::Connection("the server has not answered discover or initialize yet".into())
+    })?;
     let capabilities = serde_json::to_value(&info.capabilities).unwrap_or(Value::Null);
     let has = |key: &str| capabilities.get(key).is_some_and(|v| !v.is_null());
     let protocol = serde_json::to_value(&info.protocol_version)

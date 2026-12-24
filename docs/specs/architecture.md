@@ -98,8 +98,11 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 ### Other building blocks
 
 - **Sessions** (`session.rs`): one `rmcp` client per server; the transport is wrapped in the
-  `RecordingTransport`; stdio servers get the login-shell `PATH` and their stderr is captured; an
-  `initialize` timeout and automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
+  `RecordingTransport`; stdio servers get the login-shell `PATH` and their stderr is captured;
+  automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
+- **Lifecycle** (`lifecycle.rs`): a connection starts with `server/discover` (2026-07-28) and falls back
+  to the `initialize` handshake when the server rejects it, ignores it (3 s, at most half the connect
+  timeout) or does not survive it; one connect timeout covers all attempts.
 - **OAuth** (`oauth.rs`): browser sign-in through `rmcp`'s `AuthorizationManager` (discovery, dynamic client
   registration, PKCE) with a loopback redirect listener; credentials are one keyring entry per server
   (`oauth/<server id>`) and refresh automatically.

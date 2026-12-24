@@ -15,13 +15,13 @@ use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{
         CompleteRequestParams, CompleteResult, CompletionInfo, CreateMessageRequestParams,
-        ElicitRequestParams, ElicitationAction, ElicitationSchema, GetPromptRequestParams,
-        GetPromptResponse, GetPromptResult, ListPromptsResult, ListResourceTemplatesResult,
-        ListResourcesResult, LoggingLevel, PaginatedRequestParams, Prompt, PromptArgument,
-        PromptMessage, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-        Resource, ResourceContents, ResourceTemplate, ResourceUpdatedNotificationParam, Role,
-        SamplingMessage, ServerCapabilities, ServerConfig, SetLevelRequestParams,
-        SubscribeRequestParams, UnsubscribeRequestParams,
+        DiscoverRequestMethod, DiscoverResult, ElicitRequestParams, ElicitationAction,
+        ElicitationSchema, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
+        ListPromptsResult, ListResourceTemplatesResult, ListResourcesResult, LoggingLevel,
+        PaginatedRequestParams, Prompt, PromptArgument, PromptMessage, ReadResourceRequestParams,
+        ReadResourceResponse, ReadResourceResult, Resource, ResourceContents, ResourceTemplate,
+        ResourceUpdatedNotificationParam, Role, SamplingMessage, ServerCapabilities, ServerConfig,
+        SetLevelRequestParams, SubscribeRequestParams, UnsubscribeRequestParams,
     },
     schemars,
     service::{MaybeSendFuture, RequestContext, RoleServer},
@@ -75,6 +75,8 @@ pub struct TestServer {
     subscriptions: Arc<Mutex<Vec<String>>>,
     /// The level the client set, as MCP names it.
     level: Arc<Mutex<String>>,
+    /// Only knows the `initialize` handshake: `server/discover` is an unknown method.
+    legacy: bool,
 }
 
 impl TestServer {
@@ -83,6 +85,15 @@ impl TestServer {
             tool_router: Self::tool_router(),
             subscriptions: Arc::default(),
             level: Arc::new(Mutex::new("none".to_owned())),
+            legacy: false,
+        }
+    }
+
+    /// A server from before `server/discover` (before 2026-07-28).
+    pub fn legacy() -> Self {
+        Self {
+            legacy: true,
+            ..Self::new()
         }
     }
 }
@@ -212,6 +223,19 @@ impl TestServer {
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for TestServer {
+    async fn discover(
+        &self,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<DiscoverResult, McpError> {
+        if self.legacy {
+            return Err(McpError::method_not_found::<DiscoverRequestMethod>());
+        }
+        Ok(DiscoverResult::from_server_info(
+            self.supported_protocol_versions().into_owned(),
+            self.get_info(),
+        ))
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
