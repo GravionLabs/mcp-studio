@@ -221,5 +221,6 @@ async fn a_malformed_answer_is_a_tool_error() {
         };
         assert_eq!(result.is_error, Some(true));
         assert!(text(&result).starts_with(prefix), "{}", text(&result));
+        assert!(text(&result).contains("invalid type"), "{}", text(&result));
     }
 }
