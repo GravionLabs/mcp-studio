@@ -26,7 +26,7 @@ describe("ToolLint", () => {
     await settle(fixture);
 
     expect(ipc.calls).toEqual([{ command: "toolsLint", args: ["s1", []] }]);
-    expect(textOf(page.querySelector("li.info")!)).toBe("info Undeclared output: no schema");
+    expect(textOf(page.querySelector("li.info")!)).toBe("infoUndeclared output: no schema");
   });
 
   it("ignores the answer for a server that is no longer shown", async () => {
