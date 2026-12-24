@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    sync::watch,
+    sync::{watch, Notify},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -55,7 +55,7 @@ use crate::{
     environments::Environments,
     events::{
         ConnectionState, EventSink, ListChangedEvent, ListKind, LogEvent, LogSource, ProgressEvent,
-        ResourceUpdatedEvent, StatusEvent,
+        ResourceUpdatedEvent, StatusEvent, ToolDefinitionsEvent,
     },
     explorer::ServerDetails,
     history::{History, NewEntry},
@@ -69,6 +69,7 @@ use crate::{
     registry::known_protocol_version,
     registry::{root_uri, Registry, ServerDefinition, TransportKind},
     secrets::{resolve_values, Redactor, SecretStore},
+    tool_definitions::{self, ToolDefinitions},
 };
 
 /// Log lines kept per server for the log view.
@@ -230,6 +231,8 @@ struct StudioClient {
     roots: Arc<Mutex<Vec<Root>>>,
     /// The protocol version the user chose for the server; none is automatic.
     pinned: Option<ProtocolVersion>,
+    /// Signalled when the server says that its tools changed.
+    tools_changed: Arc<Notify>,
 }
 
 /// The roots of a server as MCP sends them.
@@ -370,6 +373,7 @@ impl ClientHandler for StudioClient {
         &self,
         _context: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + MaybeSendFuture + '_ {
+        self.tools_changed.notify_one();
         self.changed(ListKind::Tools);
         std::future::ready(())
     }
@@ -522,6 +526,7 @@ pub struct SessionManager {
     /// Replaces the Azure developer tools as the token source (tests).
     azure_credential: Mutex<Option<Arc<dyn TokenCredential>>>,
     history: History,
+    definitions: ToolDefinitions,
     progress: Arc<Mutex<HashMap<String, String>>>,
     calls: Mutex<HashMap<String, CancellationToken>>,
     requests: Arc<ClientRequests>,
@@ -537,6 +542,7 @@ impl SessionManager {
         sink: Arc<dyn EventSink>,
     ) -> Arc<Self> {
         let db_for_history = db.clone();
+        let definitions = ToolDefinitions::new(db.clone());
         let requests = Arc::new(ClientRequests::new(sink.clone()));
         let logger = Arc::new(Logger {
             sink: sink.clone(),
@@ -554,6 +560,7 @@ impl SessionManager {
             connect_timeout: Mutex::new(DEFAULT_CONNECT_TIMEOUT),
             azure_credential: Mutex::new(None),
             history: History::new(db_for_history),
+            definitions,
             progress: Arc::default(),
             calls: Mutex::default(),
             requests,
@@ -574,6 +581,11 @@ impl SessionManager {
     /// The questions servers ask the user (sampling, elicitation).
     pub fn requests(&self) -> &Arc<ClientRequests> {
         &self.requests
+    }
+
+    /// The tool definitions of the servers and what changed in them.
+    pub fn tool_definitions(&self) -> &ToolDefinitions {
+        &self.definitions
     }
 
     /// What is set up in the live session of a server (empty when not connected).
@@ -744,7 +756,9 @@ impl SessionManager {
             prepared.redactor.clone(),
             self.sink.clone(),
         );
+        let tools_changed = Arc::new(Notify::new());
         let handler = StudioClient {
+            tools_changed: tools_changed.clone(),
             server_id: server_id.to_owned(),
             logs: self.logger.clone(),
             progress: self.progress.clone(),
@@ -849,6 +863,8 @@ impl SessionManager {
             None,
         );
 
+        tokio::spawn(self.clone().watch_tools(live.clone(), tools_changed));
+
         let manager = self.clone();
         let watched = live.clone();
         let env_id = environment_id.map(str::to_owned);
@@ -859,6 +875,96 @@ impl SessionManager {
             let _ = closed_tx.send(true);
         });
         Ok(live)
+    }
+
+    /// Reads the tools after connecting and after every `tools/list_changed`, beside the connection:
+    /// a connect never waits for it.
+    async fn watch_tools(self: Arc<Self>, session: Arc<LiveSession>, changed: Arc<Notify>) {
+        let mut closed = session.closed.clone();
+        loop {
+            tokio::select! {
+                () = self.read_tools(&session) => {}
+                _ = closed.wait_for(|done| *done) => return,
+            }
+            tokio::select! {
+                () = changed.notified() => {}
+                _ = closed.wait_for(|done| *done) => return,
+            }
+        }
+    }
+
+    /// One complete read of the tools. What cannot be read changes nothing that is stored.
+    async fn read_tools(&self, session: &LiveSession) {
+        let server_id = &session.server_id;
+        let timeout = *self.connect_timeout.lock().unwrap();
+        let read = tokio::time::timeout(timeout, async {
+            if !crate::explorer::details(&session.peer)?.has_tools {
+                return Ok(vec![]);
+            }
+            session
+                .peer
+                .list_all_tools()
+                .await
+                .map_err(|e| DbError::Connection(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(DbError::Connection("timed out".into())));
+        let stored = async {
+            let tools = read?
+                .iter()
+                .map(|tool| {
+                    serde_json::to_value(tool)
+                        .map(|value| self.redact_values(server_id, value))
+                        .map_err(|e| DbError::Connection(e.to_string()))
+                })
+                .collect::<DbResult<Vec<_>>>()?;
+            // A transaction must not be dropped half way when the session closes.
+            let definitions = self.definitions.clone();
+            let id = server_id.clone();
+            tokio::spawn(async move {
+                definitions
+                    .record(&id, &tool_definitions::normalize(tools))
+                    .await
+            })
+            .await
+            .map_err(|e| DbError::Connection(e.to_string()))?
+        }
+        .await;
+        match stored {
+            Ok(true) => self.sink.tool_definitions(ToolDefinitionsEvent {
+                server_id: server_id.clone(),
+            }),
+            Ok(false) => {}
+            Err(error) => self.logger.log(
+                server_id,
+                LogSource::Studio,
+                "warning",
+                &format!("could not check the tool definitions: {error}"),
+            ),
+        }
+    }
+
+    /// Masks known secrets in every text of a value.
+    fn redact_values(&self, server_id: &str, value: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => Value::String(self.logger.redact(server_id, &text)),
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| self.redact_values(server_id, v))
+                .collect(),
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .map(|(k, v)| {
+                        (
+                            self.logger.redact(server_id, &k),
+                            self.redact_values(server_id, v),
+                        )
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
     }
 
     async fn end_session(&self, session_id: &str) {

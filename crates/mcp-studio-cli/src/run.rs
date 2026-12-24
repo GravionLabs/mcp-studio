@@ -22,7 +22,7 @@ use mcp_studio_core::{
     environments::Environments,
     events::{
         EventSink, ListChangedEvent, LogEvent, MessageRecord, ProgressEvent, ResourceUpdatedEvent,
-        StatusEvent,
+        StatusEvent, ToolDefinitionsEvent,
     },
     explorer::ToolInfo,
     flow::{referenced_servers, validate_available, Flow, StepKind, ToolCatalog},
@@ -339,6 +339,7 @@ impl EventSink for Unattended {
     fn status(&self, _: StatusEvent) {}
     fn message(&self, _: MessageRecord) {}
     fn log(&self, _: LogEvent) {}
+    fn tool_definitions(&self, _: ToolDefinitionsEvent) {}
     fn list_changed(&self, _: ListChangedEvent) {}
     fn progress(&self, _: ProgressEvent) {}
     fn resource_updated(&self, _: ResourceUpdatedEvent) {}

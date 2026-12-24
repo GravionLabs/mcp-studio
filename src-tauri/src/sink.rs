@@ -1,7 +1,7 @@
 use mcp_studio_core::client_requests::{ClientRequest, ClientRequestDone};
 use mcp_studio_core::events::{
     EventSink, ListChangedEvent, LogEvent, MessageRecord, ProgressEvent, ResourceUpdatedEvent,
-    StatusEvent,
+    StatusEvent, ToolDefinitionsEvent,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -25,6 +25,10 @@ impl EventSink for TauriSink {
 
     fn list_changed(&self, event: ListChangedEvent) {
         let _ = self.app.emit("mcp://list-changed", event);
+    }
+
+    fn tool_definitions(&self, event: ToolDefinitionsEvent) {
+        let _ = self.app.emit("mcp://tool-definitions", event);
     }
 
     fn progress(&self, event: ProgressEvent) {

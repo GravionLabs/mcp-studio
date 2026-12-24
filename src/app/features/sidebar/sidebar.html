@@ -30,6 +30,9 @@
             [title]="status.stateOf(server.id)"
           ></span>
           <span class="name">{{ server.name }}</span>
+          @if (definitions.byServer().has(server.id)) {
+            <span class="changed" title="Definitions changed">changed</span>
+          }
         </a>
       </li>
     }

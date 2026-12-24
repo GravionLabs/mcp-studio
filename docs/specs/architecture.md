@@ -82,6 +82,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `server_connect`, `server_disconnect`, `server_logs`                                        | Session lifecycle and log buffer            |
 | Command | `oauth_sign_in`, `oauth_sign_out`, `oauth_status`                                           | OAuth 2.1 for Streamable HTTP servers       |
 | Command | `server_details`, `tools_list`, `resources_list`, `resource_templates_list`, `prompts_list` | Explorer                                    |
+| Command | `tool_definition_changes`, `tool_definitions_seen`                                          | Changed tool definitions                    |
 | Command | `tool_call`, `request_cancel`, `resource_read`, `prompt_get`                                | Playground                                  |
 | Command | `collections_tree`, `collection_*`, `request_save/update/delete`                            | Collections and saved requests              |
 | Command | `collection_export`, `collection_import`                                                    | Portable collection files                   |
@@ -92,6 +93,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Event   | `mcp://message`                                                                             | Each recorded JSON-RPC message              |
 | Event   | `mcp://log`                                                                                 | stderr lines and MCP log notifications      |
 | Event   | `mcp://list-changed`                                                                        | Tools/resources/prompts changed on a server |
+| Event   | `mcp://tool-definitions`                                                                    | Unseen tool definition changes differ now   |
 | Event   | `mcp://progress`                                                                            | Progress notifications of running calls     |
 | Event   | `flow://step`                                                                               | Flow run progress (M3)                      |
 
@@ -100,6 +102,11 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Sessions** (`session.rs`): one `rmcp` client per server; the transport is wrapped in the
   `RecordingTransport`; stdio servers get the login-shell `PATH` and their stderr is captured;
   automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
+- **Tool definitions** (`tool_definitions.rs`): after connecting and after every
+  `tools/list_changed`, the session lists the tools beside the connection (the connect does not wait)
+  and compares them with what the user has seen, as JSON with sorted keys and with known secrets
+  masked. The first read counts as seen. A difference stays until the user marks it as seen, also
+  when the server takes it back. A read that fails or times out stores nothing.
 - **Lifecycle** (`lifecycle.rs`): there are two. A 2026-07-28 server is stateless: the connection
   starts with `server/discover` and has no handshake and no session. An older server needs the
   `initialize` handshake. By default a connection probes with `server/discover` first and falls back to
@@ -130,7 +137,8 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
   integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
   `sample`, `elicit` and `roots` tools return an `InputRequiredResult` to a 2026-07-28 client and send
-  a server request to an older one; `--legacy` makes it refuse `server/discover`.
+  a server request to an older one; `--legacy` makes it refuse `server/discover`. Over stdio,
+  `--tools <file>` lets a test change the listed tools.
 
 ## Angular frontend
 

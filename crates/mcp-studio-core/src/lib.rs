@@ -44,6 +44,7 @@ pub mod settings;
 pub mod storage;
 pub mod test_suites;
 pub mod tokens;
+pub mod tool_definitions;
 pub mod trace;
 pub mod update;
 pub mod workspace;

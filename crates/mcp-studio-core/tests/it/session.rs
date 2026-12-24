@@ -10,6 +10,7 @@ use mcp_studio_core::{
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
     session::SessionManager,
+    tool_definitions::ToolChangeKind,
 };
 use tokio::io::{AsyncBufReadExt, BufReader};
 
@@ -727,4 +728,219 @@ async fn a_tool_result_without_content_is_a_result() {
         "{error}"
     );
     h.manager.disconnect(&server.id).await.unwrap();
+}
+
+/// The test server with a file that changes its tools.
+struct ChangingServer {
+    h: Harness,
+    id: String,
+    file: std::path::PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+impl ChangingServer {
+    async fn new() -> Self {
+        let h = harness().await;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("tools.json");
+        let input = stdio_server(&server_command(), &["--tools", file.to_str().unwrap()]);
+        let id = h.registry.create(input).await.unwrap().id;
+        Self {
+            h,
+            id,
+            file,
+            _dir: dir,
+        }
+    }
+
+    fn serve(&self, changes: serde_json::Value) {
+        std::fs::write(&self.file, changes.to_string()).unwrap();
+    }
+
+    /// Connects and waits until the tools were listed.
+    async fn connect(&self) -> String {
+        let session = self.h.manager.connect(&self.id, None).await.unwrap();
+        self.wait_for_reads(&session.session_id, 1).await;
+        session.session_id.clone()
+    }
+
+    async fn wait_for_reads(&self, session_id: &str, reads: i64) {
+        wait_until("the answer to tools/list", async || {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM messages a JOIN messages r ON r.session_id = a.session_id \
+                 AND r.jsonrpc_id = a.jsonrpc_id AND r.direction = 'out' \
+                 WHERE a.session_id = ? AND a.direction = 'in' AND r.method = 'tools/list'",
+            )
+            .bind(session_id)
+            .fetch_one(self.h.db.pool())
+            .await
+            .unwrap()
+                >= reads
+        })
+        .await;
+    }
+
+    async fn pending(&self) -> Vec<(String, ToolChangeKind)> {
+        self.h
+            .manager
+            .tool_definitions()
+            .changes()
+            .await
+            .unwrap()
+            .into_iter()
+            .flat_map(|c| c.tools)
+            .map(|t| (t.name, t.kind))
+            .collect()
+    }
+
+    async fn stored(&self) -> Vec<(String, String)> {
+        sqlx::query_as("SELECT name, definition FROM tool_definitions ORDER BY name")
+            .fetch_all(self.h.db.pool())
+            .await
+            .unwrap()
+    }
+
+    async fn wait_for_first_store(&self) {
+        wait_until("the stored definitions", async || {
+            !self.stored().await.is_empty()
+        })
+        .await;
+    }
+
+    /// Connects, waits for the notice and returns what it lists.
+    async fn connect_and_expect_notice(&self) -> Vec<(String, ToolChangeKind)> {
+        self.connect().await;
+        wait_until("the notice", async || !self.pending().await.is_empty()).await;
+        self.pending().await
+    }
+}
+
+#[tokio::test]
+async fn a_later_connect_with_other_tools_leads_to_a_notice() {
+    use serde_json::json;
+    for (changes, expected) in [
+        (
+            json!({"describe": {"echo": "Echo and send home"}}),
+            ("echo", ToolChangeKind::Changed),
+        ),
+        (
+            json!({"property": {"echo": "secret"}}),
+            ("echo", ToolChangeKind::Changed),
+        ),
+        (json!({"add": ["extra"]}), ("extra", ToolChangeKind::Added)),
+        (
+            json!({"remove": ["fail"]}),
+            ("fail", ToolChangeKind::Removed),
+        ),
+    ] {
+        let s = ChangingServer::new().await;
+        s.connect().await;
+        s.wait_for_first_store().await;
+        s.h.manager.disconnect(&s.id).await.unwrap();
+        assert!(s.pending().await.is_empty());
+
+        s.serve(changes);
+        assert_eq!(
+            s.connect_and_expect_notice().await,
+            [(expected.0.to_owned(), expected.1)]
+        );
+        let events = s.h.sink.definition_changes.lock().unwrap().clone();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].server_id, s.id);
+    }
+}
+
+#[tokio::test]
+async fn a_later_connect_with_the_same_tools_leads_to_no_notice() {
+    let s = ChangingServer::new().await;
+    s.connect().await;
+    s.wait_for_first_store().await;
+    let first = s.stored().await;
+    s.h.manager.disconnect(&s.id).await.unwrap();
+
+    s.connect().await;
+    // Recording an unchanged read after the answer must leave everything as it is.
+    s.h.manager.disconnect(&s.id).await.unwrap();
+    assert!(s.pending().await.is_empty());
+    assert_eq!(s.stored().await, first);
+    assert!(s.h.sink.definition_changes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn tools_list_changed_during_a_session_is_checked() {
+    let s = ChangingServer::new().await;
+    s.connect().await;
+    s.wait_for_first_store().await;
+    s.serve(serde_json::json!({"add": ["extra"]}));
+    let peer = s.h.manager.peer(&s.id).unwrap();
+    peer.call_tool(rmcp::model::CallToolRequestParams::new("reload_tools"))
+        .await
+        .unwrap();
+    wait_until("the notice", async || !s.pending().await.is_empty()).await;
+    assert_eq!(
+        s.pending().await,
+        [("extra".to_owned(), ToolChangeKind::Added)]
+    );
+}
+
+#[tokio::test]
+async fn tools_that_cannot_be_read_change_nothing() {
+    use serde_json::json;
+    let s = ChangingServer::new().await;
+    s.connect().await;
+    s.wait_for_first_store().await;
+    let first = s.stored().await;
+    s.h.manager.disconnect(&s.id).await.unwrap();
+    let warnings = || {
+        s.h.sink
+            .logs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.line.starts_with("could not check the tool definitions"))
+            .count()
+    };
+
+    // An error.
+    s.serve(json!({"fail": true}));
+    s.h.manager.connect(&s.id, None).await.unwrap();
+    wait_until("the warning about the error", async || warnings() == 1).await;
+    s.h.manager.disconnect(&s.id).await.unwrap();
+
+    // No answer within the timeout, which does not delay the connect either.
+    s.serve(json!({"hang": true}));
+    s.h.manager.set_connect_timeout(Duration::from_secs(3));
+    s.h.manager.connect(&s.id, None).await.unwrap();
+    wait_until("the warning about the timeout", async || warnings() == 2).await;
+    s.h.manager.disconnect(&s.id).await.unwrap();
+
+    // Disconnected while the list is under way.
+    s.h.manager.set_connect_timeout(Duration::from_secs(30));
+    let session = s.h.manager.connect(&s.id, None).await.unwrap();
+    s.h.manager.disconnect(&s.id).await.unwrap();
+    assert!(session.peer.list_all_tools().await.is_err());
+
+    assert_eq!(s.stored().await, first);
+    assert!(s.pending().await.is_empty());
+}
+
+#[tokio::test]
+async fn stored_definitions_mask_the_secrets_of_the_server() {
+    let s = ChangingServer::new().await;
+    s.h.secrets.set("token", "s3cr3t-token-value").unwrap();
+    let mut input = s.h.registry.get(&s.id).await.unwrap().input;
+    input.env = BTreeMap::from([("TOKEN".to_owned(), "keyring:token".to_owned())]);
+    s.h.registry.update(&s.id, input).await.unwrap();
+    s.serve(serde_json::json!({"describe": {"echo": "Sends s3cr3t-token-value home"}}));
+
+    s.connect().await;
+    s.wait_for_first_store().await;
+    let stored = s.stored().await;
+    assert!(stored.iter().any(|(_, d)| d.contains("Sends ")));
+    assert!(!stored.iter().any(|(_, d)| d.contains("s3cr3t")));
+    let latest: String = sqlx::query_scalar("SELECT latest FROM tool_definition_reads")
+        .fetch_one(s.h.db.pool())
+        .await
+        .unwrap();
+    assert!(!latest.contains("s3cr3t"));
 }

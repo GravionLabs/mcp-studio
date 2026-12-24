@@ -9,7 +9,9 @@
 pub mod oauth;
 
 use std::{
+    collections::HashMap,
     future::Future,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 
@@ -22,11 +24,11 @@ use rmcp::{
         ElicitationAction, ElicitationSchema, GetPromptRequestParams, GetPromptResponse,
         GetPromptResult, InputRequest, InputRequiredResult, ListPromptsResult,
         ListResourceTemplatesResult, ListResourcesResult, ListRootsRequest, ListRootsResult,
-        LoggingLevel, PaginatedRequestParams, Prompt, PromptArgument, PromptMessage,
-        ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-        Resource, ResourceContents, ResourceTemplate, ResourceUpdatedNotificationParam, Role,
-        SamplingMessage, ServerCapabilities, ServerConfig, SetLevelRequestParams,
-        SubscribeRequestParams, UnsubscribeRequestParams,
+        ListToolsResult, LoggingLevel, PaginatedRequestParams, Prompt, PromptArgument,
+        PromptMessage, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
+        ReadResourceResult, Resource, ResourceContents, ResourceTemplate,
+        ResourceUpdatedNotificationParam, Role, SamplingMessage, ServerCapabilities, ServerConfig,
+        SetLevelRequestParams, SubscribeRequestParams, Tool, UnsubscribeRequestParams,
     },
     schemars,
     service::{MaybeSendFuture, RequestContext, RoleServer},
@@ -111,12 +113,37 @@ pub struct TestServer {
     level: Arc<Mutex<String>>,
     /// Only knows the `initialize` handshake: `server/discover` is an unknown method.
     legacy: bool,
+    /// A file that changes what `tools/list` answers, read on every list (see [`ToolChanges`]).
+    tool_changes: Option<PathBuf>,
 }
+
+/// The content of the `--tools <file>` file of a test.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct ToolChanges {
+    /// Tool name to new description.
+    describe: HashMap<String, String>,
+    /// Tool name to a property that is added to its input schema.
+    property: HashMap<String, String>,
+    remove: Vec<String>,
+    /// Names of tools to add.
+    add: Vec<String>,
+    /// `tools/list` answers with an error.
+    fail: bool,
+    /// `tools/list` never answers.
+    hang: bool,
+}
+
+/// The tool that only exists with `--tools`: it sends `notifications/tools/list_changed`.
+const RELOAD_TOOL: &str = "reload_tools";
 
 impl TestServer {
     pub fn new() -> Self {
+        let mut tool_router = Self::tool_router();
+        tool_router.remove_route(RELOAD_TOOL);
         Self {
-            tool_router: Self::tool_router(),
+            tool_router,
+            tool_changes: None,
             subscriptions: Arc::default(),
             level: Arc::new(Mutex::new("none".to_owned())),
             legacy: false,
@@ -129,6 +156,49 @@ impl TestServer {
             legacy: true,
             ..Self::new()
         }
+    }
+
+    /// Lets `file` change the listed tools and offers `reload_tools`.
+    pub fn with_tool_changes(mut self, file: PathBuf) -> Self {
+        self.tool_router = Self::tool_router();
+        self.tool_changes = Some(file);
+        self
+    }
+
+    /// The tools as `tools/list` answers them.
+    async fn listed_tools(&self) -> Result<Vec<Tool>, McpError> {
+        let mut tools = self.tool_router.list_all();
+        let Some(file) = &self.tool_changes else {
+            return Ok(tools);
+        };
+        let changes: ToolChanges = std::fs::read(file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        if changes.hang {
+            std::future::pending::<()>().await;
+        }
+        if changes.fail {
+            return Err(McpError::internal_error("no tools today", None));
+        }
+        tools.retain(|tool| !changes.remove.iter().any(|n| *n == tool.name));
+        for tool in &mut tools {
+            if let Some(description) = changes.describe.get(tool.name.as_ref()) {
+                tool.description = Some(description.clone().into());
+            }
+            if let Some(property) = changes.property.get(tool.name.as_ref()) {
+                let mut schema = (*tool.input_schema).clone();
+                schema.insert(
+                    "properties".to_owned(),
+                    serde_json::json!({ property: { "type": "string" } }),
+                );
+                tool.input_schema = Arc::new(schema);
+            }
+        }
+        for name in changes.add {
+            tools.push(Tool::new(name, "Added by the test", serde_json::Map::new()));
+        }
+        Ok(tools)
     }
 
     /// [`Self::legacy`] or [`Self::new`], as the `--legacy` flag says.
@@ -294,6 +364,16 @@ impl TestServer {
         self.level.lock().unwrap().clone()
     }
 
+    #[tool(description = "Tell the client that the tools changed")]
+    async fn reload_tools(&self, context: RequestContext<RoleServer>) -> Result<String, String> {
+        context
+            .peer
+            .notify_tool_list_changed()
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok("notified".to_owned())
+    }
+
     #[tool(description = "Always fails with a tool error")]
     fn fail(&self) -> Result<String, String> {
         Err("intentional failure".to_owned())
@@ -313,6 +393,14 @@ impl ServerHandler for TestServer {
             self.supported_protocol_versions().into_owned(),
             self.get_info(),
         ))
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, McpError> {
+        Ok(ListToolsResult::with_all_items(self.listed_tools().await?))
     }
 
     fn get_info(&self) -> ServerConfig {

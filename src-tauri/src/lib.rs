@@ -225,6 +225,8 @@ pub fn run() {
             commands::resource_read,
             commands::prompt_get,
             commands::session_state,
+            commands::tool_definition_changes,
+            commands::tool_definitions_seen,
             commands::resource_subscribe,
             commands::resource_unsubscribe,
             commands::server_set_log_level,

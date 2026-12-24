@@ -41,6 +41,7 @@ use mcp_studio_core::{
     storage::{self, StorageInfo},
     test_suites::{TestSuite, TestSuiteInput},
     tokens::{self, CountingStatus},
+    tool_definitions::DefinitionChanges,
     trace::{query_spans, Span, SpanFilter},
     update::UpdateInfo,
     workspace::{self, WorkspaceChanges},
@@ -965,6 +966,28 @@ pub async fn client_request_suggest(
         text: completion.text(),
         model: completion.model,
     })
+}
+
+/// The servers whose tool definitions changed and that the user has not seen.
+#[tauri::command]
+pub async fn tool_definition_changes(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<DefinitionChanges>> {
+    Ok(state.sessions.tool_definitions().changes().await?)
+}
+
+/// Stores the shown definitions as seen.
+#[tauri::command]
+pub async fn tool_definitions_seen(
+    state: State<'_, AppState>,
+    id: String,
+    shown: String,
+) -> CommandResult<()> {
+    Ok(state
+        .sessions
+        .tool_definitions()
+        .mark_seen(&id, &shown)
+        .await?)
 }
 
 #[tauri::command]

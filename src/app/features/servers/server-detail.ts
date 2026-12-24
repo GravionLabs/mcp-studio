@@ -10,7 +10,7 @@ import {
 } from "@angular/core";
 import { Router, RouterLink } from "@angular/router";
 import { ConnectionStatusService } from "../../core/connection-status.service";
-import type { LogEvent } from "../../core/bindings";
+import type { DefinitionChanges, LogEvent } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { DialogService } from "../../core/dialog.service";
 import { ToastService } from "../../core/toast.service";
@@ -26,10 +26,12 @@ import {
   SERVER_TABS,
   type ServerTab,
   activeTab,
+  definitionRows,
   needsAzureLogin,
   needsTenant,
   visibleTabs,
 } from "./server-detail.model";
+import { DefinitionChangesStore } from "./definition-changes.store";
 import { ServersStore } from "./servers.store";
 import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
@@ -58,6 +60,7 @@ export class ServerDetail {
   readonly tab = input<string>();
 
   private readonly store = inject(ServersStore);
+  private readonly definitions = inject(DefinitionChangesStore);
   private readonly router = inject(Router);
   private readonly toasts = inject(ToastService);
   private readonly dialogs = inject(DialogService);
@@ -85,6 +88,11 @@ export class ServerDetail {
   protected readonly activeTab = computed(() => activeTab(this.selectedTab(), this.connected()));
 
   protected readonly server = computed(() => this.store.byId().get(this.id()));
+  protected readonly changes = computed(() => this.definitions.byServer().get(this.id()));
+  protected readonly changedTools = computed(
+    () => this.changes()?.tools.map((tool) => ({ ...tool, rows: definitionRows(tool) })) ?? [],
+  );
+  protected readonly markingSeen = signal(false);
   protected readonly loaded = this.store.loaded;
 
   constructor() {
@@ -125,6 +133,17 @@ export class ServerDetail {
         });
       }
     });
+  }
+
+  protected async markSeen(changes: DefinitionChanges): Promise<void> {
+    this.markingSeen.set(true);
+    try {
+      await this.definitions.markSeen(changes);
+    } catch (error) {
+      this.toasts.fail("Could not mark the definitions as seen", error);
+    } finally {
+      this.markingSeen.set(false);
+    }
   }
 
   protected entries(record: Record<string, string>): [string, string][] {

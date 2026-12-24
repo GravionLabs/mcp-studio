@@ -210,6 +210,14 @@ export type Decision =
 /**  Every tool of this server from now on. */
 "allow_server" | "deny";
 
+/**  The changed tool definitions of one server. */
+export type DefinitionChanges = {
+	serverId: string,
+	tools: ToolChange[],
+	/**  Stands for exactly the definitions in `tools`; hand it back to mark them as seen. */
+	shown: string,
+};
+
 /**  Direction of a message relative to the party that owns the transport. */
 export type Direction = 
 /**  Sent by us to the peer. */
@@ -950,6 +958,15 @@ export type ToolCallResult = {
 	durationMs: number,
 };
 
+export type ToolChange = {
+	name: string,
+	kind: ToolChangeKind,
+	before: unknown | null,
+	after: unknown | null,
+};
+
+export type ToolChangeKind = "added" | "removed" | "changed";
+
 export type ToolCost = {
 	name: string,
 	tokens: number,
@@ -961,6 +978,14 @@ export type ToolDefinition = {
 	description: string,
 	/**  JSON Schema of the arguments. */
 	inputSchema: unknown,
+};
+
+/**
+ *  `mcp://tool-definitions`: the changed tool definitions of a server, that the user has not seen,
+ *  are different now.
+ */
+export type ToolDefinitionsEvent = {
+	serverId: string,
 };
 
 export type ToolInfo = {

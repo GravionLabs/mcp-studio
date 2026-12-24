@@ -15,6 +15,7 @@ import type {
   FlowValidation,
   FlowRun,
   CountingStatus,
+  DefinitionChanges,
   Decision,
   HistoryEntry,
   HistoryFilter,
@@ -443,6 +444,16 @@ export class TauriIpcService {
 
   sessionUsage(sessionId: string, model: string | null): Promise<SessionUsage> {
     return this.call("session_usage", { sessionId, model });
+  }
+
+  /** The servers whose tool definitions changed and that the user has not seen. */
+  toolDefinitionChanges(): Promise<DefinitionChanges[]> {
+    return this.call("tool_definition_changes");
+  }
+
+  /** `shown` is the field of the changes the user was looking at. */
+  toolDefinitionsSeen(id: string, shown: string): Promise<void> {
+    return this.call("tool_definitions_seen", { id, shown });
   }
 
   serverList(): Promise<ServerDefinition[]> {
