@@ -5,7 +5,7 @@ use std::{
     collections::BTreeMap,
     process::Stdio,
     sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     },
     time::Duration,
@@ -462,15 +462,18 @@ async fn results_are_checked_against_the_output_schema() {
 }
 
 /// A server whose tools have output schemas that the reference server cannot declare. Returns its
-/// URL and the number of `tools/list` requests it got.
-async fn schema_server() -> (String, Arc<AtomicUsize>) {
+/// URL, the number of `tools/list` requests it got and a switch that makes them fail.
+async fn schema_server() -> (String, Arc<AtomicUsize>, Arc<AtomicBool>) {
     use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
     use serde_json::{json, Value};
 
     let listings = Arc::new(AtomicUsize::new(0));
     let counted = listings.clone();
+    let failing = Arc::new(AtomicBool::new(false));
+    let fails = failing.clone();
     let answer = move |Json(message): Json<Value>| {
         let listings = counted.clone();
+        let fails = fails.clone();
         async move {
             let Some(id) = message.get("id") else {
                 return StatusCode::ACCEPTED.into_response();
@@ -479,6 +482,11 @@ async fn schema_server() -> (String, Arc<AtomicUsize>) {
             // A call with `announce` sends `list_changed` ahead of its result, which is an error so
             // that the announcing call reads no list itself.
             let announce = message["params"]["arguments"]["announce"] == true;
+            if message["method"] == "tools/list" && fails.load(Ordering::SeqCst) {
+                listings.fetch_add(1, Ordering::SeqCst);
+                let error = json!({ "code": -32603, "message": "no list" });
+                return Json(json!({ "jsonrpc": "2.0", "id": id, "error": error })).into_response();
+            }
             let result = match message["method"].as_str() {
                 Some("initialize") => json!({
                     "protocolVersion": message["params"]["protocolVersion"],
@@ -512,13 +520,13 @@ async fn schema_server() -> (String, Arc<AtomicUsize>) {
     let url = format!("http://{}/mcp", listener.local_addr().unwrap());
     let router = Router::new().route("/mcp", post(answer));
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-    (url, listings)
+    (url, listings, failing)
 }
 
 #[tokio::test]
 async fn the_check_uses_the_list_of_the_session() {
     let h = harness().await;
-    let (url, listings) = schema_server().await;
+    let (url, listings, _) = schema_server().await;
     let mut input = stdio_server("unused", &[]);
     input.name = "schemas".into();
     input.transport = TransportKind::Http;
@@ -586,6 +594,47 @@ async fn the_check_uses_the_list_of_the_session() {
         assert_eq!(listings.load(Ordering::SeqCst), 1, "{listed_before}");
         h.manager.disconnect(&server.id).await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn a_failed_listing_is_not_repeated_by_calls() {
+    let h = harness().await;
+    let (url, listings, failing) = schema_server().await;
+    let mut input = stdio_server("unused", &[]);
+    input.name = "schemas".into();
+    input.transport = TransportKind::Http;
+    input.command = None;
+    input.url = Some(url);
+    let server = h.registry.create(input).await.unwrap();
+    h.manager.connect(&server.id, None).await.expect("connect");
+    listings.store(0, Ordering::SeqCst);
+    failing.store(true, Ordering::SeqCst);
+
+    for _ in 0..2 {
+        let outcome = h
+            .manager
+            .call_tool(call(&server.id, "silent", serde_json::json!({})))
+            .await
+            .unwrap();
+        assert_eq!(outcome.output_check, OutputCheck::NotChecked);
+    }
+    assert_eq!(listings.load(Ordering::SeqCst), 1);
+
+    // A later listing that succeeds replaces the failure.
+    failing.store(false, Ordering::SeqCst);
+    h.manager.list_tools(&server.id).await.unwrap();
+    let outcome = h
+        .manager
+        .call_tool(call(&server.id, "silent", serde_json::json!({})))
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome.output_check, OutputCheck::Violations { .. }),
+        "{:?}",
+        outcome.output_check
+    );
+    assert_eq!(listings.load(Ordering::SeqCst), 2);
+    h.manager.disconnect_all().await;
 }
 
 #[tokio::test]

@@ -503,6 +503,8 @@ struct SchemaCache {
     /// Counts the changes of the tool list, so that a listing that was overtaken is not kept.
     generation: u64,
     by_tool: HashMap<String, Option<serde_json::Value>>,
+    /// A call could not list the tools, so the next calls do not try again.
+    listing_failed: bool,
 }
 
 impl OutputSchemas {
@@ -510,14 +512,17 @@ impl OutputSchemas {
         self.0.lock().unwrap().generation
     }
 
-    /// The schema of `tool`; `None` if the tool was not listed.
+    /// The schema of `tool`; `None` if a `tools/list` is needed to know it.
     fn get(&self, tool: &str) -> Option<Option<serde_json::Value>> {
-        self.0.lock().unwrap().by_tool.get(tool).cloned()
+        let cache = self.0.lock().unwrap();
+        let known = cache.by_tool.get(tool).cloned();
+        known.or(cache.listing_failed.then_some(None))
     }
 
     fn store(&self, generation: u64, tools: &[ToolInfo]) {
         let mut cache = self.0.lock().unwrap();
         if cache.generation == generation {
+            cache.listing_failed = false;
             cache.by_tool = tools
                 .iter()
                 .map(|t| {
@@ -536,10 +541,19 @@ impl OutputSchemas {
         }
     }
 
+    /// Keeps that listing failed, until a listing succeeds or the list changes.
+    fn store_failure(&self, generation: u64) {
+        let mut cache = self.0.lock().unwrap();
+        if cache.generation == generation {
+            cache.listing_failed = true;
+        }
+    }
+
     fn clear(&self) {
         let mut cache = self.0.lock().unwrap();
         cache.generation += 1;
         cache.by_tool.clear();
+        cache.listing_failed = false;
     }
 }
 
@@ -552,16 +566,18 @@ impl LiveSession {
     }
 
     /// The `outputSchema` of `tool`, from the list the session has. Only a tool that is not on it
-    /// costs a `tools/list`; when that fails, the result is not checked.
+    /// costs a `tools/list`; when that fails, the result is not checked and later calls do not list
+    /// again.
     async fn output_schema(&self, tool: &str) -> Option<serde_json::Value> {
         if let Some(schema) = self.schemas.get(tool) {
             return schema;
         }
         let generation = self.schemas.generation();
-        let tools = tokio::time::timeout(SCHEMA_LIST_TIMEOUT, self.list_tools())
-            .await
-            .ok()?
-            .ok()?;
+        let listed = tokio::time::timeout(SCHEMA_LIST_TIMEOUT, self.list_tools()).await;
+        let Ok(Ok(tools)) = listed else {
+            self.schemas.store_failure(generation);
+            return None;
+        };
         self.schemas.store_unlisted(generation, tool);
         tools
             .into_iter()
@@ -1549,7 +1565,6 @@ mod tests {
         ])
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_changed_tool_list_drops_the_schemas_and_an_overtaken_listing() {
         let tool = ToolInfo {
@@ -1571,8 +1586,16 @@ mod tests {
         schemas.store_unlisted(before, "u");
         assert_eq!(schemas.get("t"), None);
         assert_eq!(schemas.get("u"), None);
+        schemas.store_failure(before);
+        assert_eq!(schemas.get("t"), None);
+
+        schemas.store_failure(schemas.generation());
+        assert_eq!(schemas.get("t"), Some(None));
+        schemas.clear();
+        assert_eq!(schemas.get("t"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn programs_are_found_on_the_given_search_path() {
         let dir = tempfile::tempdir().unwrap();
