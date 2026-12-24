@@ -2802,6 +2802,7 @@ dependencies = [
  "libc",
  "mcp-studio-core",
  "mcp-studio-llm",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

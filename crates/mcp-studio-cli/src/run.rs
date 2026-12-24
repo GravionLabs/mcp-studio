@@ -2,7 +2,8 @@
 //!
 //! Everything is kept in an in-memory database, so nothing is written to disk. What can be checked
 //! before the first step (files, server names, inputs, secrets) ends the program with exit code 2;
-//! after that the status of the run decides.
+//! after that the status of the run decides. With `--format json` stdout holds the report of the run
+//! and nothing else (see [`crate::report`]).
 
 use std::{collections::BTreeMap, path::PathBuf, process::ExitCode, sync::Arc};
 
@@ -11,7 +12,7 @@ use mcp_studio_core::{
     flow::{referenced_servers, validate_available, Flow, StepKind, ToolCatalog},
     flow_live::{ConfiguredModels, FixedConfirmer, NoObserver, SessionTools},
     flow_run::{Decision, FlowEngine, RunInputs, RunRequest},
-    flow_runs::{FlowRun, RunStatus},
+    flow_runs::RunStatus,
     flow_yaml,
     llm::{ProviderSettings, OPENAI_KEY_NAME},
     registry::Registry,
@@ -23,8 +24,9 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    common::{self, complain, masked, read, say, usage_error, Watched},
+    common::{self, complain, read, say, usage_error, Watched},
     processes::Descendants,
+    report::{Format, Report},
     servers,
 };
 
@@ -33,6 +35,10 @@ Secrets:
   A `keyring:<name>` value in the servers file is read from the environment variable
   MCP_STUDIO_SECRET_<NAME> (upper case, other characters as `_`). The model keys may also come
   from ANTHROPIC_API_KEY and OPENAI_API_KEY. The servers do not inherit MCP_STUDIO_SECRET_*.
+
+JSON output:
+  With --format json a run that started prints one JSON object on stdout, described in the README
+  (\"Run flows in CI\"); warnings and errors go to stderr. After exit code 2 stdout is empty.
 
 Exit codes:
   0  the run succeeded
@@ -64,6 +70,10 @@ pub struct RunArgs {
     /// Cancel the run after this many seconds
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
     timeout: Option<u64>,
+
+    /// How the run is printed: lines of text, or one JSON object
+    #[arg(long, value_enum, default_value_t = Format::Text)]
+    format: Format,
 }
 
 fn key_value(text: &str) -> Result<(String, String), String> {
@@ -266,23 +276,26 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
     let timed_out = watcher.stop();
 
     let run = match finished {
-        Some(Ok(run)) => run,
-        Some(Err(error)) => {
-            complain(&format!(
-                "error: {}",
-                prepared.redactor.redact(&error.to_string())
-            ));
-            return Ok(RunStatus::Failed);
-        }
-        None => {
-            complain("error: the run stopped unexpectedly");
+        Some(Ok(run)) => Ok(run),
+        Some(Err(error)) => Err(prepared.redactor.redact(&error.to_string())),
+        None => Err("the run stopped unexpectedly".to_owned()),
+    };
+    let run = match run {
+        Ok(run) => run,
+        Err(error) => {
+            print(&Report::without_run(error), args.format, &prepared.redactor);
             return Ok(RunStatus::Failed);
         }
     };
 
     let denied = run.calls.iter().any(|call| call.denied);
     let status = final_status(run.status, denied);
-    report(&run, status, &prepared.redactor);
+    let mut report = Report::new(&run, status, &prepared.redactor);
+    // In text mode the hint below says it.
+    if denied && args.format == Format::Json {
+        report.explain_denial();
+    }
+    print(&report, args.format, &prepared.redactor);
     if denied {
         complain("error: a tool call was denied: run again with --allow-tools to allow tool calls");
     }
@@ -295,37 +308,26 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
     Ok(status)
 }
 
+/// Writes the report to stdout. In text mode the error of the run goes to stderr; the JSON holds it.
+fn print(report: &Report, format: Format, redactor: &Redactor) {
+    match format {
+        Format::Json => say(&report.to_json()),
+        Format::Text => {
+            for line in report.to_text(redactor) {
+                say(&line);
+            }
+            if let Some(error) = report.error() {
+                complain(&format!("error: {error}"));
+            }
+        }
+    }
+}
+
 /// A model that is told "no" may carry on; the run has still not done what the flow asks.
 fn final_status(status: RunStatus, denied: bool) -> RunStatus {
     match status {
         RunStatus::Succeeded if denied => RunStatus::Failed,
         status => status,
-    }
-}
-
-/// Prints the steps, the outputs and the final status, and the error of the run.
-fn report(run: &FlowRun, status: RunStatus, redactor: &Redactor) {
-    for step in &run.steps {
-        let duration = step.ended_at.map_or(0, |ended| ended - step.started_at);
-        say(&format!(
-            "step {} {} ({duration} ms)",
-            step.step_id,
-            step.status.as_str()
-        ));
-    }
-    if let Some(Value::Object(outputs)) = run.outputs.as_ref().map(|outputs| &outputs.0) {
-        for (name, value) in outputs {
-            // Masked before it is written as JSON, which would escape a secret into another text.
-            let text = match masked(value, redactor) {
-                Value::String(text) => text,
-                other => other.to_string(),
-            };
-            say(&redactor.redact(&format!("output {name}: {text}")));
-        }
-    }
-    say(&format!("status: {}", status.as_str()));
-    if let Some(error) = &run.error {
-        complain(&format!("error: {}", redactor.redact(error)));
     }
 }
 

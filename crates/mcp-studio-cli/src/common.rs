@@ -27,9 +27,11 @@ use mcp_studio_core::{
     explorer::ToolInfo,
     flow_live::SessionTools,
     flow_run::{ToolOutcome, ToolRunner},
+    llm::OPENAI_KEY_NAME,
     registry::{Registry, ServerInput, TransportKind},
     secrets::{self, EnvStore, Redactor, SecretStore},
     session::{self, SessionManager},
+    tokens::ANTHROPIC_KEY_NAME,
 };
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -106,6 +108,15 @@ pub async fn register(
         secret_values.extend(prepared.redactor.secrets().iter().cloned());
     }
 
+    // Servers inherit the model keys under their plain names, also when no model is asked.
+    for name in [ANTHROPIC_KEY_NAME, OPENAI_KEY_NAME] {
+        if let Ok(Some(key)) = secrets.get(name) {
+            if key.len() >= 4 {
+                secret_values.push(key);
+            }
+        }
+    }
+
     for secret in servers::clear_secrets(definitions) {
         complain(&format!(
             "warning: {servers_file} has a secret in clear text: {} of server {:?}",
@@ -136,7 +147,8 @@ pub async fn register(
     })
 }
 
-/// Masks `values`. `Authorization: Bearer <token>` also protects the token on its own.
+/// Masks `values` and how each of them looks inside a JSON text, which a server or the engine may
+/// have written into a value. `Authorization: Bearer <token>` also protects the token on its own.
 pub fn redactor(mut values: Vec<String>) -> Redactor {
     let tokens: Vec<String> = values
         .iter()
@@ -148,13 +160,32 @@ pub fn redactor(mut values: Vec<String>) -> Redactor {
         })
         .collect();
     values.extend(tokens);
+    let escaped: Vec<String> = values
+        .iter()
+        .filter_map(|secret| {
+            let quoted = Value::String(secret.clone()).to_string();
+            let inner = &quoted[1..quoted.len() - 1];
+            (inner != secret).then(|| inner.to_owned())
+        })
+        .collect();
+    values.extend(escaped);
     Redactor::new(values)
 }
 
-/// Masks every text of a JSON value, keys included.
+/// Masks every text of `value`, keys included, and every number that shows a secret. This happens
+/// before the value is written as JSON, which would escape a secret into another text.
 pub fn masked(value: &Value, redactor: &Redactor) -> Value {
     match value {
         Value::String(text) => Value::String(redactor.redact(text)),
+        Value::Number(number) => {
+            let text = number.to_string();
+            let redacted = redactor.redact(&text);
+            if redacted == text {
+                value.clone()
+            } else {
+                Value::String(redacted)
+            }
+        }
         Value::Array(items) => items.iter().map(|item| masked(item, redactor)).collect(),
         Value::Object(map) => Value::Object(
             map.iter()
@@ -333,7 +364,7 @@ pub async fn then_disconnect<T: Send + 'static>(
 
 #[cfg(test)]
 mod tests {
-    use mcp_studio_core::events::NullSink;
+    use mcp_studio_core::{events::NullSink, secrets::MASK};
     use serde_json::json;
 
     use super::*;
@@ -401,11 +432,18 @@ mod tests {
 
     #[test]
     fn secrets_are_masked_inside_structured_outputs() {
-        let redactor = Redactor::new(["a\"b".to_owned()]);
-        let value = json!({ "list": ["x a\"b y"], "n": 1 });
+        let redactor = redactor(vec!["a\"b".to_owned(), "4711".to_owned()]);
+        let value = json!({ "list": ["x a\"b y"], "n": 1, "pin": 4711, "a\"b": true });
         assert_eq!(
             masked(&value, &redactor),
-            json!({ "list": [format!("x {} y", secrets::MASK)], "n": 1 })
+            json!({ "list": [format!("x {MASK} y")], "n": 1, "pin": MASK, MASK: true })
         );
+    }
+
+    #[test]
+    fn a_secret_written_as_json_inside_a_text_is_masked() {
+        let redactor = redactor(vec!["a\"b\\c".to_owned()]);
+        let text = json!({ "token": "a\"b\\c" }).to_string();
+        assert_eq!(redactor.redact(&text), format!("{{\"token\":\"{MASK}\"}}"));
     }
 }
