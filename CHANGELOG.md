@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.3.1] — 2026-12-24
+
+### Refactoring
+- **test**: One integration test binary per crate
+
+
 ## [1.3.0] — 2026-12-20
 
 ### Documentation
