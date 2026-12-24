@@ -36,6 +36,10 @@ describe("ToolPlayground", () => {
         isError: false,
         cancelled: false,
         durationMs: 240,
+        outputCheck: {
+          status: "violations",
+          violations: [{ pointer: "/city", message: '1 is not of type "string"' }],
+        },
       }),
       historyList: [],
     });
@@ -66,6 +70,12 @@ describe("ToolPlayground", () => {
     expect(textOf(page.querySelector(".result .badge")!)).toBe("ok");
     expect(textOf(page.querySelector(".result .summary")!)).toContain("240 ms");
     expect(textOf(page.querySelector("app-result-view")!)).toContain("Bern");
+    expect(textOf(page.querySelector('app-result-view [role="status"]')!)).toBe(
+      "Output schema: 1 violation",
+    );
+    expect(
+      textOf(page.querySelector('app-result-view ul[aria-label="Output schema violations"]')!),
+    ).toBe('/city: 1 is not of type "string"');
     expect(ipc.unanswered).toEqual([]);
   });
 });

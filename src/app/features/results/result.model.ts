@@ -1,3 +1,5 @@
+import type { OutputCheck } from "../../core/bindings";
+
 /** A piece of content in an MCP tool result, prompt message, or resource, normalized for display. */
 export type ResultBlock =
   | { kind: "text"; text: string; json: boolean }
@@ -98,6 +100,34 @@ export function parseToolResult(result: unknown): ParsedResult {
     structured: result["structuredContent"],
     isError: result["isError"] === true,
   };
+}
+
+/** What the result view says about the check against the `outputSchema` of the tool. */
+export interface OutputCheckSummary {
+  valid: boolean;
+  text: string;
+  violations: { path: string; message: string }[];
+}
+
+/** `null` when the result was not checked, so there is nothing to say. */
+export function describeOutputCheck(check: OutputCheck): OutputCheckSummary | null {
+  switch (check.status) {
+    case "notChecked":
+      return null;
+    case "valid":
+      return { valid: true, text: "Output schema: valid", violations: [] };
+    case "violations": {
+      const count = check.violations.length;
+      return {
+        valid: false,
+        text: `Output schema: ${count} ${count === 1 ? "violation" : "violations"}`,
+        violations: check.violations.map(({ pointer, message }) => ({
+          path: pointer || "(whole value)",
+          message,
+        })),
+      };
+    }
+  }
 }
 
 /** Pretty-prints JSON text; leaves anything else untouched. */

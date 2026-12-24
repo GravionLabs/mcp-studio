@@ -19,7 +19,7 @@ stdio servers (command, arguments, environment, working directory) and Streamabl
 
 ## Test tools, resources and prompts
 
-Call a tool with a form generated from its JSON Schema, or with raw JSON in an editor, with validation, progress and cancellation. Read resources and get prompts. Results are shown by content type: text, JSON, images, audio, resources and structured content. Requests can be saved in collections and run again from the history.
+Call a tool with a form generated from its JSON Schema, or with raw JSON in an editor, with validation, progress and cancellation. Read resources and get prompts. Results are shown by content type: text, JSON, images, audio, resources and structured content. The result of a tool that declares an `outputSchema` is checked against it and shows "valid" or each violation with its path. Requests can be saved in collections and run again from the history.
 
 <Screenshot
   src="tool-call-dark.png"

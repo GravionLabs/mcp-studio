@@ -57,12 +57,13 @@ use crate::{
         ConnectionState, EventSink, ListChangedEvent, ListKind, LogEvent, LogSource, ProgressEvent,
         ResourceUpdatedEvent, StatusEvent,
     },
-    explorer::ServerDetails,
+    explorer::{self, ServerDetails, ToolInfo},
     history::{History, NewEntry},
     lifecycle::{self, Cancellable, SilentProbe},
     message_store::MessageWriter,
     model::JsonValue,
     oauth::{self, KeyringCredentialStore, UrlOpener},
+    output_check::{self, OutputCheck},
     path_env,
     placeholders::{placeholders_in, resolve_json, resolve_str},
     recording::RecordingTransport,
@@ -98,8 +99,12 @@ pub struct ToolCallResult {
     pub cancelled: bool,
     #[specta(type = u32)]
     pub duration_ms: i64,
+    /// `structuredContent` checked against the `outputSchema` of the tool.
+    pub output_check: OutputCheck,
 }
 
+/// How long the check of a result may wait for the tool list, when the session has none yet.
+const SCHEMA_LIST_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long connecting may take, `server/discover` and a fallback to `initialize` together.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delays before automatic reconnect attempts after an unexpected disconnect.
@@ -220,6 +225,7 @@ impl LogBuffer {
 #[allow(deprecated)]
 #[derive(Clone)]
 struct StudioClient {
+    schemas: Arc<OutputSchemas>,
     server_id: String,
     logs: Arc<Logger>,
     /// rmcp progress token (as text) -> caller-chosen call id.
@@ -370,6 +376,8 @@ impl ClientHandler for StudioClient {
         &self,
         _context: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + MaybeSendFuture + '_ {
+        // Before the event, so that a listing made in answer to it is kept.
+        self.schemas.clear();
         self.changed(ListKind::Tools);
         std::future::ready(())
     }
@@ -486,12 +494,90 @@ impl Logger {
     }
 }
 
+/// The output schemas of the tools, as the session last listed them.
+#[derive(Default)]
+struct OutputSchemas(Mutex<SchemaCache>);
+
+#[derive(Default)]
+struct SchemaCache {
+    /// Counts the changes of the tool list, so that a listing that was overtaken is not kept.
+    generation: u64,
+    by_tool: HashMap<String, Option<serde_json::Value>>,
+}
+
+impl OutputSchemas {
+    fn generation(&self) -> u64 {
+        self.0.lock().unwrap().generation
+    }
+
+    /// The schema of `tool`; `None` if the tool was not listed.
+    fn get(&self, tool: &str) -> Option<Option<serde_json::Value>> {
+        self.0.lock().unwrap().by_tool.get(tool).cloned()
+    }
+
+    fn store(&self, generation: u64, tools: &[ToolInfo]) {
+        let mut cache = self.0.lock().unwrap();
+        if cache.generation == generation {
+            cache.by_tool = tools
+                .iter()
+                .map(|t| {
+                    let schema = t.output_schema.as_ref().map(|s| s.0.clone());
+                    (t.name.clone(), schema)
+                })
+                .collect();
+        }
+    }
+
+    /// Keeps that `tool` is not in the list, so that the next call does not list again.
+    fn store_unlisted(&self, generation: u64, tool: &str) {
+        let mut cache = self.0.lock().unwrap();
+        if cache.generation == generation {
+            cache.by_tool.entry(tool.to_owned()).or_insert(None);
+        }
+    }
+
+    fn clear(&self) {
+        let mut cache = self.0.lock().unwrap();
+        cache.generation += 1;
+        cache.by_tool.clear();
+    }
+}
+
+impl LiveSession {
+    async fn list_tools(&self) -> DbResult<Vec<ToolInfo>> {
+        let generation = self.schemas.generation();
+        let tools = explorer::list_tools(&self.peer).await?;
+        self.schemas.store(generation, &tools);
+        Ok(tools)
+    }
+
+    /// The `outputSchema` of `tool`, from the list the session has. Only a tool that is not on it
+    /// costs a `tools/list`; when that fails, the result is not checked.
+    async fn output_schema(&self, tool: &str) -> Option<serde_json::Value> {
+        if let Some(schema) = self.schemas.get(tool) {
+            return schema;
+        }
+        let generation = self.schemas.generation();
+        let tools = tokio::time::timeout(SCHEMA_LIST_TIMEOUT, self.list_tools())
+            .await
+            .ok()?
+            .ok()?;
+        self.schemas.store_unlisted(generation, tool);
+        tools
+            .into_iter()
+            .find(|t| t.name == tool)?
+            .output_schema
+            .map(|s| s.0)
+    }
+}
+
 /// A connected server.
 pub struct LiveSession {
     pub session_id: String,
     pub server_id: String,
     pub peer: Peer<RoleClient>,
     roots: Arc<Mutex<Vec<Root>>>,
+    schemas: Arc<OutputSchemas>,
     /// The version the server was pinned to when this connection was opened.
     requested_protocol_version: Option<String>,
     cancel: Mutex<Option<RunningServiceCancellationToken>>,
@@ -641,9 +727,7 @@ impl SessionManager {
     /// What a connected server said about itself, with the protocol version chosen when the
     /// connection was opened.
     pub fn details(&self, server_id: &str) -> DbResult<ServerDetails> {
-        let session = self
-            .session(server_id)
-            .ok_or_else(|| DbError::Connection("the server is not connected".into()))?;
+        let session = self.connected_session(server_id)?;
         let mut details = crate::explorer::details(&session.peer)?;
         details.requested_protocol_version = session.requested_protocol_version.clone();
         Ok(details)
@@ -651,8 +735,16 @@ impl SessionManager {
 
     /// The MCP peer of a connected server.
     pub fn peer(&self, server_id: &str) -> DbResult<Peer<RoleClient>> {
+        Ok(self.connected_session(server_id)?.peer.clone())
+    }
+
+    /// Lists the tools of a connected server and keeps their output schemas for [`Self::call_tool`].
+    pub async fn list_tools(&self, server_id: &str) -> DbResult<Vec<ToolInfo>> {
+        self.connected_session(server_id)?.list_tools().await
+    }
+
+    fn connected_session(&self, server_id: &str) -> DbResult<Arc<LiveSession>> {
         self.session(server_id)
-            .map(|s| s.peer.clone())
             .ok_or_else(|| DbError::Connection("the server is not connected".into()))
     }
 
@@ -727,6 +819,7 @@ impl SessionManager {
             .set_redactor(server_id, prepared.redactor.clone());
 
         let roots = Arc::new(Mutex::new(roots_of(&server)));
+        let schemas = Arc::new(OutputSchemas::default());
         let session_id = new_id();
         sqlx::query(
             "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, 'studio', ?)",
@@ -750,6 +843,7 @@ impl SessionManager {
             progress: self.progress.clone(),
             requests: self.requests.clone(),
             roots: roots.clone(),
+            schemas: schemas.clone(),
             pinned: pinned.clone(),
         };
 
@@ -833,6 +927,7 @@ impl SessionManager {
             server_id: server_id.to_owned(),
             peer,
             roots,
+            schemas,
             requested_protocol_version: server.input.protocol_version.clone(),
             cancel: Mutex::new(Some(running.cancellation_token())),
             user_requested: AtomicBool::new(false),
@@ -1044,7 +1139,8 @@ impl SessionManager {
 
     async fn call_tool_inner(&self, request: &ToolCallRequest) -> DbResult<ToolCallResult> {
         let request = request.clone();
-        let peer = self.peer(&request.server_id)?;
+        let session = self.connected_session(&request.server_id)?;
+        let peer = session.peer.clone();
         let variables = match request.environment_id.as_deref() {
             Some(id) => {
                 let env = self.environments.get(id).await?;
@@ -1110,6 +1206,7 @@ impl SessionManager {
                     is_error: false,
                     cancelled: true,
                     duration_ms,
+                    output_check: OutputCheck::NotChecked,
                 })
             }
             Some(Err(error)) => Err(DbError::Connection(error.to_string())),
@@ -1117,8 +1214,15 @@ impl SessionManager {
                 let result = tool_result(reply).ok_or_else(|| {
                     DbError::Connection("the server answered with an unexpected result type".into())
                 })?;
+                // An error is never checked, so it needs no schema either.
+                let schema = if result.is_error == Some(true) {
+                    None
+                } else {
+                    session.output_schema(&request.tool_name).await
+                };
                 Ok(ToolCallResult {
                     call_id: request.call_id,
+                    output_check: output_check::check(schema.as_ref(), &result),
                     is_error: result.is_error.unwrap_or(false),
                     result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
                     cancelled: false,
@@ -1446,6 +1550,29 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn a_changed_tool_list_drops_the_schemas_and_an_overtaken_listing() {
+        let tool = ToolInfo {
+            name: "t".into(),
+            title: None,
+            description: None,
+            input_schema: JsonValue::default(),
+            output_schema: Some(JsonValue(serde_json::json!({"type": "object"}))),
+            annotations: None,
+        };
+        let schemas = OutputSchemas::default();
+        let before = schemas.generation();
+        schemas.store(before, std::slice::from_ref(&tool));
+        assert!(schemas.get("t").flatten().is_some());
+
+        schemas.clear();
+        assert_eq!(schemas.get("t"), None);
+        schemas.store(before, std::slice::from_ref(&tool));
+        schemas.store_unlisted(before, "u");
+        assert_eq!(schemas.get("t"), None);
+        assert_eq!(schemas.get("u"), None);
+    }
+
     #[test]
     fn programs_are_found_on_the_given_search_path() {
         let dir = tempfile::tempdir().unwrap();

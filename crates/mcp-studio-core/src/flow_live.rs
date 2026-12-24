@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     db::new_id,
-    explorer::{self, ToolInfo},
+    explorer::ToolInfo,
     flow_run::{
         ConfirmRequest, Confirmer, Decision, ModelResolver, RunEvent, RunObserver, ToolOutcome,
         ToolRunner,
@@ -50,8 +50,10 @@ impl SessionTools {
 impl ToolRunner for SessionTools {
     async fn list_tools(&self, server: &str) -> Result<Vec<ToolInfo>, String> {
         let id = self.connected(server).await?;
-        let peer = self.sessions.peer(&id).map_err(|e| e.to_string())?;
-        explorer::list_tools(&peer).await.map_err(|e| e.to_string())
+        self.sessions
+            .list_tools(&id)
+            .await
+            .map_err(|e| e.to_string())
     }
 
     async fn call_tool(
