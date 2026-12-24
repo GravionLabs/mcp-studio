@@ -8,6 +8,9 @@
 //!   token grants);
 //! - `/_stats`: counters, so tests can check what happened (e.g. that a token was refreshed).
 //!
+//! Like Microsoft Entra ID, it grants a concrete scope (`api://x/read`) for a requested `.default`
+//! scope, leaves `offline_access` out of the grant and names the grant in the token response.
+//!
 //! Access tokens are short-lived (`expires_in` = 2 seconds) to exercise automatic refresh.
 
 use std::sync::{
@@ -40,6 +43,8 @@ struct State_ {
     registrations: AtomicU32,
     /// `client_id` and `scope` of the last authorization request.
     last_authorization: Mutex<(String, String)>,
+    /// `scope` of the last refresh request; `None` if it sent none.
+    last_refresh_scope: Mutex<Option<String>>,
     /// Access tokens that are currently valid.
     valid_tokens: Mutex<Vec<String>>,
 }
@@ -170,6 +175,8 @@ struct TokenRequest {
     grant_type: String,
     #[serde(default)]
     refresh_token: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
 }
 
 async fn token(State(state): State<Shared>, Form(request): Form<TokenRequest>) -> Response {
@@ -180,6 +187,7 @@ async fn token(State(state): State<Shared>, Form(request): Form<TokenRequest>) -
         }
         "refresh_token" if request.refresh_token.as_deref() == Some("refresh-1") => {
             let n = state.refreshes.fetch_add(1, Ordering::SeqCst) + 1;
+            *state.last_refresh_scope.lock().unwrap() = request.scope;
             (format!("access-refreshed-{n}"), "refresh-1".to_owned())
         }
         _ => {
@@ -191,13 +199,22 @@ async fn token(State(state): State<Shared>, Form(request): Form<TokenRequest>) -
         }
     };
     state.valid_tokens.lock().unwrap().push(access.clone());
-    Json(json!({
+    let mut response = json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": 2,
         "refresh_token": refresh,
-    }))
-    .into_response()
+    });
+    if state
+        .last_authorization
+        .lock()
+        .unwrap()
+        .1
+        .contains("/.default")
+    {
+        response["scope"] = json!("api://x/read");
+    }
+    Json(response).into_response()
 }
 
 /// Hands out an access token without the OAuth flow, for tests of other ways to obtain one (the
@@ -244,6 +261,7 @@ async fn stats(State(state): State<Shared>) -> Json<serde_json::Value> {
         "registrations": state.registrations.load(Ordering::SeqCst),
         "lastClientId": state.last_authorization.lock().unwrap().0,
         "lastScope": state.last_authorization.lock().unwrap().1,
+        "lastRefreshScope": *state.last_refresh_scope.lock().unwrap(),
     }))
 }
 

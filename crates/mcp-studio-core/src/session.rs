@@ -741,7 +741,9 @@ impl SessionManager {
                 }
                 TransportKind::Http if server.input.oauth => {
                     let store = KeyringCredentialStore::new(self.secrets.clone(), server_id);
-                    let client = oauth::auth_client(&prepared.url, store).await?;
+                    let scopes_configured = server.input.oauth_scopes.is_some();
+                    let client =
+                        oauth::auth_client(&prepared.url, store, scopes_configured).await?;
                     let http =
                         StreamableHttpClientTransport::with_client(client, http_config(&prepared)?);
                     let transport =
