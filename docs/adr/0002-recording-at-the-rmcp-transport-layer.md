@@ -21,7 +21,7 @@ whether the byte stream (child stdin/stdout, HTTP bodies) has to be wrapped inst
 
 Use option 2: `RecordingTransport<T, R>` in `mcp-studio-core::recording`.
 
-Verified in the spike (`crates/mcp-studio-core/tests/rmcp_spike.rs`) against the reference server
+Verified in the spike (`crates/mcp-studio-core/tests/it/rmcp_spike.rs`) against the reference server
 `mcp-studio-testserver`:
 
 - stdio through `TokioChildProcess` and Streamable HTTP through `StreamableHttpClientTransport` both

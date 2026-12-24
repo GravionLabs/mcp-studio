@@ -14,7 +14,7 @@
     "screenshots": "node scripts/screenshots.mjs",
     "sidecars": "node scripts/build-sidecars.mjs",
     "bundle": "pnpm run sidecars && tauri build --config src-tauri/tauri.bundle.conf.json",
-    "bindings": "UPDATE_BINDINGS=1 cargo test -p mcp-studio-core --test bindings",
+    "bindings": "UPDATE_BINDINGS=1 cargo test -p mcp-studio-core --test it bindings::",
     "lint": "oxlint --ignore-pattern \"src/testing/lint-probe/**\" && eslint \"**/*.html\"",
     "lint:fix": "oxlint --fix --ignore-pattern \"src/testing/lint-probe/**\" && eslint --fix \"**/*.html\"",
     "format": "oxfmt",

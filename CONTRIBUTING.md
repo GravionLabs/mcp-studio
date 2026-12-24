@@ -93,6 +93,11 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+Integration tests are one binary per crate: `tests/it/main.rs` declares one `mod` per topic, so a new
+test is a module there, not a new file directly under `tests/`. Run one topic with
+`cargo test -p <crate> --test it <module>::`. A test starts a process with `command` and waits for a
+condition with `wait_until` of `tests/it/support.rs`, never with a fixed `sleep`.
+
 The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.html)
 (`.oxfmtrc.json`, `pnpm format`) and linted by two tools (ADR 0006 of GravionLabs/skills):
 
