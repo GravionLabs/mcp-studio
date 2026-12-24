@@ -101,9 +101,6 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
-      - name: Measure the disk (temporary)
-        if: always()
-        run: df -h / && du -sh target
 
   determine-version:
     name: Determine version
