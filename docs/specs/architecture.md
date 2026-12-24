@@ -118,7 +118,9 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Client import** (`client_import.rs`): reads `mcpServers` sections; secret-looking values move to the
   keyring.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
-  integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`.
+  integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
+  `sample`, `elicit` and `roots` tools return an `InputRequiredResult` to a 2026-07-28 client and send
+  a server request to an older one; `--legacy` makes it refuse `server/discover`.
 
 ## Angular frontend
 

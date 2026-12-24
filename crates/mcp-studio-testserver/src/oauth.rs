@@ -51,12 +51,13 @@ struct State_ {
 
 type Shared = Arc<State_>;
 
-pub fn router(port: u16) -> Router {
+/// `legacy` is the `--legacy` flag: the MCP server behind the token has no `server/discover`.
+pub fn router(port: u16, legacy: bool) -> Router {
     let state: Shared = Arc::new(State_::default());
     let base = format!("http://127.0.0.1:{port}");
 
     let mcp: StreamableHttpService<TestServer, LocalSessionManager> = StreamableHttpService::new(
-        || Ok(TestServer::new()),
+        move || Ok(TestServer::with_legacy(legacy)),
         Default::default(),
         StreamableHttpServerConfig::default(),
     );
