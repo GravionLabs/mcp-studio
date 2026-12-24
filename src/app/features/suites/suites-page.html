@@ -11,6 +11,7 @@
       </select>
     </label>
     <button type="button" (click)="create()" [disabled]="serverId() === null">+ New suite</button>
+    <button type="button" class="ghost" (click)="importFile()">Import…</button>
     <ul>
       @for (suite of suites(); track suite.id) {
         <li>
@@ -119,6 +120,14 @@
           Save
         </button>
         @if (d.id) {
+          <button
+            type="button"
+            [disabled]="unsaved()"
+            [title]="unsaved() ? 'Save the suite to export your changes' : ''"
+            (click)="exportFile({ id: d.id, name: d.name.trim() })"
+          >
+            Export…
+          </button>
           <button type="button" class="danger" (click)="remove({ id: d.id, name: d.name })">
             Delete
           </button>

@@ -681,6 +681,28 @@ pub async fn test_suite_delete(state: State<'_, AppState>, id: String) -> Comman
     Ok(state.test_suites.delete(&id).await?)
 }
 
+/// Writes a test suite as a YAML file.
+#[tauri::command]
+pub async fn test_suite_export(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    let yaml = state.test_suites.export_yaml(&id).await?;
+    std::fs::write(&path, yaml).map_err(|e| CommandError(format!("could not write {path}: {e}")))
+}
+
+/// Adds the test suite in a YAML file to the server the file names.
+#[tauri::command]
+pub async fn test_suite_import(
+    state: State<'_, AppState>,
+    path: String,
+) -> CommandResult<TestSuite> {
+    let yaml = std::fs::read_to_string(&path)
+        .map_err(|e| CommandError(format!("could not read {path}: {e}")))?;
+    Ok(state.test_suites.import_yaml(&yaml).await?)
+}
+
 /// The tools of the server of a suite, connecting the server when needed.
 async fn suite_tools(
     state: &AppState,

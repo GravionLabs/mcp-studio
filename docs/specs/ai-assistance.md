@@ -56,6 +56,28 @@ Saving replaces the whole suite; cases that are sent back with their id keep it.
 its server and is removed with it. A suite may have no cases yet. Names, inputs, and the tool name or
 answer text are required.
 
+A saved suite can be exported to a YAML file (**Export…**) and imported again (**Import…**), for
+example to keep it in a repository:
+
+```yaml
+kind: mcp-studio-suite
+version: 1
+name: smoke
+server: github
+systemPrompt: Be brief.
+cases:
+  - input: Which issues are open in a/b?
+    expectation: { kind: tool, name: list_issues } # or { kind: noTool }
+    notes: the common question
+  - input: Which repository is this?
+    expectation: { kind: answer, contains: a/b }
+```
+
+The file names the server and holds no ids. An import always creates a new suite on the server of
+that name (ignoring case); a name that server already has gets a number. A file whose server does
+not exist, of another `kind` or `version`, with unknown keys (outside an expectation) or with a
+missing value is rejected, and nothing is stored.
+
 ## Variant comparison
 
 The **Compare** page runs a test suite against variants of the system prompt and the tool

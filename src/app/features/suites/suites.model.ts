@@ -1,4 +1,8 @@
 import type { Expectation, TestSuite, TestSuiteInput } from "../../core/bindings";
+import type { FileDialogService } from "../../core/file-dialog.service";
+import { fileNameFor } from "../../core/file-dialog.service";
+import type { TauriIpcService } from "../../core/tauri-ipc.service";
+import type { ToastService } from "../../core/toast.service";
 
 export type ExpectationKind = "tool" | "noTool" | "answer";
 
@@ -106,5 +110,53 @@ export function describeExpectation(expectation: Expectation): string {
       return "calls no tool";
     case "answer":
       return `answers with “${expectation.contains}”`;
+  }
+}
+
+/** Whether the form differs from the saved suite, which is what an export writes. */
+export function isUnsaved(serverId: string, draft: SuiteDraft, saved: TestSuite[]): boolean {
+  const stored = saved.find((s) => s.id === draft.id);
+  if (!stored) return false;
+  const content = (d: SuiteDraft) => JSON.stringify(toInput(serverId, d));
+  return content(draft) !== content(draftOf(stored));
+}
+
+/** What the export and import actions of the page need. */
+export interface SuiteFileServices {
+  ipc: Pick<TauriIpcService, "testSuiteExport" | "testSuiteImport">;
+  files: Pick<FileDialogService, "pickSavePath" | "pickOpenPath">;
+  toasts: Pick<ToastService, "success" | "fail">;
+}
+
+/** Writes a suite to a file the user picks; does nothing when the dialog is cancelled. */
+export async function exportSuite(
+  { ipc, files, toasts }: SuiteFileServices,
+  suite: { id: string; name: string },
+): Promise<void> {
+  try {
+    const path = await files.pickSavePath(fileNameFor(suite.name, "yaml"), "yaml");
+    if (path === null) return;
+    await ipc.testSuiteExport(suite.id, path);
+    toasts.success(`Exported ${suite.name}`);
+  } catch (error) {
+    toasts.fail("Could not export the suite", error);
+  }
+}
+
+/** Imports a file the user picks; null when the dialog is cancelled or the import fails. */
+export async function importSuite({
+  ipc,
+  files,
+  toasts,
+}: SuiteFileServices): Promise<TestSuite | null> {
+  try {
+    const path = await files.pickOpenPath(["yaml", "yml"]);
+    if (path === null) return null;
+    const imported = await ipc.testSuiteImport(path);
+    toasts.success(`Imported ${imported.name}`);
+    return imported;
+  } catch (error) {
+    toasts.fail("Could not import the suite", error);
+    return null;
   }
 }
