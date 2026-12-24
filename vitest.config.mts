@@ -22,6 +22,8 @@ export default defineConfig({
           name: "dom",
           include: [COMPONENT_SPECS],
           environment: "happy-dom",
+          // Node's own `localStorage` would hide the one of happy-dom.
+          execArgv: ["--no-experimental-webstorage"],
           setupFiles: ["./vitest.setup.ts", "./src/testing/dom-setup.ts"],
         },
       },

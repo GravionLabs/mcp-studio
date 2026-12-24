@@ -12,6 +12,5 @@ getTestBed().initTestEnvironment(BrowserTestingModule, platformBrowserTesting(),
 // Vitest runs without globals, so TestBed cannot register its own reset.
 afterEach(() => {
   getTestBed().resetTestingModule();
-  // Node has a `localStorage` of its own that is undefined unless it is given a file.
-  globalThis.localStorage?.clear();
+  localStorage.clear();
 });
