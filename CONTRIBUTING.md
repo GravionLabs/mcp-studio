@@ -147,7 +147,6 @@ stops the release. The version comes from GitVersion. So `main` only receives re
 - **Renovate pull requests** target `release/next` too and are merged by a person after CI is green
   (no automerge), security updates first. `.github/renovate.json5` says how they are grouped.
 - Put `+semver: major` (or `minor`) in a commit message to bump that part.
-- If a change reaches `main` directly, merge `main` into `release/next`.
 - The text of the GitHub release is the changelog entry of that version, made by the same git-cliff
   configuration (`cliff.toml`), so the release page and `CHANGELOG.md` list the same items.
 - `CHANGELOG.md` is generated (`pnpm changelog`, git-cliff). After each release the pipeline
