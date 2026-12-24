@@ -36,6 +36,20 @@
       "source": "GravionLabs/skills",
       "sourceType": "github"
     },
+    "rs-implementation": {
+      "commit": "ccdc4bfedb469d8212d1b41c68ea0bf44a380c78",
+      "computedHash": "b5d8ed9ddf80ba0a623b168bd4192518e3338475018e4fd4a74d9ad95b0f89ef",
+      "skillPath": "skills/rs/rs-implementation/SKILL.md",
+      "source": "GravionLabs/skills",
+      "sourceType": "github"
+    },
+    "rs-test": {
+      "commit": "ccdc4bfedb469d8212d1b41c68ea0bf44a380c78",
+      "computedHash": "43eb1ee1ce5ee70bc7e6087f5bc223f71d48449bd01c2ed11ba3e4cf4693f2fb",
+      "skillPath": "skills/rs/rs-test/SKILL.md",
+      "source": "GravionLabs/skills",
+      "sourceType": "github"
+    },
     "rust-implementation": {
       "commit": "0315734f8cd2209d4d1fabc33c019fe0fef50314",
       "computedHash": "d9fbc65f59d74e98dec58c5b578415e098b54280e5545f4c1f6490de2668085d",
