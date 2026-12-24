@@ -94,6 +94,10 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+`pnpm test` runs two Vitest projects: `node` for every spec, and `dom` for `*.component.spec.ts`,
+which renders components with `TestBed` in happy-dom (`scripts/vitest/angular-jit.mjs` compiles them;
+styles are left out). A component spec fakes the backend with `fakeIpc` of `src/testing/fake-ipc.ts`.
+
 Integration tests are one binary per crate: `tests/it/main.rs` declares one `mod` per topic, so a new
 test is a module there, not a new file directly under `tests/`. Run one topic with
 `cargo test -p <crate> --test it <module>::`. A test starts a process with `command` and waits for a
