@@ -419,9 +419,12 @@ export class TauriIpcService {
     return this.call("variants_run", request);
   }
 
-  /** Checks tool definitions for vague descriptions, missing `required` fields, overlap and size. */
-  toolsLint(tools: ToolInfo[]): Promise<LintReport> {
-    return this.call("tools_lint", { tools });
+  /**
+   * Checks tool definitions for vague descriptions, missing `required` fields, overlap and size,
+   * and the history of the server for results without a declared output schema.
+   */
+  toolsLint(serverId: string, tools: ToolInfo[]): Promise<LintReport> {
+    return this.call("tools_lint", { serverId, tools });
   }
 
   priceList(): Promise<Price[]> {

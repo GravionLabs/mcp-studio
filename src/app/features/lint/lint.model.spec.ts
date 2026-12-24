@@ -84,5 +84,6 @@ describe("ruleTitle", () => {
   it("has a title for every rule", () => {
     expect(ruleTitle("overlappingTools")).toBe("Overlapping tools");
     expect(ruleTitle("missingRequired")).toBe("No required parameters");
+    expect(ruleTitle("undeclaredOutput")).toBe("Undeclared output");
   });
 });
