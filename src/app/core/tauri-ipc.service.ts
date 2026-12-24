@@ -382,6 +382,14 @@ export class TauriIpcService {
     return this.call("test_suite_delete", { id });
   }
 
+  testSuiteExport(id: string, path: string): Promise<void> {
+    return this.call("test_suite_export", { id, path });
+  }
+
+  testSuiteImport(path: string): Promise<TestSuite> {
+    return this.call("test_suite_import", { path });
+  }
+
   /**
    * Asks a model for variants of the prompt and tool descriptions of a suite, aimed at the cases
    * that currently fail. Sends the tool definitions and those cases to the model's provider.

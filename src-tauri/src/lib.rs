@@ -192,6 +192,8 @@ pub fn run() {
             commands::test_suite_list,
             commands::test_suite_save,
             commands::test_suite_delete,
+            commands::test_suite_export,
+            commands::test_suite_import,
             commands::variants_propose,
             commands::variants_run,
             commands::tools_lint,

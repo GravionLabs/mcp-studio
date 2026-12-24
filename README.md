@@ -41,7 +41,8 @@ keyring.
   `required` fields, overlapping tools, and oversized definitions (offline, no model needed).
 - **Tool documentation**: Markdown docs per server (purpose, parameters, examples from your call
   history, error cases) to copy or save, offline.
-- **Test suites**: per server, inputs with the tool or answer a model should give, and a **Compare**
+- **Test suites**: per server, inputs with the tool or answer a model should give, export to and
+  import from YAML, and a **Compare**
   page that runs them against prompt and tool description variants (proposed by a model) with
   accuracy and tokens side by side.
 - **Flow generation**: describe a goal and a model writes a flow from the tools of the servers you

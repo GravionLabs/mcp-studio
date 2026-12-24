@@ -1,6 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { TestSuite } from "../../core/bindings";
-import { describeExpectation, draftOf, newCase, newSuite, problems, toInput } from "./suites.model";
+import {
+  describeExpectation,
+  draftOf,
+  exportSuite,
+  importSuite,
+  isUnsaved,
+  newCase,
+  newSuite,
+  problems,
+  toInput,
+} from "./suites.model";
 
 const suite: TestSuite = {
   id: "s1",
@@ -102,5 +112,87 @@ describe("describeExpectation", () => {
     expect(describeExpectation({ kind: "tool", name: "t" })).toBe("calls t");
     expect(describeExpectation({ kind: "noTool" })).toBe("calls no tool");
     expect(describeExpectation({ kind: "answer", contains: "a/b" })).toBe("answers with “a/b”");
+  });
+});
+
+/** Fake services; the dialogs answer with a path unless a test says otherwise. */
+function services() {
+  return {
+    ipc: {
+      testSuiteExport: vi.fn(() => Promise.resolve()),
+      testSuiteImport: vi.fn(() => Promise.resolve(suite)),
+    },
+    files: {
+      pickSavePath: vi.fn((): Promise<string | null> => Promise.resolve("/tmp/smoke.yaml")),
+      pickOpenPath: vi.fn((): Promise<string | null> => Promise.resolve("/tmp/smoke.yaml")),
+    },
+    toasts: { success: vi.fn(), fail: vi.fn() },
+  };
+}
+
+describe("exportSuite", () => {
+  it("writes the suite to the picked file", async () => {
+    const fake = services();
+    await exportSuite(fake, suite);
+    expect(fake.files.pickSavePath).toHaveBeenCalledWith("smoke.yaml", "yaml");
+    expect(fake.ipc.testSuiteExport).toHaveBeenCalledExactlyOnceWith("s1", "/tmp/smoke.yaml");
+    expect(fake.toasts.success).toHaveBeenCalledWith("Exported Smoke");
+  });
+
+  it("does nothing when the dialog is cancelled", async () => {
+    const fake = services();
+    fake.files.pickSavePath.mockResolvedValue(null);
+    await exportSuite(fake, suite);
+    expect(fake.ipc.testSuiteExport).not.toHaveBeenCalled();
+    expect(fake.toasts.success).not.toHaveBeenCalled();
+    expect(fake.toasts.fail).not.toHaveBeenCalled();
+  });
+
+  it("reports a failure", async () => {
+    const fake = services();
+    fake.ipc.testSuiteExport.mockRejectedValue("disk full");
+    await exportSuite(fake, suite);
+    expect(fake.toasts.fail).toHaveBeenCalledWith("Could not export the suite", "disk full");
+    expect(fake.toasts.success).not.toHaveBeenCalled();
+  });
+});
+
+describe("importSuite", () => {
+  it("imports the picked file and returns the suite", async () => {
+    const fake = services();
+    await expect(importSuite(fake)).resolves.toBe(suite);
+    expect(fake.files.pickOpenPath).toHaveBeenCalledWith(["yaml", "yml"]);
+    expect(fake.ipc.testSuiteImport).toHaveBeenCalledExactlyOnceWith("/tmp/smoke.yaml");
+    expect(fake.toasts.success).toHaveBeenCalledWith("Imported Smoke");
+  });
+
+  it("does nothing when the dialog is cancelled", async () => {
+    const fake = services();
+    fake.files.pickOpenPath.mockResolvedValue(null);
+    await expect(importSuite(fake)).resolves.toBeNull();
+    expect(fake.ipc.testSuiteImport).not.toHaveBeenCalled();
+    expect(fake.toasts.success).not.toHaveBeenCalled();
+    expect(fake.toasts.fail).not.toHaveBeenCalled();
+  });
+
+  it("reports why a file was rejected", async () => {
+    const fake = services();
+    fake.ipc.testSuiteImport.mockRejectedValue("there is no server named x");
+    await expect(importSuite(fake)).resolves.toBeNull();
+    expect(fake.toasts.fail).toHaveBeenCalledWith(
+      "Could not import the suite",
+      "there is no server named x",
+    );
+  });
+});
+
+describe("isUnsaved", () => {
+  it("tells whether the form differs from the saved suite", () => {
+    const draft = draftOf(suite);
+    expect(isUnsaved("srv", draft, [suite])).toBe(false);
+    expect(isUnsaved("srv", { ...draft, name: "Smoke " }, [suite])).toBe(false);
+    expect(isUnsaved("srv", { ...draft, name: "Other" }, [suite])).toBe(true);
+    expect(isUnsaved("srv", { ...draft, cases: draft.cases.slice(1) }, [suite])).toBe(true);
+    expect(isUnsaved("srv", newSuite(), [suite])).toBe(false);
   });
 });
