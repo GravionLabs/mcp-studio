@@ -8,7 +8,8 @@ authors.workspace = true
 
 [lib]
 name = "mcp_studio_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# No mobile build here, so no `staticlib` or `cdylib`.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
