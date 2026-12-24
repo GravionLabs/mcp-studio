@@ -12,7 +12,10 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ExplorerStore } from "../explorer/explorer.store";
 import { ruleTitle, sections, summarize } from "./lint.model";
 
-/** How good the tool definitions of a connected server are for a model that has to choose among them. */
+/**
+ * How good the tool definitions of a connected server are for a model that has to choose among them,
+ * and whether they hold text that may steer the model or hide from a person.
+ */
 @Component({
   selector: "app-tool-lint",
   changeDetection: ChangeDetectionStrategy.OnPush,
