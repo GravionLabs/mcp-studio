@@ -266,7 +266,10 @@ impl HttpProxy {
                     keys.into_iter().filter_map(|k| all.remove(&k)).collect()
                 };
                 for session in expired {
-                    end(&inner.db, session).await;
+                    // Not awaited: it may wait for a response stream of that recording that is
+                    // still open, and the other recordings must still end.
+                    let db = inner.db.clone();
+                    tokio::spawn(async move { end(&db, session).await });
                 }
             }
         });

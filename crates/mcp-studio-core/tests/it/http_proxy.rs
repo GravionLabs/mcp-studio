@@ -607,10 +607,7 @@ async fn the_idle_sweep_ends_a_stateless_recording() {
     let url = h.proxy.url_for("Remote");
     post_stateless(&url, 1, "tools/list", Some("idle")).await;
 
-    tokio::time::pause();
-    // Past the idle limit of 15 minutes; the sweeper looks once a minute.
-    tokio::time::advance(std::time::Duration::from_secs(17 * 60)).await;
-    tokio::time::resume();
+    pass_the_idle_limit(&h.db, 2).await;
 
     wait_for_row(
         h.db.pool(),
@@ -620,4 +617,74 @@ async fn the_idle_sweep_ends_a_stateless_recording() {
     .await;
     post_stateless(&url, 2, "tools/list", Some("idle")).await;
     assert_eq!(session_count(&h.db).await, 2);
+}
+
+/// A server that answers `subscriptions/listen` with an event stream that stays open.
+async fn listening_upstream() -> String {
+    let router = axum::Router::new().fallback(|body: String| async move {
+        use axum::response::IntoResponse;
+        if body.contains("subscriptions/listen") {
+            let events = futures_util::stream::pending::<Result<String, std::io::Error>>();
+            (
+                [("content-type", "text/event-stream")],
+                axum::body::Body::from_stream(events),
+            )
+                .into_response()
+        } else {
+            axum::Json(serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": {}})).into_response()
+        }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    url
+}
+
+/// Lets the idle limit of 15 minutes pass once `stored` messages are written; the sweeper looks once
+/// a minute.
+async fn pass_the_idle_limit(db: &Db, stored: i64) {
+    // A writer still waiting for the database would time out when the clock jumps.
+    wait_until("the messages to be stored", || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM messages")
+            .fetch_one(db.pool())
+            .await
+            .is_ok_and(|count| count >= stored)
+    })
+    .await;
+    tokio::time::pause();
+    tokio::time::advance(std::time::Duration::from_secs(17 * 60)).await;
+    tokio::time::resume();
+}
+
+#[tokio::test]
+async fn an_open_response_stream_does_not_stop_the_idle_sweep() {
+    let mut h = harness().await;
+    h.upstream_url = listening_upstream().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+    let url = h.proxy.url_for("Remote");
+
+    let stream = reqwest::Client::new()
+        .post(&url)
+        .header("mcp-protocol-version", STATELESS)
+        .body(stateless_request(1, "subscriptions/listen", Some("listening")).to_string())
+        .send()
+        .await
+        .unwrap();
+    pass_the_idle_limit().await;
+    wait_for_row(
+        h.db.pool(),
+        "the listening recording to end",
+        "SELECT COUNT(*) = 1 FROM sessions WHERE ended_at IS NOT NULL",
+    )
+    .await;
+
+    post_stateless(&url, 2, "tools/list", Some("idle")).await;
+    pass_the_idle_limit().await;
+    wait_for_row(
+        h.db.pool(),
+        "the next recording to end",
+        "SELECT COUNT(*) = 2 FROM sessions WHERE ended_at IS NOT NULL",
+    )
+    .await;
+    drop(stream);
 }
