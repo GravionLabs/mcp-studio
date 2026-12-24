@@ -52,9 +52,9 @@ calls made by a real client through the proxy. Flows and AI features come once t
 
 ## Status
 
-M0 and M1 are implemented (see the closed issues of milestones "M0 Foundation" and "M1 MVP"). Beyond the
-plan, M1 includes OAuth 2.1 sign-in for HTTP servers, import from Claude Desktop / Claude Code
-configurations, and ready-made client configuration snippets for the proxies. M2 to M4 are planned.
+M0 to M4 are implemented and released (see the closed issues of milestones M000 to M004, the last one
+released as 1.0.0). Beyond the plan, M1 includes OAuth 2.1 sign-in for HTTP servers, import from
+Claude Desktop / Claude Code configurations, and ready-made client configuration snippets for the proxies.
 
 ## Epics
 

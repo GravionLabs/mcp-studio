@@ -41,7 +41,7 @@ webview never sees an API key.
 | Crate                    | Responsibility                                                                                                         |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `crates/mcp-studio-core` | Domain without Tauri: server registry, session manager, recorder, token counter, flow engine. Tested with `cargo test` |
-| `crates/mcp-studio-llm`  | LLM provider abstraction (Anthropic first, OpenAI-compatible and Ollama later) for flows and AI features               |
+| `crates/mcp-studio-llm`  | LLM provider abstraction (Anthropic, OpenAI-compatible and Ollama) for flows and AI features                           |
 | `src-tauri`              | Thin layer: commands, events, plugins, app state                                                                       |
 
 ### Building blocks

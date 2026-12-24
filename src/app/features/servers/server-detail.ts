@@ -33,7 +33,7 @@ import {
 import { ServersStore } from "./servers.store";
 import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
-/** Summary of one server. The explorer takes over this page in a later PBI. */
+/** The page of one server: connect, sign in, edit and delete it; the explorer and the rest are tabs. */
 @Component({
   selector: "app-server-detail",
   imports: [

@@ -3,7 +3,8 @@
 //! Real tokenizers differ per model and need large vocabularies, so this module only approximates:
 //! it is meant to show *where* context goes (which tool definition or result is large), not to bill.
 //! Everything computed here is stored with [`TokenSource::Estimate`] and labeled as an estimate in the
-//! UI. Exact counts come from the provider's token-counting endpoint (a later PBI).
+//! UI. Exact counts come from Anthropic's token-counting endpoint, only when the user asks for them
+//! (see [`count_message_exact`]).
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
