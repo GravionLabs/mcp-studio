@@ -185,6 +185,28 @@ fn parse_file(yaml: &str) -> DbResult<SuiteFile> {
     serde_yaml_ng::from_value(value).map_err(invalid_yaml)
 }
 
+/// The suite of a YAML file and the name of its server, for use without a database. The suite is
+/// normalized; its `server_id` is empty because the file names the server.
+pub fn from_yaml(yaml: &str) -> DbResult<(String, TestSuiteInput)> {
+    let file = parse_file(yaml)?;
+    let input = TestSuiteInput {
+        server_id: String::new(),
+        name: file.name,
+        system_prompt: file.system_prompt,
+        cases: file
+            .cases
+            .into_iter()
+            .map(|c| TestCaseInput {
+                id: None,
+                input: c.input,
+                expectation: c.expectation,
+                notes: c.notes,
+            })
+            .collect(),
+    };
+    Ok((file.server.trim().to_owned(), input.normalized()?))
+}
+
 #[derive(Clone, Debug)]
 pub struct TestSuites {
     db: Db,
@@ -356,12 +378,11 @@ impl TestSuites {
     /// Adds the suite in `yaml` to the server it names. A name that server already has gets a
     /// number, so an import never overwrites anything.
     pub async fn import_yaml(&self, yaml: &str) -> DbResult<TestSuite> {
-        let file = parse_file(yaml)?;
-        let server = file.server.trim();
+        let (server, mut input) = from_yaml(yaml)?;
         // Server names are unique ignoring case.
         let server_id: String =
             sqlx::query_scalar("SELECT id FROM servers WHERE name = ? COLLATE NOCASE")
-                .bind(server)
+                .bind(&server)
                 .fetch_optional(self.db.pool())
                 .await?
                 .ok_or_else(|| {
@@ -375,28 +396,15 @@ impl TestSuites {
             .into_iter()
             .map(|s| s.name)
             .collect();
-        let base = file.name.trim();
-        let mut name = base.to_owned();
+        let base = input.name;
+        let mut name = base.clone();
         let mut n = 2;
         while taken.iter().any(|t| t.eq_ignore_ascii_case(&name)) {
             name = format!("{base} ({n})");
             n += 1;
         }
-        let input = TestSuiteInput {
-            server_id,
-            name,
-            system_prompt: file.system_prompt,
-            cases: file
-                .cases
-                .into_iter()
-                .map(|c| TestCaseInput {
-                    id: None,
-                    input: c.input,
-                    expectation: c.expectation,
-                    notes: c.notes,
-                })
-                .collect(),
-        };
+        input.name = name;
+        input.server_id = server_id;
         self.save(None, input).await
     }
 
@@ -424,6 +432,20 @@ mod tests {
                 .bind(id).bind(id).bind(now).bind(now).execute(db.pool()).await.unwrap();
         }
         (TestSuites::new(db.clone()), db)
+    }
+
+    #[test]
+    fn a_file_is_read_without_a_database_and_is_normalized() {
+        let yaml = "kind: mcp-studio-suite\nversion: 1\nname: ' smoke '\nserver: ' github '\n\
+                    cases:\n- input: ' hi '\n  expectation: { kind: noTool }\n";
+        let (server, suite) = from_yaml(yaml).unwrap();
+        assert_eq!(server, "github");
+        assert_eq!(suite.name, "smoke");
+        assert_eq!(suite.cases[0].input, "hi");
+        assert!(from_yaml(&yaml.replace("' hi '", "' '"))
+            .unwrap_err()
+            .to_string()
+            .contains("case 1 has no input"));
     }
 
     fn case(input: &str, expectation: Expectation) -> TestCaseInput {

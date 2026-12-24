@@ -9,8 +9,13 @@ use mcp_studio_core::{
 use serde_json::Value;
 
 /// The definitions of the servers named in `wanted`, read from the text of a client config.
-/// `file` is only used to name the file in errors.
-pub fn select(json: &str, wanted: &[String], file: &str) -> Result<Vec<ServerInput>, String> {
+/// `referrer` (what names the servers, for example `the flow`) and `file` are only used in errors.
+pub fn select(
+    json: &str,
+    wanted: &[String],
+    referrer: &str,
+    file: &str,
+) -> Result<Vec<ServerInput>, String> {
     let candidates = parse_config(json, &[]).map_err(|e| format!("{file}: {e}"))?;
     // `parse_config` accepted the text, so it is JSON.
     let root: Value = serde_json::from_str(json).map_err(|e| format!("{file}: {e}"))?;
@@ -22,7 +27,7 @@ pub fn select(json: &str, wanted: &[String], file: &str) -> Result<Vec<ServerInp
         .collect();
     if !missing.is_empty() {
         return Err(format!(
-            "the flow names a server that {file} does not define: {}",
+            "{referrer} names a server that {file} does not define: {}",
             missing.join(", ")
         ));
     }
@@ -107,7 +112,7 @@ mod tests {
     use super::*;
 
     fn select_one(json: &str, name: &str) -> Result<Vec<ServerInput>, String> {
-        select(json, &[name.to_owned()], "servers.json")
+        select(json, &[name.to_owned()], "the flow", "servers.json")
     }
 
     #[test]
