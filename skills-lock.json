@@ -1,94 +1,9 @@
 {
   "skills": {
-    "angular-developer": {
-      "commit": "d422d3c17e27c9860f3df91b6e617ad80970ba05",
-      "computedHash": "c3fe0b393345c673eb7e1c329727728e1dc7716ddfa9a2bd97b67e7f4e974222",
-      "ref": "d422d3c17e27c9860f3df91b6e617ad80970ba05",
-      "skillPath": "angular-developer/SKILL.md",
-      "source": "angular/skills",
-      "sourceType": "github"
-    },
-    "ng-ag-grid": {
-      "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
-      "computedHash": "9978dd87a115eea12e2d1fbb19fc42b0f7b9e79042fd233f65f889396a6c9bad",
-      "skillPath": "skills/ng/ng-ag-grid/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ng-create-project": {
-      "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
-      "computedHash": "bfce9efe56ffe35ab8222a4fb9a27ed09aa9dc5dd0225f1e0fe1ea8381ead4d6",
-      "skillPath": "skills/ng/ng-create-project/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ng-implementation": {
-      "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
-      "computedHash": "dd16a5ea9ad858d90c8469428794d9ecfd1306f040204507c894459852f5f5e1",
-      "skillPath": "skills/ng/ng-implementation/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ng-test": {
-      "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
-      "computedHash": "13d5f323080ab57d3453a609822584b281247a45b87bdb04b4eab64003ac35c1",
-      "skillPath": "skills/ng/ng-test/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "rs-implementation": {
-      "commit": "ccdc4bfedb469d8212d1b41c68ea0bf44a380c78",
-      "computedHash": "b5d8ed9ddf80ba0a623b168bd4192518e3338475018e4fd4a74d9ad95b0f89ef",
-      "skillPath": "skills/rs/rs-implementation/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "rs-test": {
-      "commit": "ccdc4bfedb469d8212d1b41c68ea0bf44a380c78",
-      "computedHash": "43eb1ee1ce5ee70bc7e6087f5bc223f71d48449bd01c2ed11ba3e4cf4693f2fb",
-      "skillPath": "skills/rs/rs-test/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "setup-oxc-husky": {
-      "commit": "935c740387c84311290993fd922bf27cb5fbdbbe",
-      "computedHash": "96264fae0243f39dcd1b18229677ec8be404b48d5b498fc9bd4f6f5638913595",
-      "skillPath": "skills/ts/setup-oxc-husky/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ts-create-project": {
-      "commit": "0315734f8cd2209d4d1fabc33c019fe0fef50314",
-      "computedHash": "75164118b8217840b6c79c3006b77a59936ad06ee6d8f2831f19641d4d4088fd",
-      "skillPath": "skills/ts/ts-create-project/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ts-implementation": {
-      "commit": "0315734f8cd2209d4d1fabc33c019fe0fef50314",
-      "computedHash": "b8d425a42458e756bf9a7213c8a25510ac965fbebcd1555b2359f51e456d413d",
-      "skillPath": "skills/ts/ts-implementation/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
     "ts-mcp-server-generator": {
       "commit": "0315734f8cd2209d4d1fabc33c019fe0fef50314",
       "computedHash": "742317d452352ea48c82914768ce6e0e6e69745e628e09b70996f93ae707e690",
       "skillPath": "skills/ts/ts-mcp-server-generator/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ts-pnpm-workflow": {
-      "commit": "474afe4b24896933bd05fa4aad3df6103356b9ac",
-      "computedHash": "c8b48b662a18c9d65dec804977e83a74362e01f8361138ccd25acb0cf82f4b74",
-      "skillPath": "skills/ts/ts-pnpm-workflow/SKILL.md",
-      "source": "GravionLabs/skills",
-      "sourceType": "github"
-    },
-    "ts-test": {
-      "commit": "474afe4b24896933bd05fa4aad3df6103356b9ac",
-      "computedHash": "c6fa77250e0189cecaebbf34d5afb3cb35e624e04521e4b0dd021139a9e576f1",
-      "skillPath": "skills/ts/ts-test/SKILL.md",
       "source": "GravionLabs/skills",
       "sourceType": "github"
     }
