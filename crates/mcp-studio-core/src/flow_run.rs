@@ -473,7 +473,12 @@ impl FlowEngine {
         let replaying = request.replay_of.is_some();
         let mut catalog = ToolCatalog::new();
         for server in referenced_servers(flow) {
-            match self.tools.list_tools(&server).await {
+            // Listing the tools connects the server, which may take as long as its timeout.
+            let listed = tokio::select! {
+                listed = self.tools.list_tools(&server) => listed,
+                () = cancel.cancelled() => return Err(Stop::Cancelled),
+            };
+            match listed {
                 Ok(tools) => {
                     catalog.insert(server, tools);
                 }
@@ -1087,6 +1092,8 @@ mod tests {
         calls: Mutex<Vec<(String, String, Value)>>,
         results: Mutex<VecDeque<Result<ToolOutcome, String>>>,
         delay: Duration,
+        /// How long listing the tools takes, which for a real server includes connecting.
+        list_delay: Duration,
         live: bool,
     }
 
@@ -1100,6 +1107,7 @@ mod tests {
                 calls: Mutex::default(),
                 results: Mutex::new(results.into()),
                 delay: Duration::ZERO,
+                list_delay: Duration::ZERO,
                 live: true,
             }
         }
@@ -1112,6 +1120,7 @@ mod tests {
     #[async_trait]
     impl ToolRunner for FakeTools {
         async fn list_tools(&self, server: &str) -> Result<Vec<ToolInfo>, String> {
+            tokio::time::sleep(self.list_delay).await;
             self.servers
                 .get(server)
                 .cloned()
@@ -2067,6 +2076,40 @@ mod tests {
         assert_eq!(run.status, RunStatus::Failed);
         assert!(run.error.clone().unwrap().contains("kept calling tools"));
         assert_eq!(provider.requests.lock().unwrap().len(), MAX_AGENT_TURNS);
+    }
+
+    #[tokio::test]
+    async fn cancelling_does_not_wait_for_a_server_that_is_still_connecting() {
+        let mut tools = FakeTools::new(vec![]);
+        tools.list_delay = Duration::from_secs(3600);
+        let h = harness(
+            tools,
+            ScriptedProvider::new(vec![]),
+            ScriptedConfirmer::answering(vec![]),
+        )
+        .await;
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+
+        let run = tokio::time::timeout(
+            Duration::from_secs(10),
+            h.engine.run(
+                RunRequest {
+                    run_id: new_id(),
+                    flow_id: None,
+                    flow: tool_flow(),
+                    inputs: inputs(json!({ "repo": "a/b" })),
+                    replay_of: None,
+                },
+                cancel,
+            ),
+        )
+        .await
+        .expect("the run ends without the server")
+        .unwrap();
+
+        assert_eq!(run.status, RunStatus::Cancelled);
+        assert!(run.steps.is_empty());
     }
 
     #[tokio::test]
