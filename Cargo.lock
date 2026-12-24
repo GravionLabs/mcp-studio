@@ -2824,6 +2824,7 @@ dependencies = [
  "mcp-studio-testserver",
  "nix",
  "process-wrap",
+ "regex",
  "reqwest",
  "rmcp",
  "serde",

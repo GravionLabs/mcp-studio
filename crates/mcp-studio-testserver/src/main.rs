@@ -1,6 +1,7 @@
 //! `mcp-studio-testserver` (stdio), `--http <port>` (Streamable HTTP at /mcp), or `--oauth <port>`
 //! (OAuth-protected HTTP server with its own tiny authorization server). `--legacy`, in each of these
-//! modes, leaves out `server/discover`, like a server from before 2026-07-28.
+//! modes, leaves out `server/discover`, like a server from before 2026-07-28. `--suspicious`, over
+//! stdio and HTTP, adds one tool per pattern of the security rules of the lint.
 
 use mcp_studio_testserver::TestServer;
 use rmcp::{
@@ -17,6 +18,7 @@ use rmcp::{
 async fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let legacy = args.iter().any(|a| a == "--legacy");
+    let suspicious = args.iter().any(|a| a == "--suspicious");
     if let Some(pos) = args.iter().position(|a| a == "--oauth") {
         // OAuth-protected MCP server plus a minimal authorization server (see oauth.rs).
         let requested: u16 = args
@@ -38,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
             .unwrap_or(0);
         let service: StreamableHttpService<TestServer, LocalSessionManager> =
             StreamableHttpService::new(
-                move || Ok(TestServer::with_legacy(legacy)),
+                move || Ok(TestServer::with_legacy(legacy).with_suspicious(suspicious)),
                 Default::default(),
                 StreamableHttpServerConfig::default(),
             );
@@ -49,6 +51,7 @@ async fn main() -> anyhow::Result<()> {
         axum::serve(listener, router).await?;
     } else {
         TestServer::with_legacy(legacy)
+            .with_suspicious(suspicious)
             .serve(stdio())
             .await?
             .waiting()

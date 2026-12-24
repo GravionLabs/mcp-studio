@@ -4,6 +4,9 @@
 //! definition costs accuracy and context. These checks are heuristics: they point at definitions
 //! worth a second look and never claim that something is wrong for certain. They run offline and
 //! need no model.
+//!
+//! Two of the rules are about security ([`LintRule::is_security`]): text that reads like an order to
+//! the model, and text a person cannot see. They are heuristics like the others.
 
 use std::collections::BTreeSet;
 
@@ -12,6 +15,8 @@ use serde_json::{json, Value};
 use specta::Type;
 
 use crate::{explorer::ToolInfo, tokens::estimate_value};
+
+mod security;
 
 /// A description with fewer words than this says too little to choose by.
 pub const MIN_DESCRIPTION_WORDS: usize = 4;
@@ -35,6 +40,15 @@ pub enum LintRule {
     OverlappingTools,
     OversizedDefinition,
     OversizedServer,
+    InstructionToModel,
+    SuspiciousText,
+}
+
+impl LintRule {
+    /// The rules that are shown in the group "Security".
+    pub fn is_security(self) -> bool {
+        matches!(self, Self::InstructionToModel | Self::SuspiciousText)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
@@ -350,6 +364,7 @@ pub fn lint_tools(tools: &[ToolInfo]) -> LintReport {
     for tool in tools {
         check_description(tool, &mut findings);
         check_parameters(tool, &mut findings);
+        security::check(tool, tools, &mut findings);
         let tokens = definition_tokens(tool);
         total = total.saturating_add(tokens);
         if tokens > OVERSIZED_TOOL_TOKENS {
