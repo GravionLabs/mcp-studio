@@ -1,0 +1,13 @@
+version: 1
+name: echo a message
+inputs:
+  message: { type: string }
+steps:
+  - id: call
+    type: tool
+    server: test
+    tool: echo
+    arguments:
+      message: "{{ inputs.message }}"
+outputs:
+  answer: "{{ steps.call.result }}"

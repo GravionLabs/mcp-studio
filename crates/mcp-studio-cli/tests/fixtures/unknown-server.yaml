@@ -1,0 +1,10 @@
+version: 1
+name: names a server nobody defined
+steps:
+  - id: call
+    type: tool
+    server: nowhere
+    tool: echo
+    arguments: { message: hello }
+outputs:
+  answer: "{{ steps.call.result }}"
