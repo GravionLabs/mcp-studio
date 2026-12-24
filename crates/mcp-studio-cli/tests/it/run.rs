@@ -33,7 +33,7 @@ impl Servers {
     /// The fixture with the reference server.
     fn reference() -> Self {
         Self::new(|_, marker| {
-            std::fs::read_to_string(fixture("servers.json"))
+            std::fs::read_to_string(fixture("servers.json.template"))
                 .expect("the fixture")
                 .replace("@SERVER@", &json!(server_binary()).to_string())
                 .replace("@MARKER@", &json!(marker).to_string())
@@ -168,8 +168,8 @@ fn a_flow_that_names_an_unknown_server_exits_2() {
 #[test]
 fn an_invalid_yaml_exits_2() {
     let servers = Servers::reference();
-    let output = servers.run("invalid.yaml", &[]);
-    assert_config_error(&output, &["invalid.yaml", "line"]);
+    let output = servers.run("invalid-yaml.txt", &[]);
+    assert_config_error(&output, &["invalid-yaml.txt", "line"]);
 }
 
 #[test]
