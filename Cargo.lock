@@ -2821,6 +2821,8 @@ dependencies = [
  "http",
  "keyring",
  "mcp-studio-testserver",
+ "nix",
+ "process-wrap",
  "reqwest",
  "rmcp",
  "serde",

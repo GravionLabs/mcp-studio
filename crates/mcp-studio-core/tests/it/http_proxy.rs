@@ -670,7 +670,7 @@ async fn an_open_response_stream_does_not_stop_the_idle_sweep() {
         .send()
         .await
         .unwrap();
-    pass_the_idle_limit().await;
+    pass_the_idle_limit(&h.db, 1).await;
     wait_for_row(
         h.db.pool(),
         "the listening recording to end",
@@ -679,7 +679,7 @@ async fn an_open_response_stream_does_not_stop_the_idle_sweep() {
     .await;
 
     post_stateless(&url, 2, "tools/list", Some("idle")).await;
-    pass_the_idle_limit().await;
+    pass_the_idle_limit(&h.db, 3).await;
     wait_for_row(
         h.db.pool(),
         "the next recording to end",
