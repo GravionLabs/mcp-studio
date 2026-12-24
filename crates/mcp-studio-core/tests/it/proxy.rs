@@ -1,6 +1,7 @@
 //! Proxy mode end to end: a real MCP client talks to the reference server through MCP Studio.
 
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
+use crate::support::{command, proxy_binary, server_command, wait_for_row};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use mcp_studio_core::{
     db::Db,
@@ -18,36 +19,7 @@ use rmcp::{
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
-    process::Command,
 };
-
-fn binary(name: &str, package: &str) -> PathBuf {
-    static BUILD: std::sync::Once = std::sync::Once::new();
-    BUILD.call_once(|| {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "mcp-studio-testserver",
-                "-p",
-                "mcp-studio-proxy",
-            ])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    });
-    let _ = package;
-    let exe = if cfg!(windows) {
-        format!("{name}.exe")
-    } else {
-        name.to_owned()
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/debug")
-        .join(exe)
-        .canonicalize()
-        .unwrap()
-}
 
 struct Harness {
     db: Db,
@@ -66,11 +38,7 @@ async fn harness() -> Harness {
         .create(ServerInput {
             name: server_name.clone(),
             transport: TransportKind::Stdio,
-            command: Some(
-                binary("mcp-studio-testserver", "mcp-studio-testserver")
-                    .to_string_lossy()
-                    .into_owned(),
-            ),
+            command: Some(server_command()),
             args: vec![],
             env: BTreeMap::new(),
             cwd: None,
@@ -172,7 +140,12 @@ async fn a_client_can_use_a_server_through_the_proxy_and_everything_is_recorded(
     );
     client.cancel().await.ok();
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_for_row(
+        h.db.pool(),
+        "the session to be closed",
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE ended_at IS NOT NULL)",
+    )
+    .await;
     let origin: String = sqlx::query_scalar("SELECT origin FROM sessions")
         .fetch_one(h.db.pool())
         .await
@@ -205,8 +178,7 @@ async fn a_client_can_use_a_server_through_the_proxy_and_everything_is_recorded(
 #[tokio::test]
 async fn the_proxy_program_bridges_stdio_to_the_app() {
     let h = harness().await;
-    let proxy_bin = binary("mcp-studio-proxy", "mcp-studio-proxy");
-    let transport = TokioChildProcess::new(Command::new(proxy_bin).configure(|cmd| {
+    let transport = TokioChildProcess::new(command(proxy_binary()).configure(|cmd| {
         cmd.args(["--server", "reference", "--discovery"])
             .arg(&h.discovery);
     }))
@@ -219,7 +191,12 @@ async fn the_proxy_program_bridges_stdio_to_the_app() {
     assert!(tools.tools.iter().any(|t| t.name == "fail"));
     client.cancel().await.ok();
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_for_row(
+        h.db.pool(),
+        "the tools/list request to be recorded",
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE method = 'tools/list')",
+    )
+    .await;
     let count: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE method = 'tools/list'")
             .fetch_one(h.db.pool())
@@ -231,7 +208,7 @@ async fn the_proxy_program_bridges_stdio_to_the_app() {
 #[tokio::test]
 async fn the_proxy_program_explains_when_the_app_is_not_running() {
     let dir = tempfile::tempdir().unwrap();
-    let output = Command::new(binary("mcp-studio-proxy", "mcp-studio-proxy"))
+    let output = command(proxy_binary())
         .args(["--server", "x", "--discovery"])
         .arg(dir.path().join("proxy.json"))
         .output()

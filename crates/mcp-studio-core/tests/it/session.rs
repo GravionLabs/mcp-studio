@@ -1,11 +1,7 @@
 //! SessionManager against the reference server (stdio and Streamable HTTP).
 
-use std::{
-    collections::BTreeMap,
-    process::Stdio,
-    sync::{Arc, Once},
-    time::Duration,
-};
+use crate::support::{command, server_binary, server_command, wait_for_row, wait_until};
+use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
 
 use mcp_studio_core::{
     db::Db,
@@ -15,33 +11,7 @@ use mcp_studio_core::{
     secrets::{MemoryStore, SecretStore},
     session::SessionManager,
 };
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::Command,
-};
-
-fn server_binary() -> String {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "mcp-studio-testserver"])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    });
-    let exe = if cfg!(windows) {
-        "mcp-studio-testserver.exe"
-    } else {
-        "mcp-studio-testserver"
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/debug")
-        .join(exe)
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 struct Harness {
     db: Db,
@@ -104,16 +74,12 @@ fn states(sink: &CollectingSink) -> Vec<ConnectionState> {
         .collect()
 }
 
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(300)).await;
-}
-
 #[tokio::test]
 async fn connects_lists_tools_records_and_disconnects() {
     let h = harness().await;
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
 
@@ -133,7 +99,18 @@ async fn connects_lists_tools_records_and_disconnects() {
     assert!(h.manager.session(&server.id).is_none());
     assert_eq!(states(&h.sink).last(), Some(&ConnectionState::Disconnected));
 
-    settle().await;
+    wait_until("the recording of the session", async || {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT s.ended_at IS NOT NULL AND s.protocol_version IS NOT NULL \
+             AND (SELECT COUNT(*) FROM messages WHERE session_id = s.id) >= 4 \
+             FROM sessions s WHERE s.id = ?",
+        )
+        .bind(&session.session_id)
+        .fetch_one(h.db.pool())
+        .await
+        .unwrap_or(false)
+    })
+    .await;
     let (messages, ended, protocol): (i64, Option<i64>, Option<String>) = sqlx::query_as(
         "SELECT (SELECT COUNT(*) FROM messages WHERE session_id = s.id), s.ended_at, s.protocol_version \
          FROM sessions s WHERE s.id = ?",
@@ -176,7 +153,14 @@ async fn stderr_of_a_failing_server_is_captured_and_secrets_are_masked() {
     let server = h.registry.create(input).await.unwrap();
 
     assert!(h.manager.connect(&server.id, None).await.is_err());
-    settle().await;
+    wait_until("the masked stderr of the server in the log", async || {
+        let logs = h.manager.logs(&server.id);
+        logs.iter().any(|l| l.line.contains("oops"))
+            && logs
+                .iter()
+                .any(|l| l.line.contains(mcp_studio_core::secrets::MASK))
+    })
+    .await;
     let logs = h.manager.logs(&server.id);
     let text: Vec<_> = logs.iter().map(|l| l.line.clone()).collect();
     assert!(text.iter().any(|l| l.contains("oops")), "{text:?}");
@@ -203,7 +187,7 @@ async fn environment_variables_fill_placeholders_in_arguments() {
     // HTTP instead of stdio and therefore fails to initialize; the point is that resolution ran.
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &["{{mode}}", "0"]))
+        .create(stdio_server(&server_command(), &["{{mode}}", "0"]))
         .await
         .unwrap();
     h.manager.set_connect_timeout(Duration::from_secs(2));
@@ -222,7 +206,7 @@ async fn environment_variables_fill_placeholders_in_arguments() {
 #[tokio::test]
 async fn connects_over_streamable_http_with_headers() {
     let h = harness().await;
-    let mut child = Command::new(server_binary())
+    let mut child = command(server_binary())
         .args(["--http", "0"])
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -283,7 +267,7 @@ async fn unexpected_exit_is_reported_as_error_and_reconnects() {
     let marker = format!("--marker-{}", mcp_studio_core::db::new_id());
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[&marker]))
+        .create(stdio_server(&server_command(), &[&marker]))
         .await
         .unwrap();
     let session = h.manager.connect(&server.id, None).await.unwrap();
@@ -323,7 +307,7 @@ async fn explorer_lists_tools_resources_prompts_and_details() {
     let h = harness().await;
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
     let session = h.manager.connect(&server.id, None).await.unwrap();
@@ -375,7 +359,7 @@ async fn calls_tools_and_reports_results_and_tool_errors() {
     let h = harness().await;
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
     h.manager.connect(&server.id, None).await.unwrap();
@@ -439,7 +423,7 @@ async fn tool_arguments_use_environment_variables() {
         .unwrap();
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
     h.manager.connect(&server.id, None).await.unwrap();
@@ -470,7 +454,7 @@ async fn running_calls_can_be_cancelled() {
     let h = harness().await;
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
     h.manager.connect(&server.id, None).await.unwrap();
@@ -480,8 +464,10 @@ async fn running_calls_can_be_cancelled() {
     let manager = h.manager.clone();
     let running = tokio::spawn(async move { manager.call_tool(request).await });
 
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(h.manager.cancel_call(&call_id));
+    wait_until("the call to be cancellable", async || {
+        h.manager.cancel_call(&call_id)
+    })
+    .await;
     let outcome = tokio::time::timeout(Duration::from_secs(5), running)
         .await
         .expect("returns quickly")
@@ -501,7 +487,12 @@ async fn running_calls_can_be_cancelled() {
         .await
         .unwrap();
     assert_eq!(sum.result.0["content"][0]["text"], "2");
-    settle().await;
+    wait_for_row(
+        h.db.pool(),
+        "the cancellation to be recorded",
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE method = 'notifications/cancelled')",
+    )
+    .await;
     let sent: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM messages WHERE method = 'notifications/cancelled'",
     )
@@ -519,7 +510,7 @@ async fn reads_resources_and_gets_prompts() {
     let h = harness().await;
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
     let session = h.manager.connect(&server.id, None).await.unwrap();
@@ -563,7 +554,7 @@ async fn history_records_calls_with_unresolved_arguments_and_masked_results() {
         .unwrap();
     let server = h
         .registry
-        .create(stdio_server(&server_binary(), &[]))
+        .create(stdio_server(&server_command(), &[]))
         .await
         .unwrap();
     h.manager.connect(&server.id, None).await.unwrap();

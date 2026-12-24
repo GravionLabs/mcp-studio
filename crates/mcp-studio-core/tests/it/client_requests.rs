@@ -1,6 +1,7 @@
 //! What a server can ask of the client: sampling, elicitation and roots, against the test server.
 
-use std::{collections::BTreeMap, sync::Arc, sync::Once, time::Duration};
+use crate::support::{server_command, wait_for_row, wait_until};
+use std::{collections::BTreeMap, sync::Arc};
 
 use mcp_studio_core::{
     client_requests::{ClientAnswer, ClientRequestKind},
@@ -13,29 +14,6 @@ use mcp_studio_core::{
     session::{SessionManager, ToolCallRequest},
 };
 use serde_json::json;
-
-fn server_binary() -> String {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "mcp-studio-testserver"])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    });
-    let exe = if cfg!(windows) {
-        "mcp-studio-testserver.exe"
-    } else {
-        "mcp-studio-testserver"
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/debug")
-        .join(exe)
-        .canonicalize()
-        .unwrap()
-        .to_string_lossy()
-        .into_owned()
-}
 
 struct Harness {
     db: Db,
@@ -67,7 +45,7 @@ fn input(roots: Vec<String>) -> ServerInput {
     ServerInput {
         name: "test".into(),
         transport: TransportKind::Stdio,
-        command: Some(server_binary()),
+        command: Some(server_command()),
         args: vec![],
         env: BTreeMap::new(),
         cwd: None,
@@ -113,20 +91,13 @@ async fn call(
         .to_owned()
 }
 
-/// Messages are written to the database in the background.
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(300)).await;
-}
-
 /// Waits until the server asks the user something.
 async fn question(h: &Harness) -> mcp_studio_core::client_requests::ClientRequest {
-    for _ in 0..400 {
-        if let Some(request) = h.manager.requests().pending(None).into_iter().next() {
-            return request;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the server did not ask anything");
+    wait_until("the server to ask something", async || {
+        !h.manager.requests().pending(None).is_empty()
+    })
+    .await;
+    h.manager.requests().pending(None).remove(0)
 }
 
 async fn ask_and_answer(
@@ -152,7 +123,12 @@ async fn ask_and_answer(
 async fn the_client_advertises_sampling_elicitation_and_roots() {
     let h = harness().await;
     connected(&h, vec![]).await;
-    settle().await;
+    wait_for_row(
+        h.db.pool(),
+        "the initialize request to be recorded",
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE method = 'initialize' AND direction = 'out')",
+    )
+    .await;
     let payload: String = sqlx::query_scalar(
         "SELECT payload FROM messages WHERE method = 'initialize' AND direction = 'out'",
     )
@@ -187,7 +163,12 @@ async fn roots_are_listed_and_changes_are_announced() {
     let roots = call(&h, &server, "roots", json!({})).await;
     assert_eq!(roots.lines().count(), 2, "{roots}");
 
-    settle().await;
+    wait_for_row(
+        h.db.pool(),
+        "the roots notification to be recorded",
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE method = 'notifications/roots/list_changed' AND direction = 'out')",
+    )
+    .await;
     let sent: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM messages WHERE method = 'notifications/roots/list_changed' AND direction = 'out'",
     )
@@ -289,7 +270,14 @@ async fn questions_and_answers_are_recorded_in_the_inspector() {
         ClientAnswer::Decline,
     )
     .await;
-    settle().await;
+    wait_for_row(
+        h.db.pool(),
+        "the question and its answer to be recorded",
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE method = 'elicitation/create' AND direction = 'in') \
+         AND EXISTS(SELECT 1 FROM messages WHERE direction = 'out' AND method IS NULL \
+         AND payload LIKE '%\"action\":\"decline\"%')",
+    )
+    .await;
     let rows: Vec<(String, Option<String>)> = sqlx::query_as(
         "SELECT direction, method FROM messages WHERE method = 'elicitation/create' OR (direction = 'out' AND method IS NULL AND payload LIKE '%\"action\":\"decline\"%')",
     )
@@ -354,12 +342,10 @@ async fn a_subscribed_resource_reports_updates_until_it_is_dropped_or_the_sessio
         call(&h, &server, "touch", json!({"uri": uri})).await,
         "notified"
     );
-    for _ in 0..100 {
-        if !h.sink.resource_updates.lock().unwrap().is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_until("the resource update", async || {
+        !h.sink.resource_updates.lock().unwrap().is_empty()
+    })
+    .await;
     let updates = h.sink.resource_updates.lock().unwrap().clone();
     assert_eq!(updates.len(), 1);
     assert_eq!(

@@ -1,6 +1,7 @@
 //! HTTP proxy mode end to end: a real MCP client uses a remote server through MCP Studio.
 
-use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
+use crate::support::{command, server_binary, wait_for_row};
+use std::{collections::BTreeMap, process::Stdio, sync::Arc};
 
 use mcp_studio_core::{
     db::Db,
@@ -19,33 +20,12 @@ use rmcp::{
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, Command},
+    process::Child,
 };
-
-fn server_binary() -> std::path::PathBuf {
-    static BUILD: std::sync::Once = std::sync::Once::new();
-    BUILD.call_once(|| {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "mcp-studio-testserver"])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    });
-    let exe = if cfg!(windows) {
-        "mcp-studio-testserver.exe"
-    } else {
-        "mcp-studio-testserver"
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/debug")
-        .join(exe)
-        .canonicalize()
-        .unwrap()
-}
 
 /// Starts the reference server in HTTP mode; returns the process and its URL.
 async fn upstream() -> (Child, String) {
-    let mut child = Command::new(server_binary())
+    let mut child = command(server_binary())
         .args(["--http", "0"])
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -151,7 +131,15 @@ async fn a_client_uses_a_remote_server_through_the_proxy_and_traffic_is_recorded
     client.cancel().await.ok();
     h.proxy.shutdown().await;
 
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for_row(
+        h.db.pool(),
+        "the recording of the session",
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE ended_at IS NOT NULL) \
+         AND EXISTS(SELECT 1 FROM messages WHERE direction = 'out' AND method = 'initialize') \
+         AND EXISTS(SELECT 1 FROM messages WHERE direction = 'out' AND method = 'tools/call') \
+         AND (SELECT COUNT(*) FROM messages WHERE direction = 'in' AND method IS NULL) >= 3",
+    )
+    .await;
     let origin: String = sqlx::query_scalar("SELECT origin FROM sessions")
         .fetch_one(h.db.pool())
         .await
@@ -213,7 +201,13 @@ async fn the_servers_headers_are_added_and_secrets_stay_masked_in_the_recording(
     let _ = response.text().await.unwrap();
     h.proxy.shutdown().await;
 
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    wait_for_row(
+        h.db.pool(),
+        "the request and its response to be recorded",
+        "SELECT EXISTS(SELECT 1 FROM messages WHERE direction = 'out') \
+         AND EXISTS(SELECT 1 FROM messages WHERE direction = 'in')",
+    )
+    .await;
     let payloads: Vec<String> = sqlx::query_scalar("SELECT payload FROM messages")
         .fetch_all(h.db.pool())
         .await

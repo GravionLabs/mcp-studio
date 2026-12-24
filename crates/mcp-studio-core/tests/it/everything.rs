@@ -2,6 +2,7 @@
 //! server. They need Node.js and network access to npm, so they only run when
 //! `MCP_STUDIO_EVERYTHING=1` is set (CI does that).
 
+use crate::support::{command, wait_until};
 use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
 
 use mcp_studio_core::{
@@ -14,7 +15,6 @@ use mcp_studio_core::{
     secrets::{MemoryStore, SecretStore},
     session::{SessionManager, ToolCallRequest},
 };
-use tokio::process::Command;
 
 fn enabled() -> bool {
     std::env::var_os("MCP_STUDIO_EVERYTHING").is_some()
@@ -113,7 +113,14 @@ async fn exercise(h: &Harness, server_id: &str) {
         Some(ConnectionState::Disconnected)
     );
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    wait_until("the messages of the session to be recorded", async || {
+        sqlx::query_scalar::<_, bool>("SELECT COUNT(*) >= 6 FROM messages WHERE session_id = ?")
+            .bind(&session.session_id)
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap_or(false)
+    })
+    .await;
     let recorded: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM messages WHERE session_id = ?")
         .bind(&session.session_id)
         .fetch_one(h.db.pool())
@@ -168,7 +175,7 @@ async fn server_everything_over_streamable_http() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
     };
-    let _child = Command::new("npx")
+    let _child = command("npx")
         .args([
             "-y",
             "@modelcontextprotocol/server-everything",

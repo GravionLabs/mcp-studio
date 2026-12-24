@@ -1,6 +1,7 @@
 //! A client reaches OAuth and Azure-login servers through the HTTP proxy: the proxy signs the
 //! requests with the user's token, like a direct connection does.
 
+use crate::support::{command, server_binary};
 use std::{
     collections::BTreeMap,
     process::Stdio,
@@ -33,29 +34,8 @@ use rmcp::{
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    process::{Child, Command},
+    process::Child,
 };
-
-fn server_binary() -> std::path::PathBuf {
-    static BUILD: std::sync::Once = std::sync::Once::new();
-    BUILD.call_once(|| {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "mcp-studio-testserver"])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    });
-    let exe = if cfg!(windows) {
-        "mcp-studio-testserver.exe"
-    } else {
-        "mcp-studio-testserver"
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/debug")
-        .join(exe)
-        .canonicalize()
-        .unwrap()
-}
 
 struct Harness {
     registry: Registry,
@@ -68,7 +48,7 @@ struct Harness {
 
 /// The test server in OAuth mode, a session manager (to sign in) and the proxy, sharing one database.
 async fn harness() -> Harness {
-    let mut child = Command::new(server_binary())
+    let mut child = command(server_binary())
         .args(["--oauth", "0"])
         .stdout(Stdio::piped())
         .kill_on_drop(true)

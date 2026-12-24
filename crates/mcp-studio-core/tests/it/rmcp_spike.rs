@@ -1,9 +1,10 @@
 //! M0 spike: connect to the reference server over stdio and Streamable HTTP through the
 //! `RecordingTransport` and check that every message is recorded.
 
+use crate::support::{command, server_binary};
 use std::{
     process::Stdio,
-    sync::{Arc, Mutex, Once},
+    sync::{Arc, Mutex},
 };
 
 use mcp_studio_core::recording::{Direction, RecordedMessage, RecordingTransport};
@@ -15,29 +16,7 @@ use rmcp::{
     },
     RoleClient, ServiceExt,
 };
-use tokio::{
-    io::{AsyncBufReadExt, BufReader},
-    process::Command,
-};
-
-fn server_binary() -> std::path::PathBuf {
-    static BUILD: Once = Once::new();
-    BUILD.call_once(|| {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "mcp-studio-testserver"])
-            .status()
-            .expect("cargo build");
-        assert!(status.success());
-    });
-    let exe = if cfg!(windows) {
-        "mcp-studio-testserver.exe"
-    } else {
-        "mcp-studio-testserver"
-    };
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/debug")
-        .join(exe)
-}
+use tokio::io::{AsyncBufReadExt, BufReader};
 
 fn collector() -> (
     Arc<Mutex<Vec<RecordedMessage>>>,
@@ -60,7 +39,7 @@ fn methods(messages: &[RecordedMessage], direction: Direction) -> Vec<String> {
 
 #[tokio::test]
 async fn stdio_session_is_recorded() {
-    let child = TokioChildProcess::new(Command::new(server_binary()).configure(|_| {})).unwrap();
+    let child = TokioChildProcess::new(command(server_binary()).configure(|_| {})).unwrap();
     let (messages, recorder) = collector();
     let transport = RecordingTransport::<_, RoleClient>::new(child, recorder);
 
@@ -107,7 +86,7 @@ async fn stdio_session_is_recorded() {
 
 #[tokio::test]
 async fn http_session_is_recorded() {
-    let mut child = Command::new(server_binary())
+    let mut child = command(server_binary())
         .args(["--http", "0"])
         .stdout(Stdio::piped())
         .kill_on_drop(true)
@@ -148,8 +127,7 @@ async fn http_session_is_recorded() {
 #[tokio::test]
 async fn recording_does_not_change_what_the_client_sees() {
     async fn tool_names(record: bool) -> Vec<String> {
-        let child =
-            TokioChildProcess::new(Command::new(server_binary()).configure(|_| {})).unwrap();
+        let child = TokioChildProcess::new(command(server_binary()).configure(|_| {})).unwrap();
         let mut names: Vec<String> = if record {
             let (_, recorder) = collector();
             let transport = RecordingTransport::<_, RoleClient>::new(child, recorder);
