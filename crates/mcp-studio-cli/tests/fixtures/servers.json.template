@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "test": { "command": @SERVER@, "args": [@MARKER@] }
+  }
+}

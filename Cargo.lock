@@ -2797,11 +2797,15 @@ name = "mcp-studio-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clap",
+ "libc",
  "mcp-studio-core",
  "mcp-studio-llm",
  "serde_json",
+ "tempfile",
  "tokio",
+ "tokio-util",
 ]
 
 [[package]]
