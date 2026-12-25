@@ -128,5 +128,6 @@ describe("ruleTitle", () => {
     expect(ruleTitle("undeclaredOutput")).toBe("Undeclared output");
     expect(ruleTitle("contradictoryHint")).toBe("Contradictory hint");
     expect(ruleTitle("missingHint")).toBe("Missing hint");
+    expect(ruleTitle("nameCollision")).toBe("Name collision");
   });
 });

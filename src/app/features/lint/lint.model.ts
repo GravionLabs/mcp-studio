@@ -71,6 +71,7 @@ const RULE_TITLES: Record<LintRule, string> = {
   contradictoryHint: "Contradictory hint",
   missingHint: "Missing hint",
   undeclaredOutput: "Undeclared output",
+  nameCollision: "Name collision",
 };
 
 export const ruleTitle = (rule: LintRule): string => RULE_TITLES[rule];

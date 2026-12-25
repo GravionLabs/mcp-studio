@@ -99,8 +99,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   prompt definitions to a file you can commit. **Compare with baseline…** lists what differs as
   breaking, unknown or compatible, with a diff per change and the difference in tokens.
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
-  `required` fields, overlapping tools, oversized definitions, and results with structured content
-  but no declared output schema, as seen in your call history (offline, no model needed).
+  `required` fields, overlapping tools, oversized definitions, tool names another server uses too,
+  and results with structured content but no declared output schema, as seen in your call history
+  (offline, no model needed).
 - **Tool documentation**: Markdown docs per server (purpose, parameters, examples from your call
   history, error cases) to copy or save, offline.
 - **Test suites**: per server, inputs with the tool or answer a model should give, export to and
