@@ -105,6 +105,7 @@ async fn run_echo(decision: Decision) -> FlowRun {
                 StepKind::Tool {
                     server: "test".into(),
                     tool: "echo".into(),
+                    check_output: false,
                     arguments: BTreeMap::from([("message".into(), JsonValue(json!("hello")))]),
                 },
             ),

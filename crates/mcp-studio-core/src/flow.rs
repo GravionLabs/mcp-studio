@@ -54,6 +54,9 @@ pub enum StepKind {
         tool: String,
         #[serde(default)]
         arguments: BTreeMap<String, JsonValue>,
+        /// Fails the step when the result breaks the `outputSchema` of the tool.
+        #[serde(default, rename = "checkOutput")]
+        check_output: bool,
     },
     /// Branches on an expression; `then` / `else` name the steps to continue with.
     Condition {
@@ -114,6 +117,8 @@ pub enum FlowIssueCode {
     MalformedTemplate,
     /// A condition jumps to itself or to an earlier step; jumps only go forward.
     BackwardJump,
+    /// A warning: the step checks the result of a tool that declares no `outputSchema`.
+    NoOutputSchema,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -151,6 +156,8 @@ pub fn referenced_servers(flow: &Flow) -> Vec<String> {
 #[serde(rename_all = "camelCase")]
 pub struct FlowValidation {
     pub issues: Vec<FlowIssue>,
+    /// What does not keep the flow from running, but the author should know.
+    pub warnings: Vec<FlowIssue>,
     /// Servers the flow uses that are not connected, so their tools were not checked.
     pub unchecked_servers: Vec<String>,
 }
@@ -188,8 +195,36 @@ pub fn validate_available(flow: &Flow, catalog: &ToolCatalog) -> FlowValidation 
         .collect();
     FlowValidation {
         issues,
+        warnings: warnings(flow, catalog),
         unchecked_servers: unchecked,
     }
+}
+
+/// The warnings of a flow. A tool that is not in `catalog` cannot be judged, so it has none.
+pub fn warnings(flow: &Flow, catalog: &ToolCatalog) -> Vec<FlowIssue> {
+    flow.steps
+        .iter()
+        .filter_map(|step| match &step.kind {
+            StepKind::Tool {
+                server,
+                tool,
+                check_output: true,
+                ..
+            } => catalog
+                .get(server)?
+                .iter()
+                .find(|t| t.name == *tool)
+                .filter(|info| info.output_schema.is_none())
+                .map(|_| FlowIssue {
+                    step_id: Some(step.id.clone()),
+                    code: FlowIssueCode::NoOutputSchema,
+                    message: format!(
+                        "tool {tool:?} declares no outputSchema, so its result is not checked"
+                    ),
+                }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Checks a flow against the servers and tools that are available. An empty result means the flow
@@ -371,6 +406,7 @@ impl Validator<'_> {
                 server,
                 tool,
                 arguments,
+                ..
             } => {
                 if let Some(info) = self.find_tool(id, server, tool) {
                     self.arguments(id, &info, arguments);
@@ -985,6 +1021,34 @@ mod tests {
         assert_eq!(backward.len(), 2);
         assert!(backward.iter().all(|i| i.step_id.as_deref() == Some("c")));
         assert!(backward[0].message.contains("`then`") && backward[1].message.contains("`else`"));
+    }
+
+    #[test]
+    fn checking_the_output_of_a_tool_without_an_output_schema_is_a_warning() {
+        let mut f = flow(valid_flow());
+        assert_eq!(warnings(&f, &catalog()), vec![]);
+        let StepKind::Tool { check_output, .. } = &mut f.steps[1].kind else {
+            unreachable!()
+        };
+        *check_output = true;
+
+        let result = validate_available(&f, &catalog());
+        assert_eq!(result.issues, vec![]);
+        assert_eq!(result.warnings.len(), 1, "{:?}", result.warnings);
+        assert_eq!(result.warnings[0].code, FlowIssueCode::NoOutputSchema);
+        assert_eq!(
+            result.warnings[0].step_id.as_deref(),
+            Some(f.steps[1].id.as_str())
+        );
+
+        // Nothing is known about a server that is not connected.
+        assert_eq!(validate_available(&f, &ToolCatalog::new()).warnings, vec![]);
+
+        let mut declared = catalog();
+        for tool in declared.values_mut().flatten() {
+            tool.output_schema = Some(JsonValue(json!({ "type": "object" })));
+        }
+        assert_eq!(warnings(&f, &declared), vec![]);
     }
 
     #[test]

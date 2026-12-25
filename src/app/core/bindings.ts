@@ -335,7 +335,9 @@ export type FlowIssue = {
 
 export type FlowIssueCode = "unsupportedVersion" | "emptyName" | "invalidStepId" | "duplicateStepId" | "multipleInputSteps" | "missingOutputStep" | "emptyField" | "unknownServer" | "unknownTool" | "missingArgument" | "unknownArgument" | "argumentType" | "unknownInput" | "unknownStep" | "cycle" | "malformedTemplate" | 
 /**  A condition jumps to itself or to an earlier step; jumps only go forward. */
-"backwardJump";
+"backwardJump" | 
+/**  A warning: the step checks the result of a tool that declares no `outputSchema`. */
+"noOutputSchema";
 
 /**  A flow in the library. */
 export type FlowRecord = {
@@ -365,6 +367,8 @@ export type FlowRun = {
 /**  The result of checking a flow in the editor. */
 export type FlowValidation = {
 	issues: FlowIssue[],
+	/**  What does not keep the flow from running, but the author should know. */
+	warnings: FlowIssue[],
 	/**  Servers the flow uses that are not connected, so their tools were not checked. */
 	uncheckedServers: string[],
 };
@@ -936,7 +940,9 @@ export type StepKind =
 /**  Calls a model; may expose MCP tools to it (agent step). */
 { type: "llm"; model: string; prompt: string; system?: string | null; tools?: ToolRef[] } | 
 /**  Calls one MCP tool with templated arguments. */
-{ type: "tool"; server: string; tool: string; arguments?: { [key in string]: unknown } } | 
+{ type: "tool"; server: string; tool: string; arguments?: { [key in string]: unknown }; 
+/**  Fails the step when the result breaks the `outputSchema` of the tool. */
+checkOutput?: boolean } | 
 /**  Branches on an expression; `then` / `else` name the steps to continue with. */
 { type: "condition"; expression: string; then?: string | null; else?: string | null } | 
 /**  Maps or extracts values; each entry is a template. */

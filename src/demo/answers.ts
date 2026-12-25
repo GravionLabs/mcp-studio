@@ -306,7 +306,7 @@ export function createDemoBackend(): DemoBackend {
       if (a["id"] !== FLOW_ID) throw new Error(`unknown flow ${text(a, "id")}`);
       return { id: FLOW_ID, flow: FLOW, updatedAt: DEMO_NOW - 7_200_000 };
     },
-    flow_validate: () => ({ issues: [], uncheckedServers: [] }),
+    flow_validate: () => ({ issues: [], warnings: [], uncheckedServers: [] }),
     flow_to_yaml: () => FLOW_YAML,
     flow_run_list: (a) =>
       a["flowId"] === null || a["flowId"] === FLOW_ID

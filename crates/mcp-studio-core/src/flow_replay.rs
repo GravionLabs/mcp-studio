@@ -60,20 +60,20 @@ impl ReplayTools {
 
     fn recorded_tools(&self, server: &str) -> Vec<ToolInfo> {
         let recorded = self.recorded.lock().unwrap();
-        let mut names: Vec<&String> = recorded
-            .keys()
-            .filter(|(s, _)| s == server)
-            .map(|(_, tool)| tool)
+        let mut tools: Vec<(&String, Option<&JsonValue>)> = recorded
+            .iter()
+            .filter(|((s, _), _)| s == server)
+            .map(|((_, tool), calls)| (tool, calls.iter().find_map(|c| c.output_schema.as_ref())))
             .collect();
-        names.sort();
-        names
+        tools.sort_by_key(|(name, _)| *name);
+        tools
             .into_iter()
-            .map(|name| ToolInfo {
+            .map(|(name, output_schema)| ToolInfo {
                 name: name.clone(),
                 title: None,
                 description: Some("A tool of the original run (replayed from its record)".into()),
                 input_schema: JsonValue(json!({ "type": "object" })),
-                output_schema: None,
+                output_schema: output_schema.cloned(),
                 annotations: None,
             })
             .collect()
@@ -84,7 +84,13 @@ impl ReplayTools {
 impl ToolRunner for ReplayTools {
     async fn list_tools(&self, server: &str) -> Result<Vec<ToolInfo>, String> {
         if let Some(catalog) = &self.catalog {
-            if let Ok(tools) = catalog.list_tools(server).await {
+            if let Ok(mut tools) = catalog.list_tools(server).await {
+                // A tool the server no longer has is still described by the record.
+                for recorded in self.recorded_tools(server) {
+                    if !tools.iter().any(|t| t.name == recorded.name) {
+                        tools.push(recorded);
+                    }
+                }
                 return Ok(tools);
             }
         }
@@ -149,6 +155,7 @@ mod tests {
             )),
             is_error: false,
             denied: false,
+            output_schema: None,
         }
     }
 

@@ -81,6 +81,7 @@ unknown when they change.
 | `0011_server_roots`             | `servers.roots`                               |
 | `0012_server_protocol_version`  | `servers.protocol_version`                    |
 | `0013_tool_definitions`         | `tool_definitions`, `tool_definition_reads`   |
+| `0014_flow_call_output_schema`  | `flow_run_calls.output_schema`                |
 
 ## Routing clients
 

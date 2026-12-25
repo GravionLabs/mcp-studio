@@ -112,6 +112,17 @@
   color: var(--danger);
 }
 
+.warning {
+  margin: 0;
+  color: var(--warn);
+}
+
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
 .ok {
   margin: 0;
   color: var(--ok);

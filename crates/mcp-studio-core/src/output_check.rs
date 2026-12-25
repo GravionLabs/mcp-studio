@@ -58,6 +58,11 @@ pub fn check(schema: Option<&Value>, result: &CallToolResult) -> OutputCheck {
     CompiledSchema::new(schema).check(result)
 }
 
+/// Checks the `structuredContent` of a call that did not report an error against `schema`.
+pub fn check_content(schema: &Value, content: Option<&Value>) -> OutputCheck {
+    CompiledSchema::new(schema).check_content(content)
+}
+
 /// An `outputSchema` that was compiled once, to check any number of results against it.
 pub struct CompiledSchema(Result<jsonschema::Validator, String>);
 
@@ -77,15 +82,19 @@ impl CompiledSchema {
         if result.is_error == Some(true) {
             return OutputCheck::NotChecked;
         }
+        self.check_content(result.structured_content.as_ref())
+    }
+
+    fn check_content(&self, content: Option<&Value>) -> OutputCheck {
         match &self.0 {
-            Ok(validator) => violations_of(validator, result),
+            Ok(validator) => violations_of(validator, content),
             Err(message) => one_violation(message.clone()),
         }
     }
 }
 
-fn violations_of(validator: &jsonschema::Validator, result: &CallToolResult) -> OutputCheck {
-    let Some(content) = &result.structured_content else {
+fn violations_of(validator: &jsonschema::Validator, content: Option<&Value>) -> OutputCheck {
+    let Some(content) = content else {
         return one_violation(
             "the tool declares an output schema, but the result has no structuredContent".into(),
         );
