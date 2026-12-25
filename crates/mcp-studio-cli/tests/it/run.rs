@@ -15,7 +15,7 @@ use crate::support::{command, server_binary};
 /// a process of it is left.
 pub(crate) struct Servers {
     pub(crate) dir: TempDir,
-    marker: String,
+    pub(crate) marker: String,
 }
 
 impl Servers {

@@ -181,6 +181,8 @@ struct Task {
     before: Option<Baseline>,
     write: bool,
     allow_tools: bool,
+    /// What the program knows to be secret.
+    redactor: Redactor,
 }
 
 /// Connects the server, and compares it or reads its new baseline.
@@ -228,7 +230,8 @@ async fn examine(
     let before = task.before.ok_or("there is no baseline to compare with")?;
     let calls = if task.allow_tools {
         runner
-            .compare_each(&before)
+            // Masked as `--write` masks what it stores.
+            .compare_each(&before, |response| masked(response, &task.redactor))
             .await
             .map_err(|e| e.to_string())?
     } else {
@@ -294,6 +297,7 @@ async fn run(args: CompareArgs, secrets: Arc<dyn SecretStore>) -> Result<bool, S
         before,
         write: args.write,
         allow_tools: args.allow_tools,
+        redactor: redactor.clone(),
     };
     let work = {
         let (sessions, descendants, cancel) =

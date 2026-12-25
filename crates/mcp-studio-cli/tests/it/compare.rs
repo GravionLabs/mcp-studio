@@ -333,6 +333,8 @@ fn a_model_key_a_server_answers_with_is_neither_written_nor_printed() {
     assert!(output.status.success(), "{:?}", parts(&output));
     let response = read(&servers)["calls"][0]["response"].to_string();
     assert!(!response.contains(KEY), "{response}");
+    let output = compare_with(&servers, &["--allow-tools"], &env);
+    assert!(output.status.success(), "{:?}", parts(&output));
 
     edit(&servers, |b| {
         b["calls"][0]["response"]["content"][0]["text"] = json!("something else");
@@ -343,6 +345,34 @@ fn a_model_key_a_server_answers_with_is_neither_written_nor_printed() {
         assert_eq!(code, Some(1), "{stdout}{stderr}");
         assert!(!stdout.contains(KEY) && !stderr.contains(KEY), "{stdout}");
     }
+}
+
+/// A shell passes the requests on to the reference server and ends it at the first tool call.
+#[cfg(unix)]
+#[test]
+fn a_server_that_dies_during_a_call_exits_2() {
+    let servers = written();
+    edit(&servers, |b| b["calls"] = json!([echo_call("hello")]));
+    std::fs::write(
+        servers.file(),
+        json!({ "mcpServers": { "test": {
+            "command": "sh",
+            "args": [
+                "-c",
+                "while IFS= read -r line; do case $line in *tools/call*) exit;; esac; \
+                 printf '%s\\n' \"$line\"; done | \"$0\" \"$1\"",
+                server_binary(), servers.marker
+            ]
+        } } })
+        .to_string(),
+    )
+    .unwrap();
+
+    let (code, stdout, stderr) = compare(&servers, &["--allow-tools"]);
+
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert_eq!(stdout, "");
+    servers.assert_no_server_left();
 }
 
 /// The server is started by a shell which leaves a process of its own behind.

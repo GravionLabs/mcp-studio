@@ -208,16 +208,27 @@ impl CallRunner<'_> {
     }
 
     /// Runs every call of `before`. For each it returns the tool and what differs from the stored
-    /// response, in the order of the calls.
-    pub async fn compare_each(&self, before: &Baseline) -> DbResult<Vec<(String, Vec<Change>)>> {
+    /// response, in the order of the calls. `mask` hides what the caller knows to be secret and
+    /// this crate does not; the stored and the new response both pass through it, so that a masked
+    /// value is not reported as changed.
+    pub async fn compare_each(
+        &self,
+        before: &Baseline,
+        mask: impl Fn(&Value) -> Value,
+    ) -> DbResult<Vec<(String, Vec<Change>)>> {
         self.check_variables(&before.calls).await?;
         let mut results = vec![];
         for call in &before.calls {
+            let mut stored = call.clone();
+            stored.response.0 = mask(&call.response.0);
+            let mut answer = self.answer(call).await?;
+            answer.response = mask(&answer.response);
             let mut changes = vec![];
-            self.run_and_compare(call, &before.ignore, &mut changes)
-                .await?;
+            compare_call(&stored, &answer, &before.ignore, &mut changes);
             results.push((call.tool.clone(), changes));
         }
+        // As in `record`: a lost connection is not a failing tool.
+        self.sessions.peer(self.server_id)?;
         Ok(results)
     }
 
@@ -265,16 +276,21 @@ impl CallRunner<'_> {
         ignore_in_all: &[String],
         changes: &mut Vec<Change>,
     ) -> DbResult<()> {
-        let answer = self.run(call).await?.unwrap_or_else(|| Answer {
+        let answer = self.answer(call).await?;
+        compare_call(call, &answer, ignore_in_all, changes);
+        Ok(())
+    }
+
+    /// One call; taking longer than the timeout is a failure too.
+    async fn answer(&self, call: &BaselineCall) -> DbResult<Answer> {
+        Ok(self.run(call).await?.unwrap_or_else(|| Answer {
             failed: true,
             response: Value::Null,
             error: Some(format!(
                 "no answer within {} seconds",
                 self.timeout.as_secs()
             )),
-        });
-        compare_call(call, &answer, ignore_in_all, changes);
-        Ok(())
+        }))
     }
 
     /// A variable the environment lacks, or a secret missing from the keyring, is a mistake of
