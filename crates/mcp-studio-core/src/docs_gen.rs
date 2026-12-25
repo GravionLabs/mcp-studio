@@ -106,10 +106,20 @@ fn definition_cell(text: &str) -> String {
     cell(&as_text(text))
 }
 
+/// Definition text as code in a table cell. A backslash before a `|` would let it end the cell inside
+/// the code span, so text with a backslash is escaped instead.
+fn code_cell(text: &str) -> String {
+    if text.contains('\\') {
+        definition_cell(text)
+    } else {
+        inline_code(&cell(text))
+    }
+}
+
 /// A type in a table cell. One such as `array<string>` is written as code, so that it stays readable.
 fn kind_cell(kind: &str) -> String {
-    if kind.contains('<') && !kind.contains('\\') {
-        inline_code(&cell(kind))
+    if kind.contains('<') {
+        code_cell(kind)
     } else {
         definition_cell(kind)
     }
@@ -403,7 +413,7 @@ pub fn render_docs(input: &DocsInput) -> String {
             for row in rows {
                 out.push_str(&format!(
                     "| {} | {} | {} | {} |\n",
-                    inline_code(&cell(&row.name)),
+                    code_cell(&row.name),
                     kind_cell(&row.kind),
                     if row.required { "yes" } else { "no" },
                     definition_cell(&row.description),
@@ -882,6 +892,7 @@ mod tests {
             json!({ "type": "object", "properties": {
                 "a`<i>": { "type": "<u>", "description": "<a href=y> | `<s>`" },
                 "b": { "type": "\\|<u>" },
+                "\\|<img src=x>": { "type": "string" },
             } }),
         );
         t.title = Some("<h1>title</h1>".into());
@@ -897,6 +908,8 @@ mod tests {
         // A type is code, or escaped where a backslash could end the code span.
         assert!(md.contains("| `<u>` |"), "{md}");
         assert!(md.contains("| \\\\|&lt;u> |"), "{md}");
+        // So is a parameter name.
+        assert!(md.contains("| \\\\|&lt;img src=x> | string |"), "{md}");
     }
 
     #[test]
