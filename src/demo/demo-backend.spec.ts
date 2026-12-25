@@ -125,6 +125,10 @@ describe("demo backend", () => {
     expect((await ipc.messagesQuery({ errorsOnly: true })).map((m) => m.id)).toEqual([9]);
     expect((await ipc.messagesQuery({ limit: 2 })).map((m) => m.id)).toEqual([8, 9]);
     expect(await ipc.messagesQuery({ serverId: "nobody" })).toEqual([]);
+    const own = await ipc.messagesQuery({ sessionId: SESSION });
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((m) => m.sessionId === SESSION)).toBe(true);
+    expect(await ipc.messagesQuery({ sessionId: "nothing" })).toEqual([]);
     expect((await ipc.spansQuery({ rootsOnly: true })).map((s) => s.name)).toEqual(["Weather"]);
     expect(await ipc.spansQuery({ serverId: "nobody" })).toEqual([]);
     expect((await ipc.historyList({ search: "ZURICH" })).map((h) => h.id)).toEqual([1]);

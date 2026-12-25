@@ -3095,7 +3095,10 @@ mod tests {
         let original = stored(&f.db, "sess").await;
         assert_eq!(original.len(), 3);
         assert_eq!(stored(&other, &imported.id).await, original);
-        assert_eq!(sessions(&other, None).await.unwrap(), [imported.clone()]);
+        assert_eq!(
+            sessions(&other, None).await.unwrap(),
+            std::slice::from_ref(&imported)
+        );
         assert_eq!(
             imported,
             SessionSummary {

@@ -66,6 +66,7 @@ function priced(tokens: number, model: unknown): Cost | null {
 
 function queryMessages(filter: Partial<MessageFilter>) {
   const state = {
+    sessionId: filter.sessionId ?? "",
     serverId: filter.serverId ?? "",
     method: filter.method ?? "",
     direction: filter.direction ?? ("" as const),

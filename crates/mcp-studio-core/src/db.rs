@@ -164,7 +164,10 @@ mod tests {
     async fn the_migration_for_imported_sessions_keeps_every_row() {
         let pool = filled_before_imports().await;
         let before = contents(&pool).await;
-        assert_eq!(before.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 3, 2]);
+        assert_eq!(
+            before.iter().map(Vec::len).collect::<Vec<_>>(),
+            [2, 2, 3, 2]
+        );
 
         let db = Db::migrate(pool).await.unwrap();
 

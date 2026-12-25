@@ -92,8 +92,8 @@ pub(crate) fn describe(payload: &Value) -> (Option<String>, Option<String>, bool
         .get("method")
         .and_then(|m| m.as_str())
         .map(str::to_owned);
-    let is_error = payload.get("error").is_some()
-        || payload["result"]["isError"].as_bool().unwrap_or(false);
+    let is_error =
+        payload.get("error").is_some() || payload["result"]["isError"].as_bool().unwrap_or(false);
     (jsonrpc_id, method, is_error)
 }
 
