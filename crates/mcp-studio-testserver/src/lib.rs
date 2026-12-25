@@ -1,4 +1,5 @@
-//! A tiny deterministic MCP server for tests: `echo`, `add`, `sleep` and `fail` tools, and tools that
+//! A tiny deterministic MCP server for tests: `echo`, `add`, `sleep` and `fail` tools, `measure` and
+//! `measure_wrong` with an `outputSchema` (one keeps it, one breaks it), and tools that
 //! ask the client for something: `sample` (sampling), `elicit` (elicitation) and `roots` (roots).
 //! Those three ask with a request to the client, or, from protocol 2026-07-28 on, with an
 //! `InputRequiredResult` that the client answers by calling the tool again.
@@ -14,7 +15,11 @@ use std::{
 };
 
 use rmcp::{
-    handler::server::{router::tool::ToolRouter, tool::InputResponses, wrapper::Parameters},
+    handler::server::{
+        router::tool::ToolRouter,
+        tool::{schema_for_type, InputResponses},
+        wrapper::Parameters,
+    },
     model::{
         CallToolResponse, CallToolResult, CompleteRequestParams, CompleteResult, CompletionInfo,
         ContentBlock, CreateMessageRequest, CreateMessageRequestParams, CreateMessageResult,
@@ -38,6 +43,14 @@ use serde::{de::DeserializeOwned, Deserialize};
 pub struct EchoRequest {
     #[schemars(description = "Text to echo back")]
     pub message: String,
+}
+
+/// What `measure` and `measure_wrong` promise to return.
+#[derive(Debug, schemars::JsonSchema)]
+#[allow(dead_code)]
+pub struct Measurement {
+    pub value: i64,
+    pub unit: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -157,6 +170,22 @@ impl TestServer {
     #[tool(description = "Add two integers")]
     fn add(&self, Parameters(AddRequest { a, b }): Parameters<AddRequest>) -> String {
         (a + b).to_string()
+    }
+
+    #[tool(
+        description = "Return a measurement that matches the output schema",
+        output_schema = schema_for_type::<Measurement>()
+    )]
+    fn measure(&self) -> CallToolResult {
+        CallToolResult::structured(serde_json::json!({"value": 21, "unit": "C"}))
+    }
+
+    #[tool(
+        description = "Return a measurement that breaks the output schema",
+        output_schema = schema_for_type::<Measurement>()
+    )]
+    fn measure_wrong(&self) -> CallToolResult {
+        CallToolResult::structured(serde_json::json!({"value": "warm"}))
     }
 
     #[tool(description = "Wait for the given number of milliseconds, then answer \"done\"")]
