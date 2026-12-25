@@ -34,7 +34,7 @@ use crate::{
     },
     explorer::{
         CompletionTarget, Completions, PromptArgumentInfo, PromptInfo, ResourceInfo,
-        ResourceTemplateInfo, ServerDetails, ToolInfo,
+        ResourceTemplateInfo, ServerDetails, ToolInfo, ToolUi,
     },
     flow::{Flow, FlowIssue, FlowIssueCode, FlowValidation, InputDecl, Step, StepKind, ToolRef},
     flow_gen::GeneratedFlow,
@@ -106,6 +106,7 @@ pub fn ipc_types() -> Types {
         .register::<ClientAnswer>()
         .register::<SamplingSuggestion>()
         .register::<ToolInfo>()
+        .register::<ToolUi>()
         .register::<ResourceInfo>()
         .register::<ResourceTemplateInfo>()
         .register::<PromptArgumentInfo>()

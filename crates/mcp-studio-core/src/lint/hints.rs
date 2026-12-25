@@ -67,6 +67,7 @@ mod tests {
             input_schema: JsonValue(json!({ "type": "object" })),
             output_schema: None,
             annotations: annotations.map(JsonValue),
+            ui: None,
         }
     }
 

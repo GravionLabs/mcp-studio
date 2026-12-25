@@ -25,7 +25,9 @@ use specta::Type;
 
 use crate::{
     db::{DbError, DbResult},
-    explorer::{self, PromptInfo, ResourceInfo, ResourceTemplateInfo, ServerDetails, ToolInfo},
+    explorer::{
+        self, PromptInfo, ResourceInfo, ResourceTemplateInfo, ServerDetails, ToolInfo, ToolUi,
+    },
     metering::context_cost,
     model::JsonValue,
     tokens::TokenSource,
@@ -71,7 +73,7 @@ struct FileContent<'a> {
     version: u32,
     server: &'a BaselineServer,
     protocol_version: &'a str,
-    tools: &'a [ToolInfo],
+    tools: Vec<FileTool<'a>>,
     resources: &'a [ResourceInfo],
     resource_templates: &'a [ResourceTemplateInfo],
     prompts: &'a [PromptInfo],
@@ -79,6 +81,44 @@ struct FileContent<'a> {
     calls: &'a [BaselineCall],
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     ignore: &'a [String],
+}
+
+/// A [`ToolInfo`] as it is written to the file: a tool without a UI has no `ui`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileTool<'a> {
+    name: &'a str,
+    title: &'a Option<String>,
+    description: &'a Option<String>,
+    input_schema: &'a JsonValue,
+    output_schema: &'a Option<JsonValue>,
+    annotations: &'a Option<JsonValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ui: &'a Option<ToolUi>,
+}
+
+impl<'a> From<&'a ToolInfo> for FileTool<'a> {
+    fn from(tool: &'a ToolInfo) -> Self {
+        // Destructured, so that a new field cannot be forgotten here.
+        let ToolInfo {
+            name,
+            title,
+            description,
+            input_schema,
+            output_schema,
+            annotations,
+            ui,
+        } = tool;
+        Self {
+            name,
+            title,
+            description,
+            input_schema,
+            output_schema,
+            annotations,
+            ui,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -267,7 +307,7 @@ impl Baseline {
             version: *version,
             server,
             protocol_version,
-            tools,
+            tools: tools.iter().map(FileTool::from).collect(),
             resources,
             resource_templates,
             prompts,
@@ -961,6 +1001,7 @@ mod tests {
             input_schema: JsonValue(input),
             output_schema: None,
             annotations: None,
+            ui: None,
         }
     }
 
@@ -1142,6 +1183,25 @@ mod tests {
         let error = baseline(vec![]).write(&path).unwrap_err().to_string();
         assert!(error.contains("cannot write the baseline"), "{error}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn only_a_tool_with_a_ui_has_it_in_the_file() {
+        let plain = tool("a", json!({"type": "object"}));
+        let text = baseline(vec![plain.clone()]).to_file_text().unwrap();
+        // The tool as it was written before there was `ui`.
+        assert!(text.contains("\"annotations\": null\n    }"), "{text}");
+        assert!(!text.contains("\"ui\""), "{text}");
+
+        let mut with_ui = plain;
+        with_ui.ui = ToolUi::from_meta(
+            json!({"ui": {"resourceUri": "ui://a"}})
+                .as_object()
+                .unwrap(),
+        );
+        let written = baseline(vec![with_ui.clone()]);
+        let read = Baseline::parse(&written.to_file_text().unwrap()).unwrap();
+        assert_eq!(read.tools[0].ui, with_ui.ui);
     }
 
     #[test]

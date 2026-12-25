@@ -949,6 +949,7 @@ mod tests {
             input_schema: JsonValue(json!({})),
             output_schema: None,
             annotations: annotations.map(JsonValue),
+            ui: None,
         };
         let tools = [
             tool("reads", Some(json!({"readOnlyHint": true}))),
