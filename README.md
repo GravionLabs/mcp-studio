@@ -90,6 +90,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   waterfall with duration, estimated tokens, and errors per span. Optionally export spans to an
   OpenTelemetry collector (off by default; only names, timing, status, and token estimates leave
   the app).
+- **Changed definitions**: MCP Studio remembers the tool definitions of each server. When a server
+  later lists other ones, it shows **Definitions changed** with the differences per tool until you
+  choose **Seen**.
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
   `required` fields, overlapping tools, oversized definitions, and results with structured content
   but no declared output schema, as seen in your call history (offline, no model needed).

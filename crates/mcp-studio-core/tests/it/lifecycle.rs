@@ -214,9 +214,11 @@ async fn connect(h: &Harness, server: ServerInput) -> Recorded {
     }
 }
 
+/// What connecting sent. The read of the tool definitions runs beside it and is left out.
 async fn sent(h: &Harness) -> Vec<String> {
     sqlx::query_scalar(
-        "SELECT method FROM messages WHERE direction = 'out' AND method IS NOT NULL ORDER BY rowid",
+        "SELECT method FROM messages WHERE direction = 'out' AND method IS NOT NULL \
+         AND method <> 'tools/list' ORDER BY rowid",
     )
     .fetch_all(h.db.pool())
     .await

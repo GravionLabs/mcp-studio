@@ -60,6 +60,34 @@ dd {
   word-break: break-all;
 }
 
+.definitions {
+  margin-top: 12px;
+  padding: 0 12px 8px;
+  border: 1px solid var(--warn);
+  border-radius: var(--radius);
+  max-height: 50vh;
+  overflow: auto;
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+
+  th,
+  td {
+    text-align: left;
+    vertical-align: top;
+    padding: 2px 6px;
+    border-top: 1px solid var(--border);
+    word-break: break-word;
+  }
+
+  .text {
+    white-space: pre-wrap;
+  }
+}
+
 .missing {
   padding: 20px;
 }

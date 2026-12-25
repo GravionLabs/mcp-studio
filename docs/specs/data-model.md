@@ -5,18 +5,20 @@ versioned migrations. Secrets are stored only as keyring references.
 
 ## Tables
 
-| Table          | Key fields                                                                                                                                                                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `servers`      | id, name, transport (`stdio` \| `http`), command, args (JSON), env (JSON, secrets as `keyring:` references), cwd, url, headers (JSON), tags, roots (JSON, folders offered to the server), protocol_version (`NULL` = automatic), created_at, updated_at |
-| `environments` | id, name, variables (JSON) — for `{{var}}` placeholders in args, headers, and tool arguments                                                                                                                                                            |
-| `collections`  | id, parent_id, name, sort_order — a folder tree                                                                                                                                                                                                         |
-| `requests`     | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                                                                |
-| `history`      | id, server_id, method, target, arguments (JSON, as entered), is_error, cancelled, duration_ms, result (JSON, secrets masked; large results replaced by a marker), error, ts                                                                             |
-| `sessions`     | id, server_id, origin (`studio` \| `proxy`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON)                                                                                                                            |
-| `messages`     | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts                                                                                               |
-| `spans`        | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                 |
-| `flows`        | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                             |
-| `prices`       | model, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, currency                                                                                                                                                             |
+| Table                   | Key fields                                                                                                                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `servers`               | id, name, transport (`stdio` \| `http`), command, args (JSON), env (JSON, secrets as `keyring:` references), cwd, url, headers (JSON), tags, roots (JSON, folders offered to the server), protocol_version (`NULL` = automatic), created_at, updated_at |
+| `tool_definitions`      | server_id, name, definition (JSON with sorted keys, secrets masked), sha256 — per tool what the user has seen last                                                                                                                                      |
+| `tool_definition_reads` | server_id, latest (JSON, what the last read found), pending (JSON, tool name to definition or `null`, not seen yet)                                                                                                                                     |
+| `environments`          | id, name, variables (JSON) — for `{{var}}` placeholders in args, headers, and tool arguments                                                                                                                                                            |
+| `collections`           | id, parent_id, name, sort_order — a folder tree                                                                                                                                                                                                         |
+| `requests`              | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                                                                |
+| `history`               | id, server_id, method, target, arguments (JSON, as entered), is_error, cancelled, duration_ms, result (JSON, secrets masked; large results replaced by a marker), error, ts                                                                             |
+| `sessions`              | id, server_id, origin (`studio` \| `proxy`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON)                                                                                                                            |
+| `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts                                                                                               |
+| `spans`                 | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                 |
+| `flows`                 | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                             |
+| `prices`                | model, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, currency                                                                                                                                                             |
 
 ## Rules
 
@@ -65,6 +67,7 @@ unknown when they change.
 | `0010_client_routes`            | `client_routes`                               |
 | `0011_server_roots`             | `servers.roots`                               |
 | `0012_server_protocol_version`  | `servers.protocol_version`                    |
+| `0013_tool_definitions`         | `tool_definitions`, `tool_definition_reads`   |
 
 ## Routing clients
 
