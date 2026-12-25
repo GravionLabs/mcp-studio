@@ -2,7 +2,8 @@
 //! comparison of two baselines.
 //!
 //! The file is made to be committed: it is sorted, pretty printed, and holds no time and no path,
-//! so an unchanged server gives the same bytes again.
+//! so an unchanged server gives the same bytes again. A file with calls also holds their responses,
+//! which can differ from run to run.
 //!
 //! A change is judged by the set of values a schema accepts. The client writes the arguments, so for
 //! an input schema a smaller set breaks it. The client reads the result, so for an output schema a
