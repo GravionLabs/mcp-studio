@@ -25,6 +25,7 @@ import {
   tokenSourceHint,
 } from "./inspector.model";
 import { InspectorStore } from "./inspector.store";
+import { SessionExport } from "./session-export";
 import { callCost, formatCost, messageCost } from "../prices/prices.model";
 import { PricesStore } from "../prices/prices.store";
 
@@ -43,7 +44,7 @@ const METHODS = [
 /** Right column: every JSON-RPC message of every session, live. */
 @Component({
   selector: "app-inspector-panel",
-  imports: [VirtualList, JsonView, JsonDiffView, RouterLink],
+  imports: [VirtualList, JsonView, JsonDiffView, RouterLink, SessionExport],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./inspector-panel.html",
   styleUrl: "./inspector-panel.css",
@@ -62,6 +63,11 @@ export class InspectorPanel implements OnInit {
   protected readonly usage = signal<SessionUsage | null>(null);
   protected readonly follow = signal(true);
   protected readonly compareOpen = signal(false);
+  protected readonly exportOpen = signal(false);
+  /** The server the export dialog starts with: the filtered one, else the selected message's. */
+  protected readonly exportServerId = computed(
+    () => this.store.filter().serverId || (this.store.selected()?.serverId ?? ""),
+  );
   protected readonly ignoreId = signal(true);
   protected readonly compared = computed(() => {
     const pair = this.store.comparison();

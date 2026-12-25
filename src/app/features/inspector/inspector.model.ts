@@ -1,4 +1,4 @@
-import type { MessageRecord } from "../../core/bindings";
+import type { MaskedCounts, MessageRecord, SessionSummary } from "../../core/bindings";
 
 export interface MessageFilterState {
   serverId: string;
@@ -106,4 +106,37 @@ export function prettyPayload(payload: string): string {
   } catch {
     return payload;
   }
+}
+
+/** One session in the export dialog. */
+export function sessionLabel(session: SessionSummary): string {
+  const start = new Date(session.startedAt).toLocaleString();
+  const end =
+    session.endedAt === null ? "still open" : new Date(session.endedAt).toLocaleTimeString();
+  const count = `${session.messages} ${session.messages === 1 ? "message" : "messages"}`;
+  const origin = session.origin === "proxy" ? "through the proxy" : "from the app";
+  return `${start} – ${end} · ${origin} · ${count}`;
+}
+
+/** What was masked, one line per kind that occurred. */
+export function maskedLines(masked: MaskedCounts): string[] {
+  const kinds: [number, string, string][] = [
+    [masked.secrets, "value of a server secret", "values of server secrets"],
+    [
+      masked.headers,
+      "Authorization, Cookie or API key header",
+      "Authorization, Cookie or API key headers",
+    ],
+    [masked.bearerTokens, "bearer token", "bearer tokens"],
+    [masked.namedValues, "value under a secret name", "values under secret names"],
+  ];
+  return kinds
+    .filter(([count]) => count > 0)
+    .map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
+}
+
+/** The proposed name of the file of a session, without the extension. */
+export function sessionFileTitle(serverName: string, session: SessionSummary): string {
+  const day = new Date(session.startedAt).toISOString().slice(0, 10);
+  return `${serverName} session ${day}`;
 }

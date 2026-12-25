@@ -38,6 +38,7 @@ use mcp_studio_core::{
     registry::{ServerDefinition, ServerInput},
     secrets::{self, references_in},
     session::{SessionState, ToolCallRequest, ToolCallResult},
+    session_file::{self, MaskedCounts, SessionExportPreview, SessionSummary},
     storage::{self, StorageInfo},
     test_suites::{TestSuite, TestSuiteInput},
     tokens::{self, CountingStatus},
@@ -1071,6 +1072,41 @@ pub async fn messages_query(
     filter: MessageFilter,
 ) -> CommandResult<Vec<MessageRecord>> {
     Ok(query_messages(&state.db, &filter).await?)
+}
+
+#[tauri::command]
+pub async fn session_list(
+    state: State<'_, AppState>,
+    server_id: String,
+) -> CommandResult<Vec<SessionSummary>> {
+    Ok(session_file::sessions(&state.db, &server_id).await?)
+}
+
+/// What exporting a session would mask. Writes nothing.
+#[tauri::command]
+pub async fn session_export_preview(
+    state: State<'_, AppState>,
+    session_id: String,
+) -> CommandResult<SessionExportPreview> {
+    Ok(session_file::preview(&state.db, state.secrets.as_ref(), &session_id).await?)
+}
+
+/// Writes one session as a file with secrets masked, up to the message the preview ended with.
+#[tauri::command]
+pub async fn session_export(
+    state: State<'_, AppState>,
+    session_id: String,
+    last_message_id: i64,
+    path: String,
+) -> CommandResult<MaskedCounts> {
+    Ok(session_file::export(
+        &state.db,
+        state.secrets.as_ref(),
+        &session_id,
+        Some(last_message_id),
+        std::path::Path::new(&path),
+    )
+    .await?)
 }
 
 #[tauri::command]

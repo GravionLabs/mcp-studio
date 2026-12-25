@@ -1,0 +1,78 @@
+<div class="backdrop" (click)="close()" role="presentation">
+  <div
+    #dialog
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Export session"
+    (click)="$event.stopPropagation()"
+    (keydown.escape)="close()"
+    tabindex="-1"
+  >
+    <h3>Export session</h3>
+    <label
+      >Server
+      <select aria-label="Server of the session" (change)="chooseServer(value($event))">
+        @for (server of servers.servers(); track server.id) {
+          <option [value]="server.id" [selected]="serverId() === server.id">
+            {{ server.name }}
+          </option>
+        }
+      </select>
+    </label>
+
+    @if (sessions(); as list) {
+      <div class="sessions">
+        @for (session of list; track session.id) {
+          <label class="session">
+            <input
+              type="radio"
+              name="session"
+              [value]="session.id"
+              [checked]="sessionId() === session.id"
+              (change)="chooseSession(session.id)"
+            />
+            {{ label(session) }}
+          </label>
+        } @empty {
+          <p class="muted">No session of this server is recorded.</p>
+        }
+      </div>
+    }
+
+    @if (problem()) {
+      <p class="problem" role="alert">{{ problem() }}</p>
+    }
+    @if (preview(); as p) {
+      <div class="summary" aria-live="polite">
+        @if (masked().length) {
+          <p>Masked in the file:</p>
+          <ul>
+            @for (line of masked(); track line) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        } @else {
+          <p>No secret was found to mask.</p>
+        }
+        @if (p.open) {
+          <p>
+            This session is still open. The file holds the messages stored so far and is marked as
+            open.
+          </p>
+        }
+      </div>
+    }
+    <p class="muted">
+      Message contents can be confidential. Only known kinds of secrets are masked, so read the file
+      before you pass it on.
+    </p>
+
+    <div class="actions">
+      <button type="button" (click)="close()">Cancel</button>
+      <button type="button" class="primary" [disabled]="!preview() || saving()" (click)="save()">
+        Save file…
+      </button>
+    </div>
+  </div>
+</div>
