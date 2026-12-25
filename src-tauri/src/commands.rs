@@ -40,7 +40,7 @@ use mcp_studio_core::{
     registry::{ServerDefinition, ServerInput},
     secrets::{self, references_in},
     session::{SessionState, ToolCallRequest, ToolCallResult},
-    session_file::{self, MaskedCounts, SessionExportPreview, SessionSummary},
+    session_file::{self, MaskedCounts, MaskingRules, SessionExportPreview, SessionSummary},
     storage::{self, StorageInfo},
     test_suites::{TestSuite, TestSuiteInput},
     tokens::{self, CountingStatus},
@@ -1093,22 +1093,31 @@ pub async fn session_list(
     Ok(session_file::sessions(&state.db, &server_id).await?)
 }
 
+/// The patterns and paths of the last export.
+#[tauri::command]
+pub async fn session_export_rules(state: State<'_, AppState>) -> CommandResult<MaskingRules> {
+    Ok(session_file::remembered_rules(&state.db).await?)
+}
+
 /// What exporting a session would mask. Writes nothing.
 #[tauri::command]
 pub async fn session_export_preview(
     state: State<'_, AppState>,
     session_id: String,
+    rules: MaskingRules,
 ) -> CommandResult<SessionExportPreview> {
-    Ok(session_file::preview(&state.db, state.secrets.as_ref(), &session_id).await?)
+    Ok(session_file::preview(&state.db, state.secrets.as_ref(), &session_id, &rules).await?)
 }
 
-/// Writes one session as a file with secrets masked, up to the message the preview ended with.
+/// Writes one session as a file with secrets and the matches of `rules` masked, up to the message
+/// the preview ended with.
 #[tauri::command]
 pub async fn session_export(
     state: State<'_, AppState>,
     session_id: String,
     last_message_id: i64,
     path: String,
+    rules: MaskingRules,
 ) -> CommandResult<MaskedCounts> {
     Ok(session_file::export(
         &state.db,
@@ -1116,6 +1125,7 @@ pub async fn session_export(
         &session_id,
         Some(last_message_id),
         std::path::Path::new(&path),
+        &rules,
     )
     .await?)
 }

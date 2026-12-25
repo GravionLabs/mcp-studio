@@ -5,9 +5,13 @@
 //!
 //! Masking works on the parsed messages. In the text they hold, a secret of the server is also found
 //! where it is escaped as in JSON, once or more. See [`MaskedCounts`] for what is masked.
+//!
+//! The user adds own [`MaskingRules`] for arguments and results. They are applied after the masking
+//! of secrets, which has no switch, so they can only mask more.
 
 use std::{borrow::Cow, collections::BTreeMap, io::Write, path::Path};
 
+use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use specta::Type;
@@ -19,6 +23,7 @@ use crate::{
     placeholders::{placeholders_in, resolve_str},
     registry::{Registry, ServerDefinition},
     secrets::{reference_name, Redactor, SecretStore, MASK},
+    settings::Settings,
 };
 
 const FORMAT: &str = "mcp-studio-session";
@@ -27,6 +32,13 @@ const VERSION: u32 = 1;
 const CLIENT_INFO_META: &str = "io.modelcontextprotocol/clientInfo";
 const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// The setting that remembers the [`MaskingRules`] of the last export.
+const RULES_SETTING: &str = "session_export_masking";
+/// How large a compiled pattern may become.
+const PATTERN_SIZE_LIMIT: usize = 1 << 20;
+/// How much of the masked message a preview shows.
+const SAMPLE_CHARS: usize = 4000;
 
 /// Stands for [`MASK`] while the running text around an already masked value is searched, so that
 /// the value is not counted twice.
@@ -61,6 +73,27 @@ pub struct MaskedCounts {
     pub named_values: u32,
 }
 
+/// What the user wants masked besides the secrets. An empty entry is no rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MaskingRules {
+    /// Regular expressions of the crate `regex`; what they match is masked.
+    pub patterns: Vec<String>,
+    /// JSON pointers into the arguments of a request or the result of a response, with `*` for
+    /// every key or index of one level.
+    pub paths: Vec<String>,
+}
+
+/// What one pattern or path of [`MaskingRules`] does.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RuleCheck {
+    /// The places of the file it masks.
+    pub hits: u32,
+    /// Why it cannot be used.
+    pub error: Option<String>,
+}
+
 /// What an export would write.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -73,6 +106,13 @@ pub struct SessionExportPreview {
     pub last_message_id: i64,
     /// The session is still being recorded.
     pub open: bool,
+    /// One per pattern of the rules, in their order.
+    pub patterns: Vec<RuleCheck>,
+    /// One per path of the rules, in their order.
+    pub paths: Vec<RuleCheck>,
+    /// One message as it would be written, masked, and cut off when long: the first one a rule
+    /// hits, else the first with arguments or a result.
+    pub sample: Option<String>,
 }
 
 /// The sessions of a server, newest first.
@@ -99,33 +139,67 @@ pub async fn sessions(db: &Db, server_id: &str) -> DbResult<Vec<SessionSummary>>
         .collect())
 }
 
-/// What [`export`] would mask in the session as it is stored now. Writes nothing.
+/// The rules of the last export; none before the first.
+pub async fn remembered_rules(db: &Db) -> DbResult<MaskingRules> {
+    let stored = Settings::new(db.clone()).get(RULES_SETTING).await?;
+    stored.map_or_else(
+        || Ok(MaskingRules::default()),
+        |text| serde_json::from_str(&text).map_err(|e| DbError::Invalid(e.to_string())),
+    )
+}
+
+async fn remember_rules(db: &Db, rules: &MaskingRules) -> DbResult<()> {
+    let filled = |entries: &[String]| -> Vec<String> {
+        entries.iter().filter(|e| !e.is_empty()).cloned().collect()
+    };
+    let rules = MaskingRules {
+        patterns: filled(&rules.patterns),
+        paths: filled(&rules.paths),
+    };
+    let text = serde_json::to_string(&rules).map_err(|e| DbError::Invalid(e.to_string()))?;
+    Settings::new(db.clone()).set(RULES_SETTING, &text).await
+}
+
+/// What [`export`] would mask in the session as it is stored now. Writes nothing. A rule that cannot
+/// be used says why, and the others are applied.
 pub async fn preview(
     db: &Db,
     secrets: &dyn SecretStore,
     session_id: &str,
+    rules: &MaskingRules,
 ) -> DbResult<SessionExportPreview> {
-    let document = document(db, secrets, session_id, None).await?;
+    let mut own = OwnRules::new(rules);
+    let document = document(db, secrets, session_id, None, &mut own).await?;
     Ok(SessionExportPreview {
         masked: document.masked,
         messages: document.messages,
         last_message_id: document.last_message_id,
         open: document.open,
+        patterns: own.pattern_checks,
+        paths: own.path_checks,
+        sample: document.sample,
     })
 }
 
-/// Writes the session to `path`, completely or not at all. `last_message_id` limits the file to
-/// the messages a [`preview`] counted.
+/// Writes the session to `path`, completely or not at all, and remembers `rules` for the next export.
+/// A rule that cannot be used stops it. `last_message_id` limits the file to the messages a
+/// [`preview`] counted.
 pub async fn export(
     db: &Db,
     secrets: &dyn SecretStore,
     session_id: &str,
     last_message_id: Option<i64>,
     path: &Path,
+    rules: &MaskingRules,
 ) -> DbResult<MaskedCounts> {
-    let document = document(db, secrets, session_id, last_message_id).await?;
+    let mut own = OwnRules::new(rules);
+    if let Some(error) = own.first_error() {
+        return Err(DbError::Invalid(format!("nothing exported: {error}")));
+    }
+    let document = document(db, secrets, session_id, last_message_id, &mut own).await?;
     let text = serde_json::to_string_pretty(&document.value)
         .map_err(|e| DbError::Invalid(e.to_string()))?;
+    remember_rules(db, rules).await?;
     write_atomically(path, &text)
         .map_err(|e| DbError::Invalid(format!("could not write {}: {e}", path.display())))?;
     Ok(document.masked)
@@ -156,6 +230,7 @@ struct Document {
     messages: i64,
     last_message_id: i64,
     open: bool,
+    sample: Option<String>,
 }
 
 type SessionRow = (
@@ -174,6 +249,7 @@ async fn document(
     secrets: &dyn SecretStore,
     session_id: &str,
     up_to: Option<i64>,
+    own: &mut OwnRules,
 ) -> DbResult<Document> {
     let row: Option<SessionRow> = sqlx::query_as(
         "SELECT server_id, origin, started_at, ended_at, protocol_version, server_info \
@@ -208,6 +284,7 @@ async fn document(
 
     let mut said = Said::default();
     let mut messages = Vec::with_capacity(rows.len());
+    let (mut hit, mut fallback) = (None, None);
     let last_message_id = rows.last().map_or(0, |row| row.0);
     for (id, direction, ts, bytes, tokens, token_source, payload) in rows {
         // Keeping the text instead would leave the values under secret keys in it.
@@ -218,6 +295,13 @@ async fn document(
         })?;
         said.read(&payload);
         masker.mask(&mut payload);
+        let before = own.hits;
+        let applies = own.message(&mut payload);
+        if hit.is_none() && own.hits > before {
+            hit = Some(sample_of(&payload));
+        } else if fallback.is_none() && applies {
+            fallback = Some(sample_of(&payload));
+        }
         messages.push(json!({
             "direction": direction,
             "ts": ts,
@@ -238,6 +322,7 @@ async fn document(
         "clientInfo": said.client_info,
     });
     masker.mask(&mut header);
+    own.header(&mut header);
 
     let count = messages.len() as i64;
     let mut value = Map::new();
@@ -258,7 +343,221 @@ async fn document(
         messages: count,
         last_message_id,
         open,
+        sample: hit.or(fallback),
     })
+}
+
+/// A message as a preview shows it.
+fn sample_of(message: &Value) -> String {
+    let text = format!("{message:#}");
+    match text.char_indices().nth(SAMPLE_CHARS) {
+        Some((end, _)) => format!("{}\n…", &text[..end]),
+        None => text,
+    }
+}
+
+/// One level of a path.
+enum Step {
+    /// `*`: every key or index.
+    Every,
+    /// A key, or an index of a list.
+    Name(String),
+}
+
+fn pattern_of(text: &str) -> Result<Regex, String> {
+    RegexBuilder::new(text)
+        .size_limit(PATTERN_SIZE_LIMIT)
+        .build()
+        .map_err(|e| format!("the pattern \"{text}\" is not valid: {e}"))
+}
+
+/// The steps of a JSON pointer (RFC 6901).
+fn steps_of(path: &str) -> Result<Vec<Step>, String> {
+    let invalid = |why: &str| format!("the path \"{path}\" is not valid: {why}");
+    let tokens = path
+        .strip_prefix('/')
+        .ok_or_else(|| invalid("a JSON pointer starts with \"/\""))?;
+    tokens
+        .split('/')
+        .map(|token| {
+            if token == "*" {
+                return Ok(Step::Every);
+            }
+            let mut parts = token.split('~');
+            let mut name = parts.next().unwrap_or_default().to_owned();
+            for part in parts {
+                let (c, rest) = match part.split_at_checked(1) {
+                    Some(("0", rest)) => ('~', rest),
+                    Some(("1", rest)) => ('/', rest),
+                    _ => return Err(invalid("\"~\" is written as \"~0\", \"/\" as \"~1\"")),
+                };
+                name.push(c);
+                name.push_str(rest);
+            }
+            Ok(Step::Name(name))
+        })
+        .collect()
+}
+
+/// Masks what `steps` lead to in `value`, and returns how many places that are.
+fn mask_at(value: &mut Value, steps: &[Step]) -> u32 {
+    let Some((step, rest)) = steps.split_first() else {
+        *value = MASK.into();
+        return 1;
+    };
+    match (value, step) {
+        (Value::Object(map), Step::Every) => map.values_mut().map(|v| mask_at(v, rest)).sum(),
+        (Value::Array(items), Step::Every) => items.iter_mut().map(|v| mask_at(v, rest)).sum(),
+        (Value::Object(map), Step::Name(name)) => map.get_mut(name).map_or(0, |v| mask_at(v, rest)),
+        // `01` and `+1` are no indices.
+        (Value::Array(items), Step::Name(name)) => name
+            .parse::<usize>()
+            .ok()
+            .filter(|index| index.to_string() == *name)
+            .and_then(|index| items.get_mut(index))
+            .map_or(0, |v| mask_at(v, rest)),
+        _ => 0,
+    }
+}
+
+/// [`MaskingRules`] ready to apply, with what each of them does.
+struct OwnRules {
+    patterns: Vec<Option<Regex>>,
+    paths: Vec<Option<Vec<Step>>>,
+    pattern_checks: Vec<RuleCheck>,
+    path_checks: Vec<RuleCheck>,
+    /// The sum of all hits.
+    hits: u32,
+}
+
+/// Compiles the entries of a list of rules; an empty one is skipped.
+fn compile<T>(
+    entries: &[String],
+    build: impl Fn(&str) -> Result<T, String>,
+) -> (Vec<Option<T>>, Vec<RuleCheck>) {
+    entries
+        .iter()
+        .map(|entry| {
+            let built = (!entry.is_empty()).then(|| build(entry)).transpose();
+            let check = RuleCheck {
+                hits: 0,
+                error: built.as_ref().err().cloned(),
+            };
+            (built.ok().flatten(), check)
+        })
+        .unzip()
+}
+
+impl OwnRules {
+    fn new(rules: &MaskingRules) -> Self {
+        let (patterns, pattern_checks) = compile(&rules.patterns, pattern_of);
+        let (paths, path_checks) = compile(&rules.paths, steps_of);
+        Self {
+            patterns,
+            paths,
+            pattern_checks,
+            path_checks,
+            hits: 0,
+        }
+    }
+
+    fn first_error(&self) -> Option<&str> {
+        self.pattern_checks
+            .iter()
+            .chain(&self.path_checks)
+            .find_map(|check| check.error.as_deref())
+    }
+
+    /// Masks the arguments of a request and the result of a response, also in a batch. Returns
+    /// whether the message has either.
+    fn message(&mut self, message: &mut Value) -> bool {
+        if let Value::Array(batch) = message {
+            return batch
+                .iter_mut()
+                .fold(false, |any, message| self.message(message) | any);
+        }
+        let request = message.get("method").is_some();
+        let part = match message.get("result") {
+            Some(_) => message.get_mut("result"),
+            None if request => message.pointer_mut("/params/arguments"),
+            None => None,
+        };
+        let Some(part) = part else {
+            return false;
+        };
+        self.paths(part);
+        self.patterns(part);
+        true
+    }
+
+    /// Masks what the header of the file repeats from the messages: the patterns apply to all names
+    /// and infos, the paths to the server info as part of the result it came with.
+    fn header(&mut self, header: &mut Value) {
+        let mut result = json!({ "serverInfo": header["server"]["info"].take() });
+        self.paths(&mut result);
+        header["server"]["info"] = result["serverInfo"].take();
+        for pointer in ["/server/name", "/server/info", "/clientInfo"] {
+            if let Some(value) = header.pointer_mut(pointer) {
+                self.patterns(value);
+            }
+        }
+    }
+
+    fn paths(&mut self, value: &mut Value) {
+        for (steps, check) in self.paths.iter().zip(&mut self.path_checks) {
+            if let Some(steps) = steps {
+                let hits = mask_at(value, steps);
+                check.hits += hits;
+                self.hits += hits;
+            }
+        }
+    }
+
+    /// Masks the matches in text, numbers and keys at any depth.
+    fn patterns(&mut self, value: &mut Value) {
+        match value {
+            Value::String(text) => {
+                if let Some(masked) = self.matches(text) {
+                    *text = masked;
+                }
+            }
+            Value::Number(number) => {
+                if self.matches(&number.to_string()).is_some() {
+                    *value = MASK.into();
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| self.patterns(item)),
+            Value::Object(map) => {
+                for (mut key, mut value) in std::mem::take(map) {
+                    self.patterns(&mut value);
+                    if let Some(masked) = self.matches(&key) {
+                        key = masked;
+                    }
+                    // Two keys can become the same one; neither value is dropped.
+                    while map.contains_key(&key) {
+                        key.push('_');
+                    }
+                    map.insert(key, value);
+                }
+            }
+            Value::Null | Value::Bool(_) => {}
+        }
+    }
+
+    /// `text` with the matches of all patterns masked, or `None` without any. All of them search the
+    /// same text, so that one does not hide from another what it looks for.
+    fn matches(&mut self, text: &str) -> Option<String> {
+        let mut found = Vec::new();
+        for (pattern, check) in self.patterns.iter().zip(&mut self.pattern_checks) {
+            let Some(pattern) = pattern else { continue };
+            for hit in pattern.find_iter(text).filter(|hit| !hit.is_empty()) {
+                found.push((hit.start(), hit.end()));
+                check.hits += 1;
+                self.hits += 1;
+            }
+        }
+        (!found.is_empty()).then(|| mask_ranges(text, found))
+    }
 }
 
 /// Parses JSON in which secrets may have been masked as text: the recorder replaces a numeric secret
@@ -923,6 +1222,11 @@ fn redact(text: &str, secrets: &[String]) -> String {
             }
         }
     }
+    mask_ranges(text, found)
+}
+
+/// `text` with every one of the byte ranges masked; ranges that overlap become one mask.
+fn mask_ranges(text: &str, mut found: Vec<(usize, usize)>) -> String {
     found.sort_unstable();
 
     let mut out = String::with_capacity(text.len());
@@ -1420,9 +1724,16 @@ mod tests {
 
         async fn export(&self) -> (String, MaskedCounts) {
             let path = self.directory.path().join("session.json");
-            let masked = export(&self.db, &self.store, "sess", None, &path)
-                .await
-                .unwrap();
+            let masked = export(
+                &self.db,
+                &self.store,
+                "sess",
+                None,
+                &path,
+                &MaskingRules::default(),
+            )
+            .await
+            .unwrap();
             (std::fs::read_to_string(path).unwrap(), masked)
         }
 
@@ -2418,7 +2729,7 @@ mod tests {
 
         f.store.delete("prod-key").unwrap();
         f.store.delete("test-key").unwrap();
-        let error = preview(&f.db, &f.store, "sess")
+        let error = preview(&f.db, &f.store, "sess", &MaskingRules::default())
             .await
             .unwrap_err()
             .to_string();
@@ -2680,15 +2991,22 @@ mod tests {
         let f = fixture().await;
         let path = f.directory.path().join("session.json");
 
-        let error = export(&f.db, &BrokenStore, "sess", None, &path)
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = export(
+            &f.db,
+            &BrokenStore,
+            "sess",
+            None,
+            &path,
+            &MaskingRules::default(),
+        )
+        .await
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("the keyring is locked"), "{error}");
         assert!(!path.exists());
 
         f.store.delete("env-key").unwrap();
-        let error = preview(&f.db, &f.store, "sess")
+        let error = preview(&f.db, &f.store, "sess", &MaskingRules::default())
             .await
             .unwrap_err()
             .to_string();
@@ -2700,7 +3018,9 @@ mod tests {
         let f = fixture().await;
         let id = f.record("out", &json!({"password": "p"})).await;
 
-        let preview = preview(&f.db, &f.store, "sess").await.unwrap();
+        let preview = preview(&f.db, &f.store, "sess", &MaskingRules::default())
+            .await
+            .unwrap();
 
         assert_eq!(preview.masked.named_values, 1);
         assert_eq!(
@@ -2734,9 +3054,16 @@ mod tests {
         f.record("out", &json!({"method": "tools/list"})).await;
         let path = f.directory.path().join("session.json");
 
-        export(&f.db, &f.store, "sess", Some(first), &path)
-            .await
-            .unwrap();
+        export(
+            &f.db,
+            &f.store,
+            "sess",
+            Some(first),
+            &path,
+            &MaskingRules::default(),
+        )
+        .await
+        .unwrap();
         let file: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
 
         assert_eq!(file["messages"].as_array().unwrap().len(), 1);
@@ -2751,7 +3078,16 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         std::fs::write(path.join("kept"), "kept").unwrap();
 
-        assert!(export(&f.db, &f.store, "sess", None, &path).await.is_err());
+        assert!(export(
+            &f.db,
+            &f.store,
+            "sess",
+            None,
+            &path,
+            &MaskingRules::default()
+        )
+        .await
+        .is_err());
 
         assert_eq!(std::fs::read_dir(f.directory.path()).unwrap().count(), 1);
         assert_eq!(std::fs::read_to_string(path.join("kept")).unwrap(), "kept");
@@ -2791,5 +3127,254 @@ mod tests {
             ]
         );
         assert!(sessions(&f.db, "other").await.unwrap().is_empty());
+    }
+
+    fn rules(patterns: &[&str], paths: &[&str]) -> MaskingRules {
+        let owned = |list: &[&str]| list.iter().map(|&s| s.to_owned()).collect();
+        MaskingRules {
+            patterns: owned(patterns),
+            paths: owned(paths),
+        }
+    }
+
+    fn hits(checks: &[RuleCheck]) -> Vec<u32> {
+        checks.iter().map(|check| check.hits).collect()
+    }
+
+    impl Fixture {
+        /// The exported file under `rules`, parsed.
+        async fn export_with(&self, rules: &MaskingRules) -> (String, Value) {
+            let path = self.directory.path().join("session.json");
+            export(&self.db, &self.store, "sess", None, &path, rules)
+                .await
+                .unwrap();
+            let text = std::fs::read_to_string(path).unwrap();
+            let file = serde_json::from_str(&text).unwrap();
+            (text, file)
+        }
+
+        async fn preview_with(&self, rules: &MaskingRules) -> SessionExportPreview {
+            preview(&self.db, &self.store, "sess", rules).await.unwrap()
+        }
+    }
+
+    #[tokio::test]
+    async fn patterns_are_masked_in_arguments_and_results_only() {
+        let f = fixture().await;
+        f.record(
+            "out",
+            &json!({"method": "tools/call", "params": {"name": "find-acme",
+                "arguments": {"who": "acme and acme", "acme": 1, "port": 8443}}}),
+        )
+        .await;
+        f.record(
+            "in",
+            &json!({"result": {"content": [{"type": "text", "text": "{\"host\":\"db.acme\"}"}]}}),
+        )
+        .await;
+        let rules = rules(&["acme", "^8443$", ""], &[]);
+
+        let preview = f.preview_with(&rules).await;
+        let (_, file) = f.export_with(&rules).await;
+
+        assert_eq!(hits(&preview.patterns), [4, 1, 0]);
+        let request = &file["messages"][0]["message"]["params"];
+        assert_eq!(request["name"], "find-acme");
+        assert_eq!(
+            request["arguments"],
+            json!({"who": format!("{MASK} and {MASK}"), MASK: 1, "port": MASK})
+        );
+        assert_eq!(
+            file["messages"][1]["message"]["result"]["content"][0]["text"],
+            format!("{{\"host\":\"db.{MASK}\"}}")
+        );
+        assert!(preview.sample.unwrap().contains(MASK));
+    }
+
+    #[tokio::test]
+    async fn a_pattern_does_not_hide_from_another_what_it_looks_for() {
+        let f = fixture().await;
+        f.record("in", &json!({"result": "Acme Corp", "id": 1}))
+            .await;
+
+        let (_, file) = f
+            .export_with(&rules(&["Acme", "Acme Corp", "x*"], &[]))
+            .await;
+
+        assert_eq!(file["messages"][0]["message"]["result"], MASK);
+    }
+
+    #[tokio::test]
+    async fn paths_apply_to_the_arguments_of_a_request() {
+        let f = fixture().await;
+        f.record(
+            "out",
+            &json!({"method": "tools/call", "params": {"name": "n", "arguments":
+                {"customers": [{"name": "Ada", "id": 1}, {"name": "Bo"}], "a/b~c": "x", "kept": "k"}}}),
+        )
+        .await;
+        let rules = rules(
+            &[],
+            &[
+                "/customers/*/name",
+                "/a~1b~0c",
+                "/customers/01",
+                "/no/such",
+                "/name",
+            ],
+        );
+
+        let preview = f.preview_with(&rules).await;
+        let (_, file) = f.export_with(&rules).await;
+
+        assert_eq!(hits(&preview.paths), [2, 1, 0, 0, 0]);
+        let params = &file["messages"][0]["message"]["params"];
+        assert_eq!(params["name"], "n");
+        assert_eq!(
+            params["arguments"],
+            json!({"customers": [{"name": MASK, "id": 1}, {"name": MASK}], "a/b~c": MASK, "kept": "k"})
+        );
+    }
+
+    #[tokio::test]
+    async fn paths_apply_to_the_result_of_a_response_also_in_a_batch() {
+        let f = fixture().await;
+        f.record(
+            "in",
+            &json!([{"id": 1, "result": {"rows": [1, 2], "one": {"a": true}}},
+                    {"id": 2, "error": {"message": "rows"}}]),
+        )
+        .await;
+
+        let (_, file) = f.export_with(&rules(&[], &["/rows/1", "/*/a"])).await;
+
+        let message = &file["messages"][0]["message"];
+        assert_eq!(
+            message[0]["result"],
+            json!({"rows": [1, MASK], "one": {"a": MASK}})
+        );
+        assert_eq!(message[1]["error"]["message"], "rows");
+    }
+
+    #[tokio::test]
+    async fn what_the_header_repeats_of_the_messages_is_masked_too() {
+        let f = fixture().await;
+        f.record(
+            "in",
+            &json!({"id": 1, "result": {"serverInfo": {"name": "internal-host", "title": "secret place"}}}),
+        )
+        .await;
+
+        let (text, file) = f
+            .export_with(&rules(
+                &["internal-host", "Weather"],
+                &["/serverInfo/title"],
+            ))
+            .await;
+
+        assert!(!text.contains("internal-host"), "{text}");
+        assert!(!text.contains("secret place"), "{text}");
+        assert_eq!(file["server"]["name"], MASK);
+    }
+
+    #[tokio::test]
+    async fn an_invalid_rule_is_named_at_its_place_and_stops_the_export() {
+        let f = fixture().await;
+        f.record("in", &json!({"id": 1, "result": "acme"})).await;
+        let invalid = rules(
+            &["acme", "(", "(a)\\1", "a{1000}{1000}{1000}"],
+            &["no-slash", "/a~2", "/ok"],
+        );
+        let path = f.directory.path().join("session.json");
+
+        let preview = f.preview_with(&invalid).await;
+        let error = export(&f.db, &f.store, "sess", None, &path, &invalid)
+            .await
+            .unwrap_err()
+            .to_string();
+
+        let failed = |checks: &[RuleCheck]| -> Vec<bool> {
+            checks.iter().map(|check| check.error.is_some()).collect()
+        };
+        assert_eq!(failed(&preview.patterns), [false, true, true, true]);
+        assert_eq!(failed(&preview.paths), [true, true, false]);
+        assert_eq!(hits(&preview.patterns), [1, 0, 0, 0]);
+        assert!(error.contains("the pattern \"(\""), "{error}");
+        assert!(!path.exists());
+        assert_eq!(
+            remembered_rules(&f.db).await.unwrap(),
+            MaskingRules::default()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_rules_are_remembered_and_not_written_into_the_file() {
+        let f = fixture().await;
+        f.record("in", &json!({"id": 1, "result": {"a": "customer-77"}}))
+            .await;
+        assert_eq!(
+            remembered_rules(&f.db).await.unwrap(),
+            MaskingRules::default()
+        );
+
+        let (text, _) = f
+            .export_with(&rules(&["customer-[0-9]+", ""], &["/never-there", ""]))
+            .await;
+
+        assert_eq!(
+            remembered_rules(&f.db).await.unwrap(),
+            rules(&["customer-[0-9]+"], &["/never-there"])
+        );
+        assert!(!text.contains("customer-"), "{text}");
+        assert!(!text.contains("never-there"), "{text}");
+
+        f.export_with(&MaskingRules::default()).await;
+        assert_eq!(
+            remembered_rules(&f.db).await.unwrap(),
+            MaskingRules::default()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_masking_of_secrets_stays_whatever_the_rules_are() {
+        let f = fixture().await;
+        f.record(
+            "in",
+            &json!({"id": 1, "result": {"text": "key s3cr3t-env-value", "password": "hunter22"}}),
+        )
+        .await;
+
+        // The first one would cut the secret apart if it came before the masking of secrets.
+        for rules in [
+            MaskingRules::default(),
+            rules(&["env"], &["/text"]),
+            rules(&["nothing"], &[]),
+        ] {
+            let (text, _) = f.export_with(&rules).await;
+            let preview = f.preview_with(&rules).await;
+
+            assert!(!text.contains("s3cr3t"), "{text}");
+            assert!(!text.contains("hunter22"), "{text}");
+            assert_eq!(preview.masked.secrets, 1);
+            assert_eq!(preview.masked.named_values, 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_long_sample_is_cut_off_and_a_session_without_values_has_none() {
+        let f = fixture().await;
+        f.record("out", &json!({"method": "ping"})).await;
+        assert_eq!(f.preview_with(&MaskingRules::default()).await.sample, None);
+
+        f.record("in", &json!({"id": 1, "result": "ä".repeat(SAMPLE_CHARS)}))
+            .await;
+        let sample = f
+            .preview_with(&MaskingRules::default())
+            .await
+            .sample
+            .unwrap();
+
+        assert_eq!(sample.chars().count(), SAMPLE_CHARS + 2);
+        assert!(sample.ends_with('…'));
     }
 }

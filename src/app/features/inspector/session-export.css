@@ -42,6 +42,41 @@
   gap: 6px;
 }
 
+fieldset {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.rule {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: stretch;
+
+  input {
+    flex: 1;
+    min-width: 0;
+    font-family: monospace;
+  }
+}
+
+.rule-error {
+  white-space: pre-wrap;
+  font-family: monospace;
+}
+
+pre {
+  margin: 0;
+  max-height: 200px;
+  flex-shrink: 0;
+  overflow: auto;
+}
+
 .problem {
   color: var(--danger);
 }

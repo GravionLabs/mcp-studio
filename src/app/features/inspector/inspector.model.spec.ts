@@ -11,6 +11,7 @@ import {
   tokenSourceHint,
   labelFor,
   maskedLines,
+  describeRules,
   sessionFileTitle,
   sessionLabel,
   matchesFilter,
@@ -187,5 +188,43 @@ describe("output schema checks", () => {
     expect(mayBeToolResult({ ...record, isError: true })).toBe(false);
     expect(mayBeToolResult({ ...record, method: "tools/call" })).toBe(false);
     expect(mayBeToolResult({ ...record, jsonrpcId: null })).toBe(false);
+  });
+});
+
+describe("own masking rules", () => {
+  const rules = { patterns: ["acme", "(", ""], paths: ["/a"] };
+  const preview = {
+    masked: { secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 },
+    messages: 1,
+    lastMessageId: 1,
+    open: false,
+    patterns: [
+      { hits: 2, error: null },
+      { hits: 0, error: "unclosed group" },
+      { hits: 0, error: null },
+    ],
+    paths: [{ hits: 1, error: null }],
+    sample: '{"a": "masked"}',
+  };
+
+  it("shows the hits per pattern and path and a masked message", () => {
+    expect(describeRules(rules, preview)).toEqual({
+      patterns: [
+        { value: "acme", hits: "2 hits", error: "" },
+        { value: "(", hits: "", error: "unclosed group" },
+        { value: "", hits: "", error: "" },
+      ],
+      paths: [{ value: "/a", hits: "1 hit", error: "" }],
+      sample: '{"a": "masked"}',
+      blocked: true,
+    });
+  });
+
+  it("has no hits without a preview, and nothing blocks", () => {
+    const shown = describeRules(rules, null);
+
+    expect(shown.patterns.map((row) => row.hits)).toEqual(["", "", ""]);
+    expect(shown.sample).toBe("");
+    expect(shown.blocked).toBe(false);
   });
 });
