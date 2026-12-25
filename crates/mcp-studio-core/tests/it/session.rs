@@ -1,12 +1,22 @@
 //! SessionManager against the reference server (stdio and Streamable HTTP).
 
 use crate::support::{command, server_binary, server_command, wait_for_row, wait_until};
-use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use mcp_studio_core::{
+    baseline::{compare, Baseline},
     db::Db,
     environments::{EnvironmentInput, Environments},
     events::{CollectingSink, ConnectionState},
+    output_check::OutputCheck,
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
     session::SessionManager,
@@ -124,6 +134,43 @@ async fn connects_lists_tools_records_and_disconnects() {
     assert!(ended.is_some());
     assert!(protocol.is_some());
     assert!(!h.sink.messages.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_baseline_of_an_unchanged_server_is_the_same_file_again() {
+    let h = harness().await;
+    let server = h
+        .registry
+        .create(stdio_server(&server_command(), &[]))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("baseline.json");
+
+    let session = h.manager.connect(&server.id, None).await.expect("connect");
+    let first = Baseline::capture(&session.peer).await.unwrap();
+    first.write(&path).unwrap();
+    h.manager.disconnect(&server.id).await.unwrap();
+
+    let session = h
+        .manager
+        .connect(&server.id, None)
+        .await
+        .expect("reconnect");
+    let second = Baseline::capture(&session.peer).await.unwrap();
+    h.manager.disconnect(&server.id).await.unwrap();
+
+    assert!(first.tools.iter().any(|t| t.name == "echo"));
+    assert!(!first.resources.is_empty());
+    assert!(!first.resource_templates.is_empty());
+    assert!(!first.prompts.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        second.to_file_text().unwrap()
+    );
+    let comparison = compare(&Baseline::read(&path).unwrap(), &second);
+    assert_eq!(comparison.changes, []);
+    assert_eq!(comparison.tokens_before, comparison.tokens_after);
 }
 
 #[tokio::test]
@@ -396,6 +443,9 @@ async fn calls_tools_and_reports_results_and_tool_errors() {
         .await
         .unwrap();
     assert!(failed.is_error);
+    assert_eq!(failed.output_check, OutputCheck::NotChecked);
+    // `add` declares no output schema.
+    assert_eq!(sum.output_check, OutputCheck::NotChecked);
 
     // Wrong argument types are a protocol error, not a tool result.
     let invalid = h
@@ -414,6 +464,214 @@ async fn calls_tools_and_reports_results_and_tool_errors() {
         .call_tool(call(&server.id, "add", serde_json::json!([1, 2])))
         .await;
     assert!(not_object.unwrap_err().to_string().contains("JSON object"));
+    h.manager.disconnect_all().await;
+}
+
+#[tokio::test]
+async fn results_are_checked_against_the_output_schema() {
+    let h = harness().await;
+    let server = h
+        .registry
+        .create(stdio_server(&server_command(), &[]))
+        .await
+        .unwrap();
+    h.manager.connect(&server.id, None).await.unwrap();
+
+    let valid = h
+        .manager
+        .call_tool(call(&server.id, "measure", serde_json::json!({})))
+        .await
+        .unwrap();
+    assert_eq!(valid.output_check, OutputCheck::Valid);
+
+    let invalid = h
+        .manager
+        .call_tool(call(&server.id, "measure_wrong", serde_json::json!({})))
+        .await
+        .unwrap();
+    assert_eq!(invalid.result.0["structuredContent"]["value"], "warm");
+    let OutputCheck::Violations { violations } = invalid.output_check else {
+        panic!("{:?}", invalid.output_check);
+    };
+    let mut pointers: Vec<_> = violations.iter().map(|v| v.pointer.as_str()).collect();
+    pointers.sort_unstable();
+    assert_eq!(pointers, ["", "/value"], "{violations:?}");
+    h.manager.disconnect_all().await;
+}
+
+/// A server whose tools have output schemas that the reference server cannot declare. Returns its
+/// URL, the number of `tools/list` requests it got and a switch that makes them fail.
+async fn schema_server() -> (String, Arc<AtomicUsize>, Arc<AtomicBool>) {
+    use axum::{http::StatusCode, response::IntoResponse, routing::post, Json, Router};
+    use serde_json::{json, Value};
+
+    let listings = Arc::new(AtomicUsize::new(0));
+    let counted = listings.clone();
+    let failing = Arc::new(AtomicBool::new(false));
+    let fails = failing.clone();
+    let answer = move |Json(message): Json<Value>| {
+        let listings = counted.clone();
+        let fails = fails.clone();
+        async move {
+            let Some(id) = message.get("id") else {
+                return StatusCode::ACCEPTED.into_response();
+            };
+            let tool = |name: &str, schema: Value| json!({ "name": name, "inputSchema": { "type": "object" }, "outputSchema": schema });
+            // A call with `announce` sends `list_changed` ahead of its result, which is an error so
+            // that the announcing call reads no list itself.
+            let announce = message["params"]["arguments"]["announce"] == true;
+            if message["method"] == "tools/list" && fails.load(Ordering::SeqCst) {
+                listings.fetch_add(1, Ordering::SeqCst);
+                let error = json!({ "code": -32603, "message": "no list" });
+                return Json(json!({ "jsonrpc": "2.0", "id": id, "error": error })).into_response();
+            }
+            let result = match message["method"].as_str() {
+                Some("initialize") => json!({
+                    "protocolVersion": message["params"]["protocolVersion"],
+                    "capabilities": { "tools": { "listChanged": true } },
+                    "serverInfo": { "name": "schemas", "version": "1" },
+                }),
+                Some("tools/list") => {
+                    listings.fetch_add(1, Ordering::SeqCst);
+                    json!({ "tools": [
+                        tool("broken_schema", json!({ "type": "nope" })),
+                        tool("silent", json!({ "type": "object" })),
+                    ] })
+                }
+                Some("tools/call") => {
+                    json!({ "content": [{ "type": "text", "text": "done" }], "isError": announce })
+                }
+                _ => json!({}),
+            };
+            let response = json!({ "jsonrpc": "2.0", "id": id, "result": result });
+            if announce {
+                let changed =
+                    json!({ "jsonrpc": "2.0", "method": "notifications/tools/list_changed" });
+                let events = format!("data: {changed}\n\ndata: {response}\n\n");
+                return ([("content-type", "text/event-stream")], events).into_response();
+            }
+            Json(response).into_response()
+        }
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/mcp", listener.local_addr().unwrap());
+    let router = Router::new().route("/mcp", post(answer));
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    (url, listings, failing)
+}
+
+#[tokio::test]
+async fn the_check_uses_the_list_of_the_session() {
+    let h = harness().await;
+    let (url, listings, _) = schema_server().await;
+    let mut input = stdio_server("unused", &[]);
+    input.name = "schemas".into();
+    input.transport = TransportKind::Http;
+    input.command = None;
+    input.url = Some(url);
+    let server = h.registry.create(input).await.unwrap();
+
+    for listed_before in [true, false] {
+        h.manager.connect(&server.id, None).await.expect("connect");
+        listings.store(0, Ordering::SeqCst);
+        if listed_before {
+            h.manager.list_tools(&server.id).await.unwrap();
+        }
+        for (tool, expected) in [
+            ("broken_schema", "output schema of the tool cannot be used"),
+            ("silent", "no structuredContent"),
+            ("silent", "no structuredContent"),
+        ] {
+            let outcome = h
+                .manager
+                .call_tool(call(&server.id, tool, serde_json::json!({})))
+                .await
+                .unwrap();
+            assert_eq!(outcome.result.0["content"][0]["text"], "done");
+            let OutputCheck::Violations { violations } = outcome.output_check else {
+                panic!("{tool}: {:?}", outcome.output_check);
+            };
+            assert_eq!(violations.len(), 1);
+            assert!(violations[0].message.contains(expected), "{violations:?}");
+        }
+        assert_eq!(listings.load(Ordering::SeqCst), 1, "{listed_before}");
+
+        // A tool that is not on the list is looked for once.
+        for _ in 0..2 {
+            let outcome = h
+                .manager
+                .call_tool(call(&server.id, "unlisted", serde_json::json!({})))
+                .await
+                .unwrap();
+            assert_eq!(outcome.output_check, OutputCheck::NotChecked);
+        }
+        assert_eq!(listings.load(Ordering::SeqCst), 2, "{listed_before}");
+
+        // A changed list is read again, once.
+        h.sink.list_changes.lock().unwrap().clear();
+        h.manager
+            .call_tool(call(
+                &server.id,
+                "silent",
+                serde_json::json!({"announce": true}),
+            ))
+            .await
+            .unwrap();
+        wait_until("the change of the tool list", async || {
+            !h.sink.list_changes.lock().unwrap().is_empty()
+        })
+        .await;
+        listings.store(0, Ordering::SeqCst);
+        for _ in 0..2 {
+            h.manager
+                .call_tool(call(&server.id, "silent", serde_json::json!({})))
+                .await
+                .unwrap();
+        }
+        assert_eq!(listings.load(Ordering::SeqCst), 1, "{listed_before}");
+        h.manager.disconnect(&server.id).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_failed_listing_is_not_repeated_by_calls() {
+    let h = harness().await;
+    let (url, listings, failing) = schema_server().await;
+    let mut input = stdio_server("unused", &[]);
+    input.name = "schemas".into();
+    input.transport = TransportKind::Http;
+    input.command = None;
+    input.url = Some(url);
+    let server = h.registry.create(input).await.unwrap();
+    h.manager.connect(&server.id, None).await.expect("connect");
+    listings.store(0, Ordering::SeqCst);
+    failing.store(true, Ordering::SeqCst);
+
+    for _ in 0..2 {
+        let outcome = h
+            .manager
+            .call_tool(call(&server.id, "silent", serde_json::json!({})))
+            .await
+            .unwrap();
+        assert_eq!(outcome.output_check, OutputCheck::NotChecked);
+    }
+    assert_eq!(listings.load(Ordering::SeqCst), 1);
+
+    // A later listing that succeeds replaces the failure.
+    failing.store(false, Ordering::SeqCst);
+    h.manager.list_tools(&server.id).await.unwrap();
+    let outcome = h
+        .manager
+        .call_tool(call(&server.id, "silent", serde_json::json!({})))
+        .await
+        .unwrap();
+    assert!(
+        matches!(outcome.output_check, OutputCheck::Violations { .. }),
+        "{:?}",
+        outcome.output_check
+    );
+    assert_eq!(listings.load(Ordering::SeqCst), 2);
     h.manager.disconnect_all().await;
 }
 
@@ -492,6 +750,7 @@ async fn running_calls_can_be_cancelled() {
         .unwrap()
         .unwrap();
     assert!(outcome.cancelled);
+    assert_eq!(outcome.output_check, OutputCheck::NotChecked);
     assert!(outcome.duration_ms < 5_000);
     assert!(
         !h.manager.cancel_call(&call_id),

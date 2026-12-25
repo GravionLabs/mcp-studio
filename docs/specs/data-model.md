@@ -48,6 +48,20 @@ versioned migrations. Secrets are stored only as keyring references.
   `"<name>": <value>` in running text. Headers count in every shape, also as `[name, value]` lists. A secret
   that cannot be read stops the export. The file is written to a temporary file and then renamed.
 
+## Baseline files
+
+A baseline (`crates/mcp-studio-core/src/baseline.rs`) is a JSON file that a user commits, not part
+of the database: `format: "mcp-studio-baseline"`, `version: 1`, `server` (name and version),
+`protocolVersion`, `tools`, `resources`, `resourceTemplates` and `prompts`. It is pretty printed and
+sorted by name, with the keys of schemas sorted, and holds no time and no path, so an unchanged
+server gives the same bytes. Another `format` or `version` is refused.
+
+Comparing two baselines lists what was added, removed and changed, each as breaking, compatible or
+unknown, and the token estimate per tool before and after. For an input schema, accepting fewer
+values breaks clients; for an output schema, accepting more does. A removed property always breaks.
+Schema keywords the rules do not understand (`$ref`, `$defs`, `oneOf`, `anyOf`, `pattern`, …) are
+unknown when they change.
+
 ## Migrations
 
 | Migration                       | Adds                                          |

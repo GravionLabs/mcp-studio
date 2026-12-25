@@ -572,10 +572,8 @@ pub async fn flow_validate(
             catalog.insert(name, Vec::new());
             continue;
         };
-        if let Ok(peer) = state.sessions.peer(&server.id) {
-            if let Ok(tools) = explorer::list_tools(&peer).await {
-                catalog.insert(name, tools);
-            }
+        if let Ok(tools) = state.sessions.list_tools(&server.id).await {
+            catalog.insert(name, tools);
         }
     }
     Ok(flow::validate_available(&flow, &catalog))
@@ -716,8 +714,7 @@ async fn suite_tools(
     environment_id: Option<&str>,
 ) -> CommandResult<Vec<ToolInfo>> {
     state.sessions.connect(server_id, environment_id).await?;
-    let peer = state.sessions.peer(server_id)?;
-    Ok(explorer::list_tools(&peer).await?)
+    Ok(state.sessions.list_tools(server_id).await?)
 }
 
 fn resolve_model(
@@ -1120,7 +1117,7 @@ pub fn server_details(state: State<'_, AppState>, id: String) -> CommandResult<S
 
 #[tauri::command]
 pub async fn tools_list(state: State<'_, AppState>, id: String) -> CommandResult<Vec<ToolInfo>> {
-    Ok(explorer::list_tools(&state.sessions.peer(&id)?).await?)
+    Ok(state.sessions.list_tools(&id).await?)
 }
 
 #[tauri::command]

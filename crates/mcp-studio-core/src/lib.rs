@@ -1,6 +1,7 @@
 //! MCP Studio core. Must never depend on Tauri.
 
 pub mod azure_auth;
+pub mod baseline;
 pub mod bindings;
 pub mod client_formats;
 pub mod client_import;
@@ -32,6 +33,7 @@ pub mod metering;
 pub mod model;
 pub mod oauth;
 pub mod otlp;
+pub mod output_check;
 pub mod path_env;
 pub mod placeholders;
 pub mod prices;

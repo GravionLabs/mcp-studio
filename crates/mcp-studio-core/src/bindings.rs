@@ -7,6 +7,9 @@ use specta::Types;
 use specta_typescript::Typescript;
 
 use crate::{
+    baseline::{
+        Baseline, BaselineServer, Change, ChangeKind, ChangeSubject, Comparison, Impact, ToolTokens,
+    },
     client_formats::{ClientFormat, ClientSource},
     client_import::{ConfigSource, ImportCandidate, ImportSummary},
     client_requests::{
@@ -43,6 +46,7 @@ use crate::{
     metering::{ContextCost, SessionUsage, ToolCost},
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
+    output_check::{OutputCheck, OutputViolation},
     prices::{Cost, Price},
     proxy::ProxyInfo,
     registry::{ServerDefinition, ServerInput, TransportKind},
@@ -94,6 +98,8 @@ pub fn ipc_types() -> Types {
         .register::<ProgressEvent>()
         .register::<ToolCallRequest>()
         .register::<ToolCallResult>()
+        .register::<OutputCheck>()
+        .register::<OutputViolation>()
         .register::<CollectionNode>()
         .register::<SavedRequestInput>()
         .register::<SavedRequest>()
@@ -180,6 +186,14 @@ pub fn ipc_types() -> Types {
         .register::<TestCaseInput>()
         .register::<TestSuite>()
         .register::<TestSuiteInput>()
+        .register::<BaselineServer>()
+        .register::<Baseline>()
+        .register::<ChangeKind>()
+        .register::<ChangeSubject>()
+        .register::<Impact>()
+        .register::<Change>()
+        .register::<ToolTokens>()
+        .register::<Comparison>()
 }
 
 /// Renders the TypeScript bindings file.

@@ -161,7 +161,9 @@ function callTool({ callId, toolName, arguments: input }: ToolCallRequest) {
     toolName === "get_forecast"
       ? forecast(typeof cityName === "string" && cityName !== "" ? cityName : "Zurich")
       : { content: [{ type: "text", text: `Sample answer of ${toolName}` }], isError: false };
-  return { callId, result, isError: false, cancelled: false, durationMs: 240 };
+  // The sample tools declare no output schema.
+  const outputCheck = { status: "notChecked" } as const;
+  return { callId, result, isError: false, cancelled: false, durationMs: 240, outputCheck };
 }
 
 /** A backend with the sample data; the weather server is connected. */

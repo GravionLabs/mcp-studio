@@ -6,6 +6,23 @@ export type AppInfo = {
 	version: string,
 };
 
+/**  The content of a baseline file. */
+export type Baseline = {
+	format: string,
+	version: number,
+	server: BaselineServer,
+	protocolVersion: string,
+	tools: ToolInfo[],
+	resources: ResourceInfo[],
+	resourceTemplates: ResourceTemplateInfo[],
+	prompts: PromptInfo[],
+};
+
+export type BaselineServer = {
+	name: string,
+	version: string,
+};
+
 /**  The outcome of one case for one variant. */
 export type CaseResult = {
 	caseId: string,
@@ -22,6 +39,24 @@ export type CaseResult = {
 	/**  Set when the call to the model failed; the case then counts as not passed. */
 	error: string | null,
 };
+
+export type Change = {
+	kind: ChangeKind,
+	subject: ChangeSubject,
+	/**  Name of the tool or prompt, URI of the resource, URI template of the template. */
+	name: string,
+	/**
+	 *  Where in the definition, for example `inputSchema.properties.query.type`. Empty for the
+	 *  definition as a whole.
+	 */
+	path: string,
+	impact: Impact,
+	message: string,
+};
+
+export type ChangeKind = "added" | "removed" | "changed";
+
+export type ChangeSubject = "server" | "tool" | "resource" | "resourceTemplate" | "prompt";
 
 /**  What the user decided. */
 export type ClientAnswer = 
@@ -114,6 +149,15 @@ export type CollectionNode = {
 export type CollectionTree = {
 	collections: CollectionNode[],
 	requests: SavedRequest[],
+};
+
+export type Comparison = {
+	changes: Change[],
+	/**  Sorted by name. */
+	tools: ToolTokens[],
+	tokensBefore: number,
+	tokensAfter: number,
+	tokenSource: TokenSource,
 };
 
 export type Completion = {
@@ -356,6 +400,11 @@ export type HistoryFilter = {
 	limit?: number | null,
 };
 
+/**  Whether a change breaks clients. */
+export type Impact = "breaking" | "compatible" | 
+/**  The rules do not understand the change: please check. */
+"unknown";
+
 /**  One server found in a file, ready to be previewed. */
 export type ImportCandidate = {
 	input: ServerInput,
@@ -507,6 +556,18 @@ export type MissingSecret = {
 	name: string,
 	/**  Where it is used, for example "server GitHub" or "environment Staging". */
 	usedBy: string[],
+};
+
+/**  The outcome of checking a tool result against the `outputSchema` of the tool. */
+export type OutputCheck = 
+/**  The tool declares no schema, reported an error, or the call was cancelled. */
+{ status: "notChecked" } | { status: "valid" } | { status: "violations"; violations: OutputViolation[] };
+
+/**  One way the result breaks the schema, or why the schema cannot be used. */
+export type OutputViolation = {
+	/**  JSON pointer into `structuredContent`; empty for the whole value. */
+	pointer: string,
+	message: string,
 };
 
 /**  Price of one model, in `currency` per million tokens. */
@@ -980,6 +1041,8 @@ export type ToolCallResult = {
 	isError: boolean,
 	cancelled: boolean,
 	durationMs: number,
+	/**  `structuredContent` checked against the `outputSchema` of the tool. */
+	outputCheck: OutputCheck,
 };
 
 export type ToolCost = {
@@ -1017,6 +1080,13 @@ export type ToolPolicy = {
 export type ToolRef = {
 	server: string,
 	tool: string,
+};
+
+/**  The tokens of one tool definition; `None` where the tool does not exist. */
+export type ToolTokens = {
+	name: string,
+	before: number | null,
+	after: number | null,
 };
 
 /**  How a server is reached. */
