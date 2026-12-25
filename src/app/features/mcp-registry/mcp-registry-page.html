@@ -1,0 +1,103 @@
+<section class="page">
+  <h2>Browse registry</h2>
+  <p class="muted">
+    The servers of the MCP Registry (registry.modelcontextprotocol.io), each in its latest version.
+  </p>
+  <input
+    type="search"
+    aria-label="Search by name"
+    placeholder="Search by name"
+    [value]="store.query()"
+    (input)="search($event)"
+  />
+
+  @if (store.tooShort()) {
+    <p class="hint muted">Type at least {{ minSearch }} characters to search.</p>
+  }
+
+  <div class="columns">
+    <div class="list">
+      <ul>
+        @for (server of store.servers(); track server.name) {
+          <li>
+            <button
+              type="button"
+              class="entry"
+              [class.active]="selected()?.name === server.name"
+              [attr.aria-pressed]="selected()?.name === server.name"
+              (click)="select(server.name)"
+            >
+              <span class="name">{{ server.title || server.name }}</span>
+              @if (server.deprecated) {
+                <span class="badge">deprecated</span>
+              }
+              <span class="description muted">{{ server.description }}</span>
+            </button>
+          </li>
+        }
+      </ul>
+
+      @if (store.loading()) {
+        <p class="muted" role="status">Loading…</p>
+      } @else if (store.error(); as error) {
+        <div class="problem" role="alert">
+          <p>The MCP Registry (registry.modelcontextprotocol.io) could not be read: {{ error }}.</p>
+          <button type="button" (click)="store.retry()">Try again</button>
+        </div>
+      } @else {
+        @if (store.answered() && store.servers().length === 0 && !store.nextCursor()) {
+          <p class="muted">No server found.</p>
+        }
+        @if (store.nextCursor()) {
+          <button type="button" (click)="store.loadMore()">Load more</button>
+        }
+      }
+    </div>
+
+    @if (selected(); as server) {
+      <article class="detail">
+        <h3>{{ server.title || server.name }}</h3>
+        <p class="mono">{{ server.name }}</p>
+        @if (server.deprecated) {
+          <p class="deprecated">
+            <span class="badge">deprecated</span>
+            {{ server.statusMessage }}
+          </p>
+        }
+        <p>{{ server.description }}</p>
+        <p class="muted">Version {{ server.version }}</p>
+
+        <h4>Packages</h4>
+        <ul class="packages">
+          @for (pack of server.packages; track $index) {
+            <li class="mono">{{ line(pack) }}</li>
+          } @empty {
+            <li class="muted">None</li>
+          }
+        </ul>
+
+        <h4>Remotes</h4>
+        <ul class="remotes">
+          @for (remote of server.remotes; track $index) {
+            <li class="mono">{{ remote.transport }} · {{ remote.url }}</li>
+          } @empty {
+            <li class="muted">None</li>
+          }
+        </ul>
+
+        <h4>Repository</h4>
+        <p class="repository">
+          @if (server.repositoryUrl; as url) {
+            @if (isHttps(url)) {
+              <button type="button" class="ghost link" (click)="openLink(url)">{{ url }}</button>
+            } @else {
+              <span class="mono">{{ url }}</span>
+            }
+          } @else {
+            <span class="muted">None</span>
+          }
+        </p>
+      </article>
+    }
+  </div>
+</section>

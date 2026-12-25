@@ -32,6 +32,7 @@ use mcp_studio_core::{
         CompletionRequest, Message, ProviderSettings, ProviderStatus, ProviderTestResult,
         OPENAI_KEY_NAME,
     },
+    mcp_registry::{self, McpRegistryClient, McpRegistryPage},
     message_store::{
         check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
     },
@@ -57,6 +58,7 @@ use mcp_studio_core::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use mcp_studio_core::oauth::UrlOpener;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_updater::UpdaterExt;
 
@@ -68,6 +70,27 @@ use crate::{
 #[tauri::command]
 pub fn app_info() -> AppInfo {
     AppInfo::current()
+}
+
+/// One page of the MCP Registry. Only the **Browse registry** page calls it.
+#[tauri::command]
+pub async fn mcp_registry_list(
+    search: Option<String>,
+    cursor: Option<String>,
+) -> CommandResult<McpRegistryPage> {
+    McpRegistryClient::default()
+        .list(search.as_deref(), cursor.as_deref())
+        .await
+        .map_err(|e| CommandError(e.to_string()))
+}
+
+/// Opens the repository link of a registry entry in the browser, only for `https` addresses.
+#[tauri::command]
+pub fn mcp_registry_open_link(app: AppHandle, url: String) -> CommandResult<()> {
+    let url = mcp_registry::https_link(&url).map_err(CommandError)?;
+    crate::sink::BrowserOpener { app }
+        .open(url.as_str())
+        .map_err(CommandError)
 }
 
 /// Asks the update server whether a newer version exists. The update is kept for [`update_install`].

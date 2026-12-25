@@ -8,6 +8,7 @@ import type {
   SaveCall,
   SaveReport,
   AppInfo,
+  McpRegistryPage,
   CollectionNode,
   CollectionTree,
   ClientEntries,
@@ -460,6 +461,16 @@ export class TauriIpcService {
   /** The sessions of a server, or all of them with the imported ones; newest first. */
   sessionList(serverId: string | null): Promise<SessionSummary[]> {
     return this.call("session_list", { serverId });
+  }
+
+  /** One page of the MCP Registry: a request to the network. */
+  mcpRegistryList(search: string | null, cursor: string | null): Promise<McpRegistryPage> {
+    return this.call("mcp_registry_list", { search, cursor });
+  }
+
+  /** Opens a repository link in the browser; the core refuses all but `https`. */
+  mcpRegistryOpenLink(url: string): Promise<void> {
+    return this.call("mcp_registry_open_link", { url });
   }
 
   mockList(): Promise<Mock[]> {
