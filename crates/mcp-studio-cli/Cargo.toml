@@ -25,4 +25,5 @@ tokio-util = "0.7"
 libc = "0.2"
 
 [dev-dependencies]
+roxmltree = "0.21"
 tempfile = "3"
