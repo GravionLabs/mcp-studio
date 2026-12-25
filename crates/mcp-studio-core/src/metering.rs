@@ -162,6 +162,7 @@ mod tests {
             input_schema: JsonValue(schema),
             output_schema: None,
             annotations: None,
+            ui: None,
         }
     }
 
@@ -193,6 +194,19 @@ mod tests {
         );
         assert_eq!(cost.token_source, TokenSource::Estimate);
         assert_eq!(cost.cost, None);
+    }
+
+    #[test]
+    fn a_ui_does_not_change_the_tokens_of_a_tool() {
+        let plain = tool("a", "Short", json!({"type": "object"}));
+        let mut with_ui = plain.clone();
+        with_ui.ui = crate::explorer::ToolUi::from_meta(
+            json!({"ui": {"resourceUri": "ui://a-long/address/of/a/dashboard"}})
+                .as_object()
+                .unwrap(),
+        );
+        assert!(with_ui.ui.is_some());
+        assert_eq!(context_cost(&[with_ui], None), context_cost(&[plain], None));
     }
 
     #[test]

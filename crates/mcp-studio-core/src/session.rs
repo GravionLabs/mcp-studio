@@ -1749,6 +1749,7 @@ mod tests {
             input_schema: JsonValue::default(),
             output_schema: Some(JsonValue(serde_json::json!({"type": "object"}))),
             annotations: None,
+            ui: None,
         };
         let schemas = OutputSchemas::default();
         let before = schemas.generation();

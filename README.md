@@ -76,7 +76,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
 - **Browse registry**: list and search (by name) the servers of the
   [MCP Registry](https://registry.modelcontextprotocol.io), a public service that is only contacted
   when you open the page, and see the packages, remotes and repository of one.
-- **Explore**: capabilities, tools (with a parameter table and schemas), resources (including URI
+- **Explore**: capabilities, tools (with a parameter table and schemas; a tool with a user interface
+  (MCP Apps) has the mark **UI**, and its `ui://` resource is listed even when the server leaves it
+  out), resources (including URI
   templates), and prompts of a connected server; lists refresh when the server announces changes.
 - **Test**: call tools with a form generated from the JSON Schema (or raw JSON in an editor), with
   validation, progress, and cancellation. Read resources and get prompts. Results are rendered by
