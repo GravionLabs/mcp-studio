@@ -322,7 +322,7 @@ async fn document(
         "clientInfo": said.client_info,
     });
     masker.mask(&mut header);
-    own.header(&mut header);
+    own.header(&mut header, said.server_info_in_meta);
 
     let count = messages.len() as i64;
     let mut value = Map::new();
@@ -420,6 +420,19 @@ fn mask_at(value: &mut Value, steps: &[Step]) -> u32 {
     }
 }
 
+/// Like [`mask_at`], for a `value` that was at the keys of `place` in what `steps` start at. A path
+/// that ends above `value` masks the whole of it.
+fn mask_below(value: &mut Value, place: &[&str], steps: &[Step]) -> u32 {
+    let leads_here = place.iter().zip(steps).all(|(key, step)| match step {
+        Step::Every => true,
+        Step::Name(name) => name == key,
+    });
+    if !leads_here {
+        return 0;
+    }
+    mask_at(value, steps.get(place.len()..).unwrap_or_default())
+}
+
 /// [`MaskingRules`] ready to apply, with what each of them does.
 struct OwnRules {
     patterns: Vec<Option<Regex>>,
@@ -491,11 +504,24 @@ impl OwnRules {
     }
 
     /// Masks what the header of the file repeats from the messages: the patterns apply to all names
-    /// and infos, the paths to the server info as part of the result it came with.
-    fn header(&mut self, header: &mut Value) {
-        let mut result = json!({ "serverInfo": header["server"]["info"].take() });
-        self.paths(&mut result);
-        header["server"]["info"] = result["serverInfo"].take();
+    /// and infos, the paths to the server info as part of the result it came with. That is
+    /// `serverInfo`, and with `info_in_meta` its place in `_meta` too.
+    fn header(&mut self, header: &mut Value, info_in_meta: bool) {
+        if let Some(info) = header
+            .pointer_mut("/server/info")
+            .filter(|info| !info.is_null())
+        {
+            for (steps, check) in self.paths.iter().zip(&mut self.path_checks) {
+                let Some(steps) = steps else { continue };
+                let mut hits = mask_below(info, &["serverInfo"], steps);
+                // `/*` leads to both places, but the header has the info only once.
+                if hits == 0 && info_in_meta {
+                    hits = mask_below(info, &["_meta", SERVER_INFO_META], steps);
+                }
+                check.hits += hits;
+                self.hits += hits;
+            }
+        }
         for pointer in ["/server/name", "/server/info", "/clientInfo"] {
             if let Some(value) = header.pointer_mut(pointer) {
                 self.patterns(value);
@@ -616,6 +642,8 @@ fn quote_bare_masks(text: &str) -> Cow<'_, str> {
 struct Said {
     client_info: Option<Value>,
     server_info: Option<Value>,
+    /// Whether a result carried the server info in its `_meta`.
+    server_info_in_meta: bool,
     protocol_version: Option<String>,
 }
 
@@ -630,9 +658,10 @@ impl Said {
                 .and_then(object)
                 .or_else(|| object(&params["_meta"][CLIENT_INFO_META]));
         }
+        let in_meta = object(&result["_meta"][SERVER_INFO_META]);
+        self.server_info_in_meta |= in_meta.is_some();
         if self.server_info.is_none() {
-            self.server_info = object(&result["serverInfo"])
-                .or_else(|| object(&result["_meta"][SERVER_INFO_META]));
+            self.server_info = object(&result["serverInfo"]).or(in_meta);
         }
         // The answer to `initialize` names the agreed version; without one, each request does.
         if let Some(version) = result["protocolVersion"]
@@ -3278,6 +3307,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn paths_apply_to_the_server_info_of_meta_in_the_header() {
+        let f = fixture().await;
+        f.record(
+            "in",
+            &json!({"id": 1, "result": {"_meta": {SERVER_INFO_META:
+                {"name": "n", "title": "secret place"}}}}),
+        )
+        .await;
+
+        for path in [
+            "/_meta/io.modelcontextprotocol~1serverInfo/title",
+            "/*/*/title",
+            "/serverInfo/title",
+        ] {
+            let (_, file) = f.export_with(&rules(&[], &[path])).await;
+
+            assert_eq!(file["server"]["info"]["title"], MASK, "{path}");
+            assert_eq!(file["server"]["info"]["name"], "n", "{path}");
+        }
+        for path in ["/_meta", "/*"] {
+            let (text, file) = f.export_with(&rules(&[], &[path])).await;
+            let preview = f.preview_with(&rules(&[], &[path])).await;
+
+            assert!(!text.contains("secret place"), "{path}: {text}");
+            assert_eq!(file["server"]["info"], MASK, "{path}");
+            assert_eq!(hits(&preview.paths), [2], "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn paths_do_not_apply_to_a_server_info_that_is_not_there() {
+        let f = fixture().await;
+        f.record("in", &json!({"id": 1, "result": {}})).await;
+        let rules = rules(&[], &["/*", "/serverInfo"]);
+
+        let preview = f.preview_with(&rules).await;
+        let (_, file) = f.export_with(&rules).await;
+
+        assert_eq!(hits(&preview.paths), [0, 0]);
+        assert_eq!(file["server"]["info"], Value::Null);
+    }
+
+    #[tokio::test]
     async fn an_invalid_rule_is_named_at_its_place_and_stops_the_export() {
         let f = fixture().await;
         f.record("in", &json!({"id": 1, "result": "acme"})).await;
@@ -3347,7 +3419,7 @@ mod tests {
         // The first one would cut the secret apart if it came before the masking of secrets.
         for rules in [
             MaskingRules::default(),
-            rules(&["env"], &["/text"]),
+            rules(&["env"], &[]),
             rules(&["nothing"], &[]),
         ] {
             let (text, _) = f.export_with(&rules).await;
