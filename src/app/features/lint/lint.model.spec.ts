@@ -60,6 +60,18 @@ describe("sections", () => {
     ]);
   });
 
+  it("counts the findings about the hints of a tool as security", () => {
+    const result = sections(
+      report([
+        finding({ tool: "a", rule: "contradictoryHint", severity: "error" }),
+        finding({ tool: "b", rule: "missingHint", severity: "info" }),
+      ]),
+    );
+    expect(result.map((s) => [s.title, s.groups.map((g) => g.tool)])).toEqual([
+      ["Security", ["a", "b"]],
+    ]);
+  });
+
   it("leaves out empty sections", () => {
     expect(sections(report([finding()])).map((s) => s.title)).toEqual([null]);
     expect(sections(report([]))).toEqual([]);
@@ -114,5 +126,7 @@ describe("ruleTitle", () => {
     expect(ruleTitle("instructionToModel")).toBe("Instruction to the model");
     expect(ruleTitle("suspiciousText")).toBe("Suspicious text");
     expect(ruleTitle("undeclaredOutput")).toBe("Undeclared output");
+    expect(ruleTitle("contradictoryHint")).toBe("Contradictory hint");
+    expect(ruleTitle("missingHint")).toBe("Missing hint");
   });
 });

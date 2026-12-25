@@ -26,7 +26,12 @@ export function groupByTool(report: LintReport): ToolFindings[] {
   return [...groups].map(([tool, findings]) => ({ tool, findings, severity: worst(findings) }));
 }
 
-const SECURITY_RULES: ReadonlySet<LintRule> = new Set(["instructionToModel", "suspiciousText"]);
+const SECURITY_RULES: ReadonlySet<LintRule> = new Set([
+  "instructionToModel",
+  "suspiciousText",
+  "contradictoryHint",
+  "missingHint",
+]);
 
 export interface FindingSection {
   /** `"Security"`, or `null` for the findings about quality. */
@@ -63,6 +68,8 @@ const RULE_TITLES: Record<LintRule, string> = {
   oversizedServer: "Oversized server",
   instructionToModel: "Instruction to the model",
   suspiciousText: "Suspicious text",
+  contradictoryHint: "Contradictory hint",
+  missingHint: "Missing hint",
   undeclaredOutput: "Undeclared output",
 };
 

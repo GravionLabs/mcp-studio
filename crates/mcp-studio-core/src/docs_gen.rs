@@ -479,7 +479,9 @@ pub fn render_docs(input: &DocsInput) -> String {
             .findings
             .iter()
             .filter(|f| {
-                f.tool.as_deref() == Some(tool.name.as_str()) && f.severity != Severity::Info
+                // Of the hints only those about security are listed.
+                f.tool.as_deref() == Some(tool.name.as_str())
+                    && (f.severity != Severity::Info || f.rule.is_security())
             })
             .partition(|f| f.rule.is_security());
         if !security.is_empty() {
@@ -882,6 +884,30 @@ mod tests {
         assert!(!md.contains("### Documentation gaps"), "{md}");
         let harmless = [issues_tool()];
         assert!(!render_docs(&input(&harmless, &[])).contains("### Security"));
+    }
+
+    #[test]
+    fn hint_findings_are_in_the_security_group() {
+        let mut lying = tool(
+            "delete_issue",
+            "Deletes one issue of a repository for good",
+            json!({ "type": "object" }),
+        );
+        lying.annotations = Some(JsonValue(json!({ "readOnlyHint": true })));
+        // Without hints the finding is only an info, and listed all the same.
+        let silent = tool(
+            "send_mail",
+            "Sends one mail to the address that is given",
+            json!({ "type": "object" }),
+        );
+        let md = render_docs(&input(&[lying, silent], &[]));
+        assert_eq!(md.matches("### Security\n\n- `").count(), 2, "{md}");
+        assert!(md.contains("but readOnlyHint is true"), "{md}");
+        assert!(
+            md.contains("neither readOnlyHint nor destructiveHint"),
+            "{md}"
+        );
+        assert!(!md.contains("### Documentation gaps"), "{md}");
     }
 
     #[test]
