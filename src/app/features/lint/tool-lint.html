@@ -3,8 +3,8 @@
     <h3>Tool quality</h3>
     <p class="muted">
       A model chooses tools by their names, descriptions and parameters. These checks point at
-      definitions that make that harder, and at text that may steer the model or hide from you. They
-      are hints, not proof.
+      definitions that make that harder, at text that may steer the model or hide from you, and at
+      tools that write or delete without saying so. They are hints, not proof.
     </p>
     <p>
       <span [class.ok]="r.findings.length === 0">{{ summary() }}</span>
