@@ -6,7 +6,8 @@
 //! there are also `insist`, a tool that asks forever, and a prompt and resources that are not
 //! listed: the prompt [`INTERVIEW_PROMPT`] (asks for two inputs at once), [`WAIT_RESOURCE`] (first
 //! answers with only a request state), [`URL_RESOURCE`] (asks for a URL elicitation) and
-//! [`INSIST_RESOURCE`] (asks forever). With `--suspicious` it also
+//! [`INSIST_RESOURCE`] (asks forever). The tool `dashboard` names the UI [`DASHBOARD_RESOURCE`],
+//! which is not listed either. With `--suspicious` it also
 //! offers the tools of [`SUSPICIOUS_TOOLS`] for the security rules of the lint.
 
 // Sampling and roots are deprecated in the MCP spec (SEP-2577), but servers still use them.
@@ -37,7 +38,7 @@ use rmcp::{
         ElicitationAction, ElicitationSchema, GetPromptRequestParams, GetPromptResponse,
         GetPromptResult, InputRequest, InputRequiredResult, ListPromptsResult,
         ListResourceTemplatesResult, ListResourcesResult, ListRootsRequest, ListRootsResult,
-        ListToolsResult, LoggingLevel, PaginatedRequestParams, Prompt, PromptArgument,
+        ListToolsResult, LoggingLevel, MetaObject, PaginatedRequestParams, Prompt, PromptArgument,
         PromptMessage, ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse,
         ReadResourceResult, Resource, ResourceContents, ResourceTemplate,
         ResourceUpdatedNotificationParam, Role, SamplingMessage, ServerCapabilities, ServerConfig,
@@ -91,6 +92,18 @@ pub struct ElicitToolRequest {
 pub struct TouchRequest {
     #[schemars(description = "URI of the resource that changed")]
     pub uri: String,
+}
+
+/// The UI of the `dashboard` tool (MCP Apps). It is read but not listed.
+pub const DASHBOARD_RESOURCE: &str = "ui://mcp-studio/dashboard";
+
+fn dashboard_meta() -> MetaObject {
+    let mut meta = MetaObject::new();
+    meta.0.insert(
+        "ui".to_owned(),
+        serde_json::json!({ "resourceUri": DASHBOARD_RESOURCE }),
+    );
+    meta
 }
 
 /// The prompt that asks for the name of the user and the roots before it answers.
@@ -505,6 +518,14 @@ impl TestServer {
         Ok("notified".to_owned())
     }
 
+    #[tool(
+        description = "Show the dashboard of the server",
+        meta = dashboard_meta()
+    )]
+    fn dashboard(&self) -> String {
+        "dashboard".to_owned()
+    }
+
     #[tool(description = "Always fails with a tool error")]
     fn fail(&self) -> Result<String, String> {
         Err("intentional failure".to_owned())
@@ -662,6 +683,12 @@ impl ServerHandler for TestServer {
                     _ => InputRequiredResult::from_request_state("waited").into(),
                 })
             }
+            DASHBOARD_RESOURCE => Ok(ReadResourceResult::new(vec![ResourceContents::text(
+                "<!doctype html><title>Dashboard</title><p>MCP Studio reference server</p>",
+                DASHBOARD_RESOURCE,
+            )
+            .with_mime_type("text/html;profile=mcp-app")])
+            .into()),
             "test://greeting" => Ok(ReadResourceResult::new(vec![ResourceContents::text(
                 "Hello from MCP Studio",
                 request.uri.clone(),

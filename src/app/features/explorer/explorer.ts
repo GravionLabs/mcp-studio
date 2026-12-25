@@ -23,7 +23,9 @@ import {
   fillTemplate,
   matches,
   protocolSummary,
+  resourceEntries,
   templateVariables,
+  uiAddress,
 } from "./explorer.model";
 import { ExplorerStore } from "./explorer.store";
 import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
@@ -60,15 +62,16 @@ export class Explorer implements OnInit {
   protected readonly tools = computed(() =>
     this.snapshot().tools.filter((t) => matches(this.query(), t.name, t.title, t.description)),
   );
-  protected readonly resources = computed(() => {
+  private readonly allResources = computed(() => {
     const snap = this.snapshot();
     return [
-      ...snap.resources.map((r) => ({
-        key: r.uri,
-        label: r.name,
-        sub: r.uri,
-        item: r,
+      ...resourceEntries(snap.resources, snap.tools).map((entry) => ({
+        key: entry.uri,
+        label: entry.listed?.name ?? entry.uri,
+        sub: entry.uri,
+        item: entry.listed,
         template: false,
+        tools: entry.tools,
       })),
       ...snap.templates.map((t) => ({
         key: t.uriTemplate,
@@ -76,9 +79,14 @@ export class Explorer implements OnInit {
         sub: t.uriTemplate,
         item: t,
         template: true,
+        tools: [] as string[],
       })),
-    ].filter((r) => matches(this.query(), r.label, r.sub));
+    ];
   });
+  protected readonly resourceCount = computed(() => this.allResources().length);
+  protected readonly resources = computed(() =>
+    this.allResources().filter((r) => matches(this.query(), r.label, r.sub)),
+  );
   protected readonly prompts = computed(() =>
     this.snapshot().prompts.filter((p) => matches(this.query(), p.name, p.title, p.description)),
   );
@@ -178,6 +186,7 @@ export class Explorer implements OnInit {
   }
 
   protected readonly protocolSummary = protocolSummary;
+  protected readonly uiAddress = uiAddress;
 
   protected text(event: Event): string {
     return (event.target as HTMLInputElement).value;

@@ -348,7 +348,15 @@ export function createDemoBackend(): DemoBackend {
     server_set_log_level: (a) => void logLevels.set(text(a, "id"), text(a, "level")),
     oauth_status: () => false,
     resource_read: (a) => ({
-      contents: [{ uri: text(a, "uri"), mimeType: "text/plain", text: "-1 °C, light snow" }],
+      contents: [
+        text(a, "uri").startsWith("ui://")
+          ? {
+              uri: text(a, "uri"),
+              mimeType: "text/html;profile=mcp-app",
+              text: "<!doctype html><title>Issues</title>",
+            }
+          : { uri: text(a, "uri"), mimeType: "text/plain", text: "-1 °C, light snow" },
+      ],
     }),
     prompt_get: (a) => ({
       messages: [

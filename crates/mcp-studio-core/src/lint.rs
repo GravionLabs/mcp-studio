@@ -522,6 +522,7 @@ mod tests {
             input_schema: JsonValue(schema),
             output_schema: None,
             annotations: None,
+            ui: None,
         }
     }
 

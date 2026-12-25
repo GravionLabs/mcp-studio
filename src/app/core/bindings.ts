@@ -580,6 +580,38 @@ export type MaskingRules = {
 	paths: string[],
 };
 
+export type McpRegistryPackage = {
+	/**  For example `npm`, `pypi` or `oci`. */
+	registryType: string,
+	identifier: string,
+	version: string | null,
+	/**  For example `stdio` or `streamable-http`. */
+	transport: string | null,
+};
+
+export type McpRegistryPage = {
+	servers: McpRegistryServer[],
+	/**  Asks for the next page, with the same search. `None` after the last one. */
+	nextCursor: string | null,
+};
+
+export type McpRegistryRemote = {
+	transport: string,
+	url: string,
+};
+
+export type McpRegistryServer = {
+	name: string,
+	title: string | null,
+	description: string,
+	version: string,
+	packages: McpRegistryPackage[],
+	remotes: McpRegistryRemote[],
+	repositoryUrl: string | null,
+	deprecated: boolean,
+	statusMessage: string | null,
+};
+
 export type Message = {
 	role: Role,
 	content: ContentBlock[],
@@ -1244,6 +1276,8 @@ export type ToolInfo = {
 	inputSchema?: unknown,
 	outputSchema?: unknown | null,
 	annotations?: unknown | null,
+	/**  The UI the tool names in its `_meta`; [`list_tools`] fills it in. */
+	ui?: ToolUi | null,
 };
 
 /**
@@ -1265,6 +1299,18 @@ export type ToolTokens = {
 	name: string,
 	before: number | null,
 	after: number | null,
+};
+
+/**  The UI a tool names in its `_meta` (MCP Apps, SEP-1865). */
+export type ToolUi = {
+	/**  The address as the server wrote it; only a `ui://` address names a UI, see `problem`. */
+	resourceUri: string,
+	/**  Who may call the tool: `model`, `app`. */
+	visibility: string[],
+	/**  The address is in the old key `_meta["ui/resourceUri"]`. */
+	deprecated?: boolean,
+	/**  Why the address names no UI. */
+	problem?: string | null,
 };
 
 /**  How a server is reached. */
