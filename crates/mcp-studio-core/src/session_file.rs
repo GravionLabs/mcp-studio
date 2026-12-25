@@ -369,10 +369,7 @@ async fn known_secrets(
     let mut values = Vec::new();
     // A value written into a definition under a name like a secret is one too.
     let literal = |name: &str, value: &str, values: &mut Vec<String>| {
-        if (is_header(name) || named_like_secret(name))
-            && value.len() >= 4
-            && placeholders_in(value).is_empty()
-        {
+        if (is_header(name) || named_like_secret(name)) && value.len() >= 4 {
             values.push(value.to_owned());
         }
     };
@@ -412,14 +409,15 @@ async fn known_secrets(
             let Ok(resolved) = resolve_str(value, variables) else {
                 continue;
             };
-            if let Some(secret) = reference_name(&resolved) {
-                match read(secret)? {
+            match reference_name(&resolved) {
+                Some(secret) => match read(secret)? {
                     Some(secret) => {
                         values.push(secret);
                         found = true;
                     }
                     None => unset = Some(secret.to_owned()),
-                }
+                },
+                None => literal(name, &resolved, &mut values),
             }
         }
         if let Some(secret) = reference_name(value).filter(|_| !found) {
@@ -474,11 +472,30 @@ fn normalized(name: &str) -> String {
 }
 
 fn is_header(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
+    /// How the headers for API keys end, such as `X-Goog-Api-Key`, `Ocp-Apim-Subscription-Key`,
+    /// `X-Functions-Key` and `X-Auth-Token`. Without a hyphen, such a name is mostly a field.
+    const KEYS: [&str; 6] = [
+        "apikey",
+        "authkey",
+        "accesskey",
+        "functionskey",
+        "subscriptionkey",
+        "token",
+    ];
+    let plain = normalized(name);
     matches!(
-        normalized(name).as_str(),
+        plain.as_str(),
         "authorization" | "proxyauthorization" | "cookie" | "cookies" | "setcookie" | "xapikey"
-    ) || (lower.contains('-') && lower.ends_with("api-key"))
+    ) || name.eq_ignore_ascii_case("apikey")
+        || (name.contains('-')
+            && plain != "progresstoken"
+            && KEYS.iter().any(|end| plain.ends_with(end)))
+}
+
+/// Whether the key of an object names a header. `apiKey` is a header in a list or a line of
+/// headers, but as a key it is the usual spelling of a field.
+fn is_header_key(name: &str) -> bool {
+    is_header(name) && name != "apiKey"
 }
 
 fn named_like_secret(name: &str) -> bool {
@@ -587,6 +604,9 @@ impl Masker {
                     self.count(kind);
                     *value = MASK.into();
                 }
+                (None, Value::Array(items)) if in_schema && lists_names(&key) => {
+                    items.iter_mut().for_each(|item| self.walk(item, true));
+                }
                 (None, value) => self.walk(value, schema),
             }
             // A secret can be a key too.
@@ -687,7 +707,7 @@ impl Masker {
                     let paired = kind_of_pair(&names, key, value);
                     // A header in a text value is left to the passes over the text.
                     let listed = (value.is_array() || value.is_object() && !in_schema)
-                        && is_header(key)
+                        && is_header_key(key)
                         && holds_something(value);
                     let kind = paired.or(listed.then_some(Kind::Header));
                     match kind {
@@ -696,7 +716,14 @@ impl Masker {
                             *value = MASKED.into();
                             changed = true;
                         }
-                        None => changed |= self.shapes(value, schema),
+                        None => match value {
+                            Value::Array(items) if in_schema && lists_names(key) => {
+                                for item in items {
+                                    changed |= self.shapes(item, true);
+                                }
+                            }
+                            value => changed |= self.shapes(value, schema),
+                        },
                     }
                 }
             }
@@ -744,6 +771,11 @@ fn is_schema(key: &str) -> bool {
     matches!(key, "inputSchema" | "outputSchema" | "requestedSchema")
 }
 
+/// The lists of a schema in which a value does not belong to the name before it.
+fn lists_names(key: &str) -> bool {
+    matches!(key, "required" | "enum")
+}
+
 fn holds_something(value: &Value) -> bool {
     match value {
         Value::Null | Value::Bool(_) => false,
@@ -758,7 +790,7 @@ fn holds_something(value: &Value) -> bool {
 fn kind_of(name: &str, value: &Value) -> Option<Kind> {
     if !holds_something(value) {
         None
-    } else if is_header(name) {
+    } else if is_header_key(name) {
         Some(Kind::Header)
     } else if named_like_secret(name)
         || (named_like_token_list(name)
@@ -919,12 +951,21 @@ fn quoted_length(
     None
 }
 
+/// The list or object `text` starts with, and its length. `None` when it is cut off or escaped, so
+/// that its end is not known.
+fn nested_value(text: &str) -> Option<(Value, usize)> {
+    let mut values = serde_json::Deserializer::from_str(text).into_iter();
+    let value = values.next()?.ok()?;
+    Some((value, values.byte_offset()))
+}
+
 fn line_length(text: &str) -> usize {
     text.find(['\r', '\n']).unwrap_or(text.len())
 }
 
 /// Masks what follows `Authorization:`, `Cookie:` or an API key header in running text. Where it
-/// is not clear that the value ends earlier, the rest of the line is masked.
+/// is not clear that the value ends earlier, the rest of the line is masked, and the rest of the text
+/// for a list or an object.
 fn mask_header_lines(text: &str) -> (String, u32) {
     let mut out = String::with_capacity(text.len());
     let (mut copied, mut count) = (0, 0);
@@ -939,14 +980,32 @@ fn mask_header_lines(text: &str) -> (String, u32) {
             .map_or(0, |at| {
                 at + before[at..].chars().next().map_or(1, char::len_utf8)
             });
-        if !is_header(&before[start..]) {
-            continue;
-        }
         // `"Authorization": "…"` is a field of a document; its value ends with its own quote.
         let field = head[before.len()..].contains(['"', '\'']);
-        let mut from = colon + 1;
-        from += text[from..].len() - text[from..].trim_start_matches([' ', '\t']).len();
-        let own = opening_quote(&text[from..]).filter(|_| field);
+        let name = &before[start..];
+        if !is_header(name) || field && !is_header_key(name) {
+            continue;
+        }
+        let rest = &text[colon + 1..];
+        let rest = if field {
+            rest.trim_start()
+        } else {
+            rest.trim_start_matches([' ', '\t'])
+        };
+        let mut from = text.len() - rest.len();
+        if field && rest.starts_with(['{', '[']) {
+            let length = match nested_value(rest) {
+                Some((value, _)) if !holds_something(&value) => continue,
+                Some((_, length)) => length,
+                None => rest.len(),
+            };
+            out.push_str(&text[copied..from]);
+            out.push_str(&format!("\"{MASK}\""));
+            copied = from + length;
+            count += 1;
+            continue;
+        }
+        let own = opening_quote(rest).filter(|_| field);
         let length = if let Some(own) = own {
             from += own.0 + 1;
             quoted_length(text, from, own, |_| true)
@@ -995,7 +1054,7 @@ fn mask_named_values(text: &str) -> (String, u32) {
         let name = &head[before.len()..];
         // Header names are masked by `mask_header_lines`.
         if !before.ends_with(quote)
-            || is_header(name)
+            || is_header_key(name)
             || !(named_like_secret(name) || named_like_token_list(name))
         {
             continue;
@@ -1008,12 +1067,12 @@ fn mask_named_values(text: &str) -> (String, u32) {
                 .unwrap_or_else(|| line_length(&text[from..]));
             (length, MASK.to_owned())
         } else if rest.starts_with(['{', '[']) {
-            let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
-            let length = match values.next() {
-                Some(Ok(value)) if kind_of(name, &value).is_none() => continue,
-                Some(Ok(_)) => values.byte_offset(),
-                // Cut off or escaped, so where it ends is not known.
-                _ => line_length(rest),
+            let length = match nested_value(rest) {
+                Some((value, _)) if kind_of(name, &value).is_none() => continue,
+                Some((_, length)) => length,
+                // An object under `…Tokens` is not masked as a whole; its keys are looked at.
+                None if rest.starts_with('{') && !named_like_secret(name) => continue,
+                None => rest.len(),
             };
             (length, format!("\"{MASK}\""))
         } else {
@@ -1446,6 +1505,12 @@ mod tests {
                 "X-API-Key": "k1",
                 "api-key": "k2",
                 "text": "{'x-goog-api-key': 'k3'} X-Api-Key: k4",
+                "apikey": "k5",
+                "line": "Accept: */*\napikey: k6\nApiKey: k7",
+                "rawHeaders": ["apikey", "k8", "Accept", "*/*", "apiKey", "k9"],
+                "headers": {"Ocp-Apim-Subscription-Key": "k10", "X-Functions-Key": "k11"},
+                "azure": "Ocp-Apim-Subscription-Key: k12\nX-Auth-Token: k13",
+                "json": r#"Result: {"apikey": "k14", "raw": ["apikey", "k15"]}"#,
             }))
             .await;
 
@@ -1455,9 +1520,82 @@ mod tests {
                 "X-API-Key": MASK,
                 "api-key": MASK,
                 "text": format!("{{'x-goog-api-key': '{MASK}'}} X-Api-Key: {MASK}"),
+                "apikey": MASK,
+                "line": format!("Accept: */*\napikey: {MASK}\nApiKey: {MASK}"),
+                "rawHeaders": ["apikey", MASK, "Accept", "*/*", "apiKey", MASK],
+                "headers": {"Ocp-Apim-Subscription-Key": MASK, "X-Functions-Key": MASK},
+                "azure": format!("Ocp-Apim-Subscription-Key: {MASK}\nX-Auth-Token: {MASK}"),
+                "json": format!(r#"Result: {{"apikey":"{MASK}","raw":["apikey","{MASK}"]}}"#),
             })
         );
-        assert_eq!(masked.headers, 4);
+        assert_eq!(
+            masked,
+            MaskedCounts {
+                headers: 15,
+                ..MaskedCounts::default()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn lists_of_names_in_a_schema_are_kept() {
+        let f = fixture().await;
+        let schema = json!({"inputSchema": {
+            "properties": {"auth": {"enum": ["apiKey", "oauth"]}},
+            "required": ["apiKey", "city"],
+        }});
+        let payload = json!({"tool": schema, "text": format!("Tool: {schema}")});
+
+        let (message, masked) = f.mask(payload.clone()).await;
+
+        assert_eq!(message, payload);
+        assert_eq!(masked, MaskedCounts::default());
+    }
+
+    #[tokio::test]
+    async fn a_list_or_object_that_is_cut_off_is_masked_to_the_end_of_the_text() {
+        for (text, expected, headers) in [
+            (
+                "Result: {\n  \"secrets\": {\n    \"db\": \"LEAK\",\n    \"mail\": \"LEAK2\"\n  … truncated",
+                "Result: {\n  \"secrets\": \"[M]\"",
+                0,
+            ),
+            (
+                "{\n  \"secrets\": [\n    \"LEAK\",\n    \"LEAK2",
+                "{\n  \"secrets\": \"[M]\"",
+                0,
+            ),
+            (
+                "{\n  \"Set-Cookie\": [\n    \"sid=LEAK\",\n    \"b=LEAK2\"\n … truncated",
+                "{\n  \"Set-Cookie\": \"[M]\"",
+                1,
+            ),
+            // Only the document around the list is cut off.
+            (
+                "{\n  \"Set-Cookie\": [\n    \"sid=LEAK\"\n  ],\n  \"Cookie\": [],\n  \"a\": 1,\n … truncated",
+                "{\n  \"Set-Cookie\": \"[M]\",\n  \"Cookie\": [],\n  \"a\": 1,\n … truncated",
+                1,
+            ),
+            (
+                "{\n  \"tokens\": {\n    \"input\": 5,\n    \"access_token\": \"LEAK\",\n … truncated",
+                "{\n  \"tokens\": {\n    \"input\": 5,\n    \"access_token\": \"[M]\",\n … truncated",
+                0,
+            ),
+        ] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert_eq!(message["text"], expected.replace("[M]", MASK), "{text}");
+            assert_eq!(
+                masked,
+                MaskedCounts {
+                    headers,
+                    named_values: 1 - headers,
+                    ..MaskedCounts::default()
+                },
+                "{text}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1906,6 +2044,47 @@ mod tests {
 
         assert_eq!(message["text"], format!("you sent {MASK} and {MASK}"));
         assert_eq!(masked.secrets, 2);
+    }
+
+    #[tokio::test]
+    async fn a_header_or_variable_built_from_a_plain_variable_is_a_secret() {
+        let mut http = input();
+        http.transport = TransportKind::Http;
+        http.url = Some("http://localhost/mcp".into());
+        http.headers = BTreeMap::from([
+            ("Authorization".into(), "Bearer {{github_pat}}".into()),
+            ("X-Region".into(), "{{region}}".into()),
+        ]);
+        let mut stdio = input();
+        stdio.env = BTreeMap::from([
+            ("DB_PASSWORD".into(), "{{github_pat}}".into()),
+            ("REGION".into(), "{{region}}".into()),
+        ]);
+        for input in [http, stdio] {
+            let f = fixture_with(input).await;
+            for stage in ["prod", "test"] {
+                Environments::new(f.db.clone())
+                    .create(EnvironmentInput {
+                        name: stage.into(),
+                        variables: BTreeMap::from([
+                            ("github_pat".into(), format!("ghp-{stage}-LEAK")),
+                            ("region".into(), "westeurope".into()),
+                        ]),
+                    })
+                    .await
+                    .unwrap();
+            }
+
+            let (message, masked) = f
+                .mask(json!({"text": "you sent ghp-prod-LEAK ghp-test-LEAK to westeurope"}))
+                .await;
+
+            assert_eq!(
+                message["text"],
+                format!("you sent {MASK} {MASK} to westeurope")
+            );
+            assert_eq!(masked.secrets, 2);
+        }
     }
 
     #[tokio::test]
