@@ -12,6 +12,7 @@ use std::{
 };
 
 use mcp_studio_core::{
+    baseline::{compare, Baseline},
     db::Db,
     environments::{EnvironmentInput, Environments},
     events::{CollectingSink, ConnectionState},
@@ -134,6 +135,43 @@ async fn connects_lists_tools_records_and_disconnects() {
     assert!(ended.is_some());
     assert!(protocol.is_some());
     assert!(!h.sink.messages.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn the_baseline_of_an_unchanged_server_is_the_same_file_again() {
+    let h = harness().await;
+    let server = h
+        .registry
+        .create(stdio_server(&server_command(), &[]))
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("baseline.json");
+
+    let session = h.manager.connect(&server.id, None).await.expect("connect");
+    let first = Baseline::capture(&session.peer).await.unwrap();
+    first.write(&path).unwrap();
+    h.manager.disconnect(&server.id).await.unwrap();
+
+    let session = h
+        .manager
+        .connect(&server.id, None)
+        .await
+        .expect("reconnect");
+    let second = Baseline::capture(&session.peer).await.unwrap();
+    h.manager.disconnect(&server.id).await.unwrap();
+
+    assert!(first.tools.iter().any(|t| t.name == "echo"));
+    assert!(!first.resources.is_empty());
+    assert!(!first.resource_templates.is_empty());
+    assert!(!first.prompts.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        second.to_file_text().unwrap()
+    );
+    let comparison = compare(&Baseline::read(&path).unwrap(), &second);
+    assert_eq!(comparison.changes, []);
+    assert_eq!(comparison.tokens_before, comparison.tokens_after);
 }
 
 #[tokio::test]

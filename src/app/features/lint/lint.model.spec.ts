@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LintFinding, LintReport } from "../../core/bindings";
-import { countBySeverity, groupByTool, ruleTitle, summarize, worst } from "./lint.model";
+import { countBySeverity, groupByTool, ruleTitle, sections, summarize, worst } from "./lint.model";
 
 const finding = (overrides: Partial<LintFinding> = {}): LintFinding => ({
   tool: "a",
@@ -36,6 +36,33 @@ describe("groupByTool", () => {
 
   it("is empty without findings", () => {
     expect(groupByTool(report([]))).toEqual([]);
+  });
+});
+
+describe("sections", () => {
+  it("puts the security findings in a group of their own, first", () => {
+    const result = sections(
+      report([
+        finding({ tool: "a" }),
+        finding({ tool: "a", rule: "suspiciousText", severity: "error" }),
+        finding({ tool: "b", rule: "instructionToModel" }),
+      ]),
+    );
+    expect(result.map((s) => [s.title, s.groups.map((g) => [g.tool, g.severity])])).toEqual([
+      [
+        "Security",
+        [
+          ["a", "error"],
+          ["b", "warning"],
+        ],
+      ],
+      [null, [["a", "warning"]]],
+    ]);
+  });
+
+  it("leaves out empty sections", () => {
+    expect(sections(report([finding()])).map((s) => s.title)).toEqual([null]);
+    expect(sections(report([]))).toEqual([]);
   });
 });
 
@@ -84,6 +111,8 @@ describe("ruleTitle", () => {
   it("has a title for every rule", () => {
     expect(ruleTitle("overlappingTools")).toBe("Overlapping tools");
     expect(ruleTitle("missingRequired")).toBe("No required parameters");
+    expect(ruleTitle("instructionToModel")).toBe("Instruction to the model");
+    expect(ruleTitle("suspiciousText")).toBe("Suspicious text");
     expect(ruleTitle("undeclaredOutput")).toBe("Undeclared output");
   });
 });
