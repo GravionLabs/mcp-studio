@@ -18,9 +18,11 @@ import { VirtualList } from "../../ui/virtual-list/virtual-list";
 import { ServersStore } from "../servers/servers.store";
 import {
   describeResponseCheck,
+  detailActions,
   formatBytes,
   formatClock,
   formatTokens,
+  importedMark,
   labelFor,
   outputMark,
   prettyPayload,
@@ -28,6 +30,8 @@ import {
 } from "./inspector.model";
 import { InspectorStore } from "./inspector.store";
 import { SessionExport } from "./session-export";
+import { SessionList } from "./session-list";
+import { FileDialogService } from "../../core/file-dialog.service";
 import { callCost, formatCost, messageCost } from "../prices/prices.model";
 import { PricesStore } from "../prices/prices.store";
 
@@ -46,7 +50,7 @@ const METHODS = [
 /** Right column: every JSON-RPC message of every session, live. */
 @Component({
   selector: "app-inspector-panel",
-  imports: [VirtualList, JsonView, JsonDiffView, RouterLink, SessionExport],
+  imports: [VirtualList, JsonView, JsonDiffView, RouterLink, SessionExport, SessionList],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./inspector-panel.html",
   styleUrl: "./inspector-panel.css",
@@ -57,6 +61,7 @@ export class InspectorPanel implements OnInit {
   private readonly toasts = inject(ToastService);
   private readonly ipc = inject(TauriIpcService);
   private readonly prices = inject(PricesStore);
+  private readonly files = inject(FileDialogService);
   private readonly list = viewChild(VirtualList);
 
   protected readonly methods = METHODS;
@@ -68,6 +73,19 @@ export class InspectorPanel implements OnInit {
   protected readonly shown = signal<readonly MessageRecord[]>([]);
   protected readonly compareOpen = signal(false);
   protected readonly exportOpen = signal(false);
+  protected readonly sessionsOpen = signal(false);
+  protected readonly importing = signal(false);
+  /** The mark of the session the list is limited to, when that one is imported. */
+  protected readonly openedSession = computed(() => {
+    const id = this.store.filter().sessionId;
+    if (!id) return null;
+    const imported = this.store.imported().get(id);
+    return imported ? importedMark(imported) : "one session";
+  });
+  protected readonly actions = computed(() => {
+    const message = this.store.selected();
+    return new Set(message ? detailActions(message) : []);
+  });
   /** The server the export dialog starts with: the filtered one, else the selected message's. */
   protected readonly exportServerId = computed(
     () => this.store.filter().serverId || (this.store.selected()?.serverId ?? ""),
@@ -124,6 +142,41 @@ export class InspectorPanel implements OnInit {
       .startLive()
       .then(() => this.store.load())
       .catch((error: unknown) => this.toasts.fail("Could not load messages", error));
+    this.store
+      .loadImported()
+      .catch((error: unknown) => this.toasts.fail("Could not load the imported sessions", error));
+  }
+
+  /** The mark of a message of an imported session, or null. */
+  protected imported(message: MessageRecord): string | null {
+    const session = this.store.imported().get(message.sessionId);
+    return session ? importedMark(session) : null;
+  }
+
+  protected async importSession(): Promise<void> {
+    if (this.importing()) return;
+    this.importing.set(true);
+    try {
+      const path = await this.files.pickOpenPath(["json"], "Import session");
+      if (!path) return;
+      await this.store.importSession(path);
+      this.toasts.success("Session imported");
+    } catch (error) {
+      this.toasts.fail("Could not import the session", error);
+    } finally {
+      this.importing.set(false);
+    }
+  }
+
+  protected showAll(): void {
+    this.setFilter({ sessionId: "" });
+  }
+
+  protected openSession(id: string): void {
+    this.sessionsOpen.set(false);
+    this.store
+      .openSession(id)
+      .catch((error: unknown) => this.toasts.fail("Could not open the session", error));
   }
 
   protected label(message: MessageRecord) {

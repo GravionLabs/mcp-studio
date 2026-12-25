@@ -123,6 +123,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   file. Secrets of the server, authorization and cookie headers, bearer tokens and values under keys
   such as `password` or `apiKey` are masked, and you see how many before the file is written. Message
   contents can still be confidential.
+- **Import a session**: **Import session…** opens such a file in the inspector, read-only and marked
+  as imported with the names of the file and the server. **Sessions…** lists all sessions and removes
+  imported ones. The history retention applies to the imported messages too, by their own times.
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 

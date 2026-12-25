@@ -450,9 +450,19 @@ export class TauriIpcService {
     return this.call("tools_context_cost", { tools, model });
   }
 
-  /** The recorded sessions of a server, newest first. */
-  sessionList(serverId: string): Promise<SessionSummary[]> {
+  /** The sessions of a server, or all of them with the imported ones; newest first. */
+  sessionList(serverId: string | null): Promise<SessionSummary[]> {
     return this.call("session_list", { serverId });
+  }
+
+  /** Stores the session of a file as a new, imported session. */
+  sessionImport(path: string): Promise<SessionSummary> {
+    return this.call("session_import", { path });
+  }
+
+  /** Removes one imported session and its messages. */
+  sessionRemove(sessionId: string): Promise<void> {
+    return this.call("session_remove", { sessionId });
   }
 
   /** What exporting a session would mask. Writes nothing. */
