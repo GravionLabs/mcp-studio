@@ -3,6 +3,7 @@ name = "mcp-studio-proxy"
 description = "Stdio bridge that lets an MCP client talk to a server through MCP Studio, which records the traffic."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 

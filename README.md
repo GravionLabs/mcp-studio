@@ -171,7 +171,7 @@ through `npx`. The design is described in
 
 `mcp-studio-cli` runs a [flow file](docs/specs/flows.md) without the app, for scripts and CI. It
 keeps everything in memory and writes nothing to disk but the report you ask for with `--junit`. It is not part of the installers: build or
-install it with a current stable Rust toolchain and a C compiler.
+install it with Rust 1.100 or newer and a C compiler.
 
 ```bash
 # Install from the repository; add `--rev <commit>` to pin a version

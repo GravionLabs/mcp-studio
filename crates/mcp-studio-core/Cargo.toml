@@ -3,6 +3,7 @@ name = "mcp-studio-core"
 description = "MCP Studio domain core: registry, sessions, recording, metering. No Tauri dependency."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]

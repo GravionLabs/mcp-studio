@@ -3,6 +3,7 @@ name = "mcp-studio-testserver"
 description = "Deterministic reference MCP server (stdio and Streamable HTTP) used by integration tests."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 publish = false
 

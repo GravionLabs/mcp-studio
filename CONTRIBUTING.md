@@ -4,7 +4,8 @@ Thanks for helping! This guide covers the setup, the workflow, and what a good p
 
 ## Setup
 
-You need Node.js (see `.nvmrc`), pnpm, and a current stable Rust toolchain.
+You need Node.js (see `.nvmrc`), pnpm, and Rust through
+[rustup](https://rustup.rs): it installs the version pinned in `rust-toolchain.toml` (1.100.1).
 
 On Linux, Tauri needs system libraries:
 
