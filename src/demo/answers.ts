@@ -386,6 +386,7 @@ export function createDemoBackend(): DemoBackend {
     // No sample tool declares an output schema.
     message_output_check: () => ({ status: "notChecked" }),
     session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
+    mock_list: () => [],
     session_list: (a) => sessionsOf(a["serverId"]),
     session_export_rules: () => ({ patterns: [], paths: [] }),
     session_export_preview: (a) => {

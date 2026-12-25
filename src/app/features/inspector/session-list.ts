@@ -16,7 +16,10 @@ import { describeError } from "../../core/ipc-error";
 import { importedMark, sessionLabel } from "./inspector.model";
 import { InspectorStore } from "./inspector.store";
 
-/** All sessions, recorded and imported: opens one in the inspector, removes an imported one. */
+/**
+ * All sessions, recorded and imported: opens one in the inspector, makes a mock of one, removes an
+ * imported one.
+ */
 @Component({
   selector: "app-session-list",
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,6 +48,17 @@ export class SessionList implements OnInit {
 
   ngOnInit(): void {
     void this.load();
+  }
+
+  protected async createMock(session: SessionSummary): Promise<void> {
+    const name = await this.dialogs.prompt("Name of the mock", "", "Create");
+    if (name === null) return;
+    try {
+      const mock = await this.ipc.mockCreate(session.id, name);
+      this.toasts.success(`Mock ${mock.name} is served at ${mock.url}`);
+    } catch (error) {
+      this.toasts.fail("Could not create the mock", error);
+    }
   }
 
   protected async remove(session: SessionSummary): Promise<void> {

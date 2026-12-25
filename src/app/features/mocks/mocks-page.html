@@ -1,0 +1,39 @@
+<section class="page">
+  <h2>Mocks</h2>
+  <p class="muted">
+    A mock answers with the responses of a recorded session, without the real server, as long as MCP
+    Studio runs. Make one in the inspector with <strong>Sessions…</strong>, then
+    <strong>Create mock…</strong>. A client gets an answer only for a request with the same method
+    and parameters as a recorded one, also for the handshake.
+  </p>
+  @if (mocks(); as list) {
+    <ul>
+      @for (mock of list; track mock.id) {
+        <li class="mock">
+          <div class="head">
+            <strong>{{ mock.name }}</strong>
+            <span class="muted">{{ mock.responses }} recorded responses</span>
+            <button type="button" class="ghost" (click)="remove(mock)">Remove</button>
+          </div>
+          <div class="address">
+            <code>{{ mock.url }}</code>
+            <button type="button" class="ghost" (click)="copy(mock.url)">Copy</button>
+          </div>
+          <div class="muted">
+            Handshake:
+            @for (entry of mock.handshakes; track $index; let last = $last) {
+              {{ handshake(entry) }}{{ last ? "" : "; " }}
+            } @empty {
+              none recorded, so a client that needs one cannot connect
+            }
+          </div>
+        </li>
+      } @empty {
+        <li class="muted">There is no mock.</li>
+      }
+    </ul>
+  }
+  @if (problem()) {
+    <p class="problem" role="alert">{{ problem() }}</p>
+  }
+</section>

@@ -94,6 +94,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `history_list`, `history_clear`                                                             | Request history                             |
 | Command | `messages_query`, `message_output_check`                                                    | Inspector                                   |
 | Command | `session_list`, `session_export_preview`, `session_export`, `session_export_rules`          | Export of a recorded session                |
+| Command | `mock_list`, `mock_create`, `mock_remove`                                                   | Mocks of recorded sessions                  |
 | Command | `proxy_info`, `proxy_set_environment`                                                       | Proxy mode                                  |
 | Event   | `mcp://status`                                                                              | Connection state per server                 |
 | Event   | `mcp://message`                                                                             | Each recorded JSON-RPC message              |
@@ -177,6 +178,13 @@ Angular 22 with standalone components, signals, and zoneless change detection; s
   holds only view state and subscribes to events.
 - **Libraries**: CodeMirror 6 (JSON, Markdown, YAML); a small in-house JSON Schema form generator for
   the subset MCP tools use (instead of a heavy Formly dependency); `@foblex/flow` for the flow editor.
+
+## Mocks
+
+The local HTTP endpoint also serves `http://127.0.0.1:<port>/mock/<name>` (`http_proxy.rs`), with
+the same checks of `Host` and `Origin` as `/mcp/<server>`. It takes `POST`, answers with
+`application/json` (a notification with 202), assigns no session id and records nothing. The answer
+to one message comes from `mock.rs`, which knows no transport.
 
 ## Proxy mode
 

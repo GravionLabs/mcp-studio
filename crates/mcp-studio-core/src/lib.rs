@@ -30,6 +30,7 @@ pub mod lint;
 pub mod llm;
 pub mod message_store;
 pub mod metering;
+pub mod mock;
 pub mod model;
 pub mod oauth;
 pub mod otlp;

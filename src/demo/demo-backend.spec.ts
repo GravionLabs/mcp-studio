@@ -49,6 +49,7 @@ async function readEveryView(ipc: TauriIpcService) {
       ipc.clientRequestsPending(),
       ipc.proxyInfo(),
       ipc.sessionList(null),
+      ipc.mockList(),
       ipc.historyList({ serverId: null }),
       ipc.messagesQuery({ limit: 1000 }),
       ipc.sessionUsage(SESSION, "example-large"),

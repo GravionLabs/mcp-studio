@@ -36,6 +36,7 @@ use mcp_studio_core::{
         check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
     },
     metering::{self, ContextCost, SessionUsage},
+    mock::{self, Mock},
     model::{AppInfo, JsonValue},
     oauth,
     otlp::{ExportConfig, ExportStatus},
@@ -1103,6 +1104,28 @@ pub async fn session_list(
     server_id: Option<String>,
 ) -> CommandResult<Vec<SessionSummary>> {
     Ok(session_file::sessions(&state.db, server_id.as_deref()).await?)
+}
+
+#[tauri::command]
+pub async fn mock_list(state: State<'_, AppState>) -> CommandResult<Vec<Mock>> {
+    Ok(state.http_proxy.mocks().await?)
+}
+
+/// Copies the answered requests of a session into a new mock.
+#[tauri::command]
+pub async fn mock_create(
+    state: State<'_, AppState>,
+    session_id: String,
+    name: String,
+) -> CommandResult<Mock> {
+    let mut created = mock::create(&state.db, &session_id, &name).await?;
+    created.url = state.http_proxy.mock_url(&created.name);
+    Ok(created)
+}
+
+#[tauri::command]
+pub async fn mock_remove(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(mock::remove(&state.db, &id).await?)
 }
 
 /// Stores the session of a file as a new, imported session.

@@ -18,6 +18,8 @@ versioned migrations. Secrets are stored only as keyring references.
 | `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts                                                                                               |
 | `spans`                 | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                 |
 | `flows`                 | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                             |
+| `mocks`                 | id, name, name_key (the name in lowercase, unique), created_at — see Mocks below                                                                                                                                                                        |
+| `mock_responses`        | mock_id, position, method, params (without `_meta`, keys sorted), result or error (JSON), duration_ms                                                                                                                                                   |
 | `prices`                | model, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, currency                                                                                                                                                             |
 
 ## Rules
@@ -29,6 +31,15 @@ versioned migrations. Secrets are stored only as keyring references.
 - A secret in `servers.env` or `servers.headers` is written as `keyring:<service>/<key>` and resolved
   only in Rust when the process or request starts.
 - History retention is configurable on the Settings page (default: 30 days or 100,000 messages, whichever comes first). The limits are stored in the `settings` table under `retention` and applied at startup and when saved.
+
+## Mocks
+
+A mock (`mock.rs`) is a copy of the answered requests of one session: each request the client sent
+(`out`) with the response of the server (`in`) that has its id, in the order of the responses. It
+does not refer to the session, so retention and removing a session leave it alone. It is stored in
+one transaction and is not part of the workspace export. A request matches a row with the same method
+and `params`; the first by position is the answer. The payloads are those of `messages`, so secrets
+are masked in them. The duration is stored for a later latency option and not used yet.
 
 ## Export and import
 
@@ -120,6 +131,8 @@ the file. It runs the calls only with `--allow-tools`, without an environment, s
 | `0012_server_protocol_version`  | `servers.protocol_version`                    |
 | `0013_tool_definitions`         | `tool_definitions`, `tool_definition_reads`   |
 | `0014_flow_call_output_schema`  | `flow_run_calls.output_schema`                |
+| `0015_imported_sessions`        | Sessions without a server (origin `imported`) |
+| `0016_mocks`                    | `mocks`, `mock_responses`                     |
 
 ## Routing clients
 

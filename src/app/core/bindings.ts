@@ -639,6 +639,28 @@ export type MissingSecret = {
 	usedBy: string[],
 };
 
+/**  A mock, as it is listed. */
+export type Mock = {
+	id: string,
+	name: string,
+	/**  Where a client reaches it; filled by the endpoint that serves it. */
+	url: string,
+	createdAt: number,
+	/**  The recorded responses it holds. */
+	responses: number,
+	/**  The handshakes it can answer. */
+	handshakes: MockHandshake[],
+};
+
+/**  One recorded `initialize` or `server/discover`. */
+export type MockHandshake = {
+	method: string,
+	/**  The `protocolVersion` an `initialize` asked for. */
+	protocolVersion: string | null,
+	/**  Name and version of the client that sent `initialize`. */
+	client: string | null,
+};
+
 /**  The outcome of checking a tool result against the `outputSchema` of the tool. */
 export type OutputCheck = 
 /**  The tool declares no schema, reported an error, or the call was cancelled. */

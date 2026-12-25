@@ -4,6 +4,7 @@ import { ToolPlayground } from "./features/playground/tool-playground";
 import { HistoryPage } from "./features/history/history-page";
 import { ImportPage } from "./features/import/import-page";
 import { ClientsPage } from "./features/clients/clients-page";
+import { MocksPage } from "./features/mocks/mocks-page";
 import { PricesPage } from "./features/prices/prices-page";
 import { SettingsPage } from "./features/settings/settings-page";
 import { TracesPage } from "./features/traces/traces-page";
@@ -27,6 +28,7 @@ export const routes: Routes = [
     path: "flows/:id/edit",
     loadComponent: () => import("./features/flows/flow-editor").then((m) => m.FlowEditor),
   },
+  { path: "mocks", component: MocksPage },
   { path: "providers", component: ProvidersPage },
   { path: "prices", component: PricesPage },
   { path: "settings", component: SettingsPage },
