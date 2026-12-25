@@ -121,6 +121,9 @@
         @case ("docs") {
           <app-tool-docs [serverId]="s.id" [serverName]="s.name" />
         }
+        @case ("baseline") {
+          <app-baseline-panel [serverId]="s.id" [serverName]="s.name" />
+        }
         @case ("settings") {
           <dl>
             <dt>Transport</dt>

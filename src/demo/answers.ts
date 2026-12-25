@@ -1,8 +1,12 @@
 // The answers of the demo backend: every command a view calls to show itself, plus connecting and
 // calling a tool. Commands that would change stored data or leave the machine have no answer on
-// purpose; calling one is recorded like any unanswered command.
+// purpose; calling one is recorded like any unanswered command. `baseline_save` is the exception: it
+// answers without writing anything, so that the baseline page runs.
 
 import type {
+  Baseline,
+  BaselineComparison,
+  Change,
   ContextCost,
   Cost,
   HistoryFilter,
@@ -155,6 +159,64 @@ function contextCost(tools: ToolInfo[], model: unknown): ContextCost {
   return { tokens, tools: costs, tokenSource: "estimate", cost: priced(tokens, model) };
 }
 
+/** A sample baseline of the server; only the one of the weather server differs from it. */
+function compareBaseline({ id, name }: { id: string; name: string }): BaselineComparison {
+  const side = (tools: ToolInfo[]): Baseline => ({
+    format: "mcp-studio-baseline",
+    version: 1,
+    server: { name, version: "1.4.0" },
+    protocolVersion: "2025-11-25",
+    tools: [...tools].sort((a, b) => a.name.localeCompare(b.name)),
+    resources: RESOURCES[id] ?? [],
+    resourceTemplates: RESOURCE_TEMPLATES[id] ?? [],
+    prompts: PROMPTS[id] ?? [],
+  });
+  const tools = TOOLS[id] ?? [];
+  const earlier = structuredClone(tools);
+  const changes: Change[] = [];
+  const forecastTool = earlier.find((t) => t.name === "get_forecast");
+  if (id === WEATHER && forecastTool) {
+    const schema = forecastTool.inputSchema as { properties: Record<string, unknown> };
+    schema.properties["units"] = { type: "string", enum: ["metric", "imperial"] };
+    forecastTool.description = "Returns the weather forecast of a city.";
+    const change = { subject: "tool", name: "get_forecast" } as const;
+    changes.push(
+      {
+        ...change,
+        kind: "changed",
+        path: "description",
+        impact: "compatible",
+        message: "description changed",
+      },
+      {
+        ...change,
+        kind: "removed",
+        path: "inputSchema.properties.units",
+        impact: "breaking",
+        message: 'property "units" removed',
+      },
+    );
+  }
+  const names = tools.map((t) => t.name).sort();
+  const tokensIn = (list: ToolInfo[], tool: string) => tokensOf(list.find((t) => t.name === tool));
+  const total = (list: ToolInfo[]) => list.reduce((sum, t) => sum + tokensOf(t), 0);
+  return {
+    before: side(earlier),
+    after: side(tools),
+    comparison: {
+      changes,
+      tools: names.map((tool) => ({
+        name: tool,
+        before: tokensIn(earlier, tool),
+        after: tokensIn(tools, tool),
+      })),
+      tokensBefore: total(earlier),
+      tokensAfter: total(tools),
+      tokenSource: "estimate",
+    },
+  };
+}
+
 function callTool({ callId, toolName, arguments: input }: ToolCallRequest) {
   const cityName = (input as { city?: unknown } | null)?.city;
   const result =
@@ -235,6 +297,8 @@ export function createDemoBackend(): DemoBackend {
     resources_list: (a) => RESOURCES[text(a, "id")] ?? [],
     resource_templates_list: (a) => RESOURCE_TEMPLATES[text(a, "id")] ?? [],
     prompts_list: (a) => PROMPTS[text(a, "id")] ?? [],
+    baseline_save: (a) => void serverById(text(a, "id")),
+    baseline_compare: (a) => compareBaseline(serverById(text(a, "id"))),
     session_state: (a) => ({ subscriptions: [], logLevel: logLevels.get(text(a, "id")) ?? null }),
     server_set_log_level: (a) => void logLevels.set(text(a, "id"), text(a, "level")),
     oauth_status: () => false,

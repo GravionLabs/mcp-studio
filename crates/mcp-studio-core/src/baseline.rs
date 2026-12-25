@@ -112,6 +112,27 @@ pub struct Comparison {
     pub token_source: TokenSource,
 }
 
+/// A comparison together with both sides, so that a view can show what differs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BaselineComparison {
+    pub before: Baseline,
+    pub after: Baseline,
+    pub comparison: Comparison,
+}
+
+impl BaselineComparison {
+    /// Compares a server (`after`) with a baseline (`before`).
+    pub fn new(before: Baseline, after: Baseline) -> Self {
+        let comparison = compare(&before, &after);
+        Self {
+            before,
+            after,
+            comparison,
+        }
+    }
+}
+
 impl Baseline {
     pub fn new(
         details: &ServerDetails,
@@ -1408,5 +1429,14 @@ mod tests {
         );
         assert_eq!(comparison.tokens_after, cost(&after[0]) + cost(&after[1]));
         assert!(comparison.tokens_after > comparison.tokens_before);
+    }
+
+    #[test]
+    fn a_comparison_carries_both_sides() {
+        let before = baseline(vec![tool("gone", json!({}))]);
+        let after = baseline(vec![tool("new", json!({}))]);
+        let result = BaselineComparison::new(before.clone(), after.clone());
+        assert_eq!(result.comparison, compare(&before, &after));
+        assert_eq!((result.before, result.after), (before, after));
     }
 }

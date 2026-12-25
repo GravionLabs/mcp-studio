@@ -1,6 +1,7 @@
 import type { Signal } from "@angular/core";
 import { Injectable, inject, signal } from "@angular/core";
 import type {
+  BaselineComparison,
   AppInfo,
   CollectionNode,
   CollectionTree,
@@ -544,6 +545,14 @@ export class TauriIpcService {
 
   serverDetails(id: string): Promise<ServerDetails> {
     return this.call("server_details", { id });
+  }
+
+  baselineSave(id: string, path: string): Promise<void> {
+    return this.call("baseline_save", { id, path });
+  }
+
+  baselineCompare(id: string, path: string): Promise<BaselineComparison> {
+    return this.call("baseline_compare", { id, path });
   }
 
   toolsList(id: string): Promise<ToolInfo[]> {
