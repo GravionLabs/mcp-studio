@@ -2,7 +2,8 @@
 //! suite's server, and checks what it would do. No tool is called.
 //!
 //! What can be checked before the server is started (files, server name, secrets, model key) ends
-//! the program with exit code 2; after that the cases decide.
+//! the program with exit code 2, as does a `--junit` report that cannot be created or written; else
+//! the cases decide.
 
 use std::{path::PathBuf, process::ExitCode, sync::Arc};
 
@@ -25,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     common::{self, complain, read, say, usage_error, Registered, Watched},
     processes::Descendants,
-    report::{self, Format, Tested},
+    report::{self, Format, JunitFile, Tested},
     servers,
 };
 
@@ -44,7 +45,7 @@ Exit codes:
   1  a case failed or its model call failed, the server could not be connected, or the run was
      cancelled (Ctrl-C, --timeout)
   2  usage or configuration error: unreadable or invalid file, a suite without cases, unknown
-     server, missing secret or model key, invalid address";
+     server, missing secret or model key, invalid address, a --junit file that cannot be written";
 
 /// Run a test suite file and report each case.
 #[derive(Debug, clap::Args)]
@@ -65,6 +66,10 @@ pub struct TestArgs {
     /// How the results are printed
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
+
+    /// Also write a JUnit XML report to this file, one test case per case of the suite
+    #[arg(long, value_name = "FILE")]
+    junit: Option<PathBuf>,
 
     /// Cancel the run after this many seconds
     #[arg(long, value_name = "SECONDS", value_parser = clap::value_parser!(u64).range(1..))]
@@ -239,6 +244,7 @@ async fn run(args: TestArgs, secrets: Arc<dyn SecretStore>) -> Result<bool, Stri
         servers,
     } = prepare(&args, secrets).await?;
     let redactor = common::redactor(servers.secret_values.into_iter().chain(model_key).collect());
+    let junit = args.junit.as_deref().map(JunitFile::create).transpose()?;
 
     let descendants = Arc::new(Descendants::default());
     common::kill_on_panic(&descendants);
@@ -289,14 +295,14 @@ async fn run(args: TestArgs, secrets: Arc<dyn SecretStore>) -> Result<bool, Stri
     let finished = common::then_disconnect(work, &servers.sessions, &descendants).await;
     let timed_out = watcher.stop();
 
+    let finished = finished.unwrap_or_else(|| Err("the run stopped unexpectedly".to_owned()));
     let result = match finished {
-        Some(Ok(result)) => result,
-        Some(Err(error)) => {
+        Ok(result) => result,
+        Err(error) => {
             complain(&format!("error: {}", redactor.redact(&error)));
-            return Ok(false);
-        }
-        None => {
-            complain("error: the run stopped unexpectedly");
+            if let Some(junit) = junit {
+                junit.write(&report::failed_suite_junit(&suite.name, &error, &redactor))?;
+            }
             return Ok(false);
         }
     };
@@ -320,6 +326,9 @@ async fn run(args: TestArgs, secrets: Arc<dyn SecretStore>) -> Result<bool, Stri
             "error: the run took longer than {} seconds (--timeout)",
             args.timeout.unwrap_or_default()
         ));
+    }
+    if let Some(junit) = junit {
+        junit.write(&report::suite_junit(&suite.name, &result, &redactor))?;
     }
     Ok(result.passed == result.total)
 }

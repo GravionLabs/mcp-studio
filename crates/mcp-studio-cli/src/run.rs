@@ -1,8 +1,9 @@
 //! `mcp-studio-cli run`: runs a flow file against the servers of a config file.
 //!
-//! Everything is kept in an in-memory database, so nothing is written to disk. What can be checked
-//! before the first step (files, server names, inputs, secrets) ends the program with exit code 2;
-//! after that the status of the run decides. With `--format json` stdout holds the report of the run
+//! Everything is kept in an in-memory database, so nothing but the `--junit` report is written to
+//! disk. What can be checked before the first step (files, server names, inputs, secrets, whether
+//! the report can be created) ends the program with exit code 2; after that the status of the run
+//! decides, unless the report cannot be written (exit code 2). With `--format json` stdout holds the report of the run
 //! and nothing else (see [`crate::report`]).
 
 use std::{collections::BTreeMap, path::PathBuf, process::ExitCode, sync::Arc};
@@ -26,7 +27,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     common::{self, complain, read, say, usage_error, Watched},
     processes::Descendants,
-    report::{Format, Report},
+    report::{Format, JunitFile, Report},
     servers,
 };
 
@@ -44,7 +45,7 @@ Exit codes:
   0  the run succeeded
   1  the run failed or was cancelled (a step failed, a tool call was denied, Ctrl-C, --timeout)
   2  usage or configuration error: unreadable file, invalid YAML or flow, unknown server,
-     missing secret, wrong --input";
+     missing secret, wrong --input, a --junit file that cannot be written";
 
 /// Run a flow file against the servers of a config file.
 #[derive(Debug, clap::Args)]
@@ -74,6 +75,10 @@ pub struct RunArgs {
     /// How the run is printed: lines of text, or one JSON object
     #[arg(long, value_enum, default_value_t = Format::Text)]
     format: Format,
+
+    /// Also write a JUnit XML report to this file, one test case per step
+    #[arg(long, value_name = "FILE")]
+    junit: Option<PathBuf>,
 }
 
 fn key_value(text: &str) -> Result<(String, String), String> {
@@ -228,6 +233,8 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
     let interrupted =
         common::interrupted().map_err(|e| format!("could not listen for Ctrl-C: {e}"))?;
     let prepared = prepare(&args, secrets.clone()).await?;
+    let junit = args.junit.as_deref().map(JunitFile::create).transpose()?;
+    let flow_name = prepared.flow.name.clone();
 
     let descendants = Arc::new(Descendants::default());
     common::kill_on_panic(&descendants);
@@ -283,7 +290,11 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
     let run = match run {
         Ok(run) => run,
         Err(error) => {
-            print(&Report::without_run(error), args.format, &prepared.redactor);
+            let report = Report::without_run(error);
+            print(&report, args.format, &prepared.redactor);
+            if let Some(junit) = junit {
+                junit.write(&report.to_junit(&flow_name, &prepared.redactor))?;
+            }
             return Ok(RunStatus::Failed);
         }
     };
@@ -304,6 +315,12 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
             "error: the run took longer than {} seconds (--timeout)",
             args.timeout.unwrap_or_default()
         ));
+    }
+    if let Some(junit) = junit {
+        if denied {
+            report.explain_denial();
+        }
+        junit.write(&report.to_junit(&flow_name, &prepared.redactor))?;
     }
     Ok(status)
 }

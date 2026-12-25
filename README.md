@@ -158,7 +158,7 @@ through `npx`. The design is described in
 ## Run flows in CI
 
 `mcp-studio-cli` runs a [flow file](docs/specs/flows.md) without the app, for scripts and CI. It
-keeps everything in memory and writes nothing to disk. It is not part of the installers: build or
+keeps everything in memory and writes nothing to disk but the report you ask for with `--junit`. It is not part of the installers: build or
 install it with a current stable Rust toolchain and a C compiler.
 
 ```bash
@@ -236,16 +236,17 @@ elicitation) are declined.
 
 ### Exit codes
 
-| Code | Meaning                                                                                                  |
-| ---- | -------------------------------------------------------------------------------------------------------- |
-| 0    | the run succeeded                                                                                        |
-| 1    | the run failed or was cancelled (a step failed, a tool call was denied, Ctrl-C, timeout)                 |
-| 2    | usage or configuration error: unreadable file, invalid flow, unknown server, missing secret, wrong input |
+| Code | Meaning                                                                                                                                           |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | the run succeeded                                                                                                                                 |
+| 1    | the run failed or was cancelled (a step failed, a tool call was denied, Ctrl-C, timeout)                                                          |
+| 2    | usage or configuration error: unreadable file, invalid flow, unknown server, missing secret, wrong input, a `--junit` file that cannot be written |
 
 ### JSON output
 
 With `--format json` (the default is `text`) stdout holds one JSON object and nothing else; warnings
-and hints go to stderr. After exit code 2 no run started and stdout is empty. The second command
+and hints go to stderr. After exit code 2 no run started and stdout is empty (but see
+[JUnit report](#junit-report) for a report that cannot be written). The second command
 above prints this, here spread over several lines:
 
 ```json
@@ -316,6 +317,38 @@ With `flow.yaml` and `servers.json` in your repository, and your server installe
 
 The step fails when the run does, with the exit codes above; `result.json` then holds the error.
 
+### JUnit report
+
+`--junit <file>` of `run` and `test` also writes a JUnit XML report, next to whatever `--format`
+prints, so a CI system can show the run as tests:
+
+- A flow is one `<testsuite>` with its name and one `<testcase>` per step the run reached, with its
+  duration. A failed step has a `<failure>`, a cancelled one an `<error>`, a skipped one `<skipped>`.
+- A suite is one `<testsuite>` with its name and one `<testcase>` per case, named by the start of its
+  input. A failed case has a `<failure>` with the expectation and what the model did, a case whose
+  model call failed or was cancelled an `<error>`.
+- A run that fails without such a step or case, for example because the server cannot be connected,
+  has a `<testcase name="run">` with an `<error>`.
+
+Secrets are masked as in the other output, and control characters are removed. The file is written
+also when the run fails. A file that cannot be created ends the program with exit code 2 before
+anything runs; one that cannot be written after the run ends it with exit code 2 too.
+
+In GitHub Actions, upload the report also when the run fails:
+
+```yaml
+- run: >
+    mcp-studio-cli test suite.yaml --servers servers.json
+    --model anthropic:claude-sonnet-5-5 --junit report.xml
+  env:
+    ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+- uses: actions/upload-artifact@v7
+  if: always()
+  with:
+    name: mcp-studio-report
+    path: report.xml
+```
+
 ### Test suites
 
 `mcp-studio-cli test` runs every case of a suite file (the YAML the app exports) and tells whether
@@ -347,7 +380,8 @@ The output is one line per case, then `passed/total` and the tokens the provider
 `--format json` prints one object with `version: 1` instead. `--timeout <seconds>` cancels a run
 that takes longer. The exit code is 0 when every case passed, 1 when a case failed or errored (or
 the server could not be connected, or the run was cancelled) and 2 for usage and configuration
-errors, such as an unknown server, a missing key, an invalid file or a suite without cases.
+errors, such as an unknown server, a missing key, an invalid file, a suite without cases or a `--junit` file that cannot be
+written. [`--junit`](#junit-report) writes the cases as a JUnit report.
 
 ## Documents
 
