@@ -143,7 +143,11 @@ async fn the_baseline_of_an_unchanged_server_is_the_same_file_again() {
     first.write(&path).unwrap();
     h.manager.disconnect(&server.id).await.unwrap();
 
-    let session = h.manager.connect(&server.id, None).await.expect("reconnect");
+    let session = h
+        .manager
+        .connect(&server.id, None)
+        .await
+        .expect("reconnect");
     let second = Baseline::capture(&session.peer).await.unwrap();
     h.manager.disconnect(&server.id).await.unwrap();
 
