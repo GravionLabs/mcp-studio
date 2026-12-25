@@ -8,6 +8,7 @@ import type {
   HistoryFilter,
   LintReport,
   MessageFilter,
+  SessionSummary,
   SessionUsage,
   SpanFilter,
   ToolCallRequest,
@@ -71,6 +72,20 @@ function queryMessages(filter: Partial<MessageFilter>) {
     MESSAGES.find((m) => m.sessionId === session && m.jsonrpcId === id && m.method)?.method ??
     undefined;
   return MESSAGES.filter((m) => matchesFilter(m, state, methodOf)).slice(-(filter.limit ?? 500));
+}
+
+function sessionsOf(serverId: string): SessionSummary[] {
+  const messages = MESSAGES.filter((m) => m.serverId === serverId);
+  return [...new Set(messages.map((m) => m.sessionId))].map((id) => {
+    const own = messages.filter((m) => m.sessionId === id);
+    return {
+      id,
+      origin: "studio",
+      startedAt: own[0]?.ts ?? DEMO_NOW,
+      endedAt: own.at(-1)?.ts ?? DEMO_NOW,
+      messages: own.length,
+    };
+  });
 }
 
 function querySpans(filter: SpanFilter) {
@@ -257,6 +272,16 @@ export function createDemoBackend(): DemoBackend {
     history_list: (a) => queryHistory(a["filter"] as HistoryFilter),
     messages_query: (a) => queryMessages(a["filter"] as Partial<MessageFilter>),
     session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
+    session_list: (a) => sessionsOf(text(a, "serverId")),
+    session_export_preview: (a) => {
+      const messages = MESSAGES.filter((m) => m.sessionId === text(a, "sessionId"));
+      return {
+        masked: { secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 },
+        messages: messages.length,
+        lastMessageId: messages.at(-1)?.id ?? 0,
+        open: false,
+      };
+    },
     spans_query: (a) => querySpans(a["filter"] as SpanFilter),
     trace_export_config: () => ({
       enabled: false,

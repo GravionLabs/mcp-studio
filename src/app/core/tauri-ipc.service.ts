@@ -61,6 +61,9 @@ import type {
   ClientRequest,
   CompletionTarget,
   Completions,
+  MaskedCounts,
+  SessionExportPreview,
+  SessionSummary,
   SessionState,
   SamplingSuggestion,
   GeneratedFlow,
@@ -439,6 +442,20 @@ export class TauriIpcService {
   /** Tokens of the given tool definitions; with `model`, also the cost of sending them once. */
   toolsContextCost(tools: ToolInfo[], model: string | null): Promise<ContextCost> {
     return this.call("tools_context_cost", { tools, model });
+  }
+
+  /** The recorded sessions of a server, newest first. */
+  sessionList(serverId: string): Promise<SessionSummary[]> {
+    return this.call("session_list", { serverId });
+  }
+
+  /** What exporting a session would mask. Writes nothing. */
+  sessionExportPreview(sessionId: string): Promise<SessionExportPreview> {
+    return this.call("session_export_preview", { sessionId });
+  }
+
+  sessionExport(sessionId: string, lastMessageId: number, path: string): Promise<MaskedCounts> {
+    return this.call("session_export", { sessionId, lastMessageId, path });
   }
 
   sessionUsage(sessionId: string, model: string | null): Promise<SessionUsage> {

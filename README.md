@@ -109,6 +109,10 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   Ready-made configuration snippets included (see [Record a real client](#record-a-real-client)).
 - **Updates**: **Check for updates** in the status bar installs signed updates from GitHub releases.
   Nothing is checked in the background.
+- **Export a session**: **Export session…** in the inspector writes one recorded session to a JSON
+  file. Secrets of the server, authorization and cookie headers, bearer tokens and values under keys
+  such as `password` or `apiKey` are masked, and you see how many before the file is written. Message
+  contents can still be confidential.
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 

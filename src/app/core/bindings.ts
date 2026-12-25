@@ -439,6 +439,17 @@ export type LogSource =
 /**  MCP Studio itself (spawn, reconnect, ...). */
 "studio";
 
+/**  How many places of an exported file are masked, by what gave them away. */
+export type MaskedCounts = {
+	/**  Values of secrets the server uses, including those masked when the message was recorded. */
+	secrets: number,
+	/**  `Authorization`, `Cookie` and API key headers. */
+	headers: number,
+	bearerTokens: number,
+	/**  Values under keys named like a secret, such as `password` or `apiKey`. */
+	namedValues: number,
+};
+
 export type Message = {
 	role: Role,
 	content: ContentBlock[],
@@ -753,12 +764,33 @@ export type ServerInput = {
 	protocolVersion?: string | null,
 };
 
+/**  What an export would write. */
+export type SessionExportPreview = {
+	masked: MaskedCounts,
+	messages: number,
+	/**  The id of the newest message counted; [`export`] writes no newer one. */
+	lastMessageId: number,
+	/**  The session is still being recorded. */
+	open: boolean,
+};
+
 /**  What was set up in a live session. It ends with the session: a new connection starts clean. */
 export type SessionState = {
 	/**  The resources that are being watched. */
 	subscriptions: string[],
 	/**  The level sent with `logging/setLevel`, if any. */
 	logLevel: string | null,
+};
+
+/**  A recorded session of a server, as offered for export. */
+export type SessionSummary = {
+	id: string,
+	/**  `studio` or `proxy`. */
+	origin: string,
+	startedAt: number,
+	/**  Empty while the session is still being recorded. */
+	endedAt: number | null,
+	messages: number,
 };
 
 /**  Tokens and cost of one session. */

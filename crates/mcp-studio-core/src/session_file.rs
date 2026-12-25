@@ -1,0 +1,1308 @@
+//! Exports one recorded session as a JSON file, with secrets masked.
+//!
+//! The file holds the messages and what they say about the server and the client. It never holds
+//! the definition of the server: no environment values, headers, command line or paths.
+//!
+//! Masking works on the parsed messages, so a secret is found however it was escaped. See
+//! [`MaskedCounts`] for what is masked.
+
+use std::{io::Write, path::Path};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use specta::Type;
+
+use crate::{
+    db::{new_id, now_ms, Db, DbError, DbResult},
+    environments::Environments,
+    oauth::credential_key,
+    placeholders::placeholders_in,
+    registry::{Registry, ServerDefinition},
+    secrets::{reference_name, Redactor, SecretStore, MASK},
+};
+
+const FORMAT: &str = "mcp-studio-session";
+const VERSION: u32 = 1;
+
+const CLIENT_INFO_META: &str = "io.modelcontextprotocol/clientInfo";
+const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
+const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// A recorded session of a server, as offered for export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSummary {
+    pub id: String,
+    /// `studio` or `proxy`.
+    pub origin: String,
+    #[specta(type = u32)]
+    pub started_at: i64,
+    /// Empty while the session is still being recorded.
+    #[specta(type = Option<u32>)]
+    pub ended_at: Option<i64>,
+    #[specta(type = u32)]
+    pub messages: i64,
+}
+
+/// How many places of an exported file are masked, by what gave them away.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MaskedCounts {
+    /// Values of secrets the server uses, including those masked when the message was recorded.
+    pub secrets: u32,
+    /// `Authorization`, `Cookie` and API key headers.
+    pub headers: u32,
+    pub bearer_tokens: u32,
+    /// Values under keys named like a secret, such as `password` or `apiKey`.
+    pub named_values: u32,
+}
+
+/// What an export would write.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionExportPreview {
+    pub masked: MaskedCounts,
+    #[specta(type = u32)]
+    pub messages: i64,
+    /// The id of the newest message counted; [`export`] writes no newer one.
+    #[specta(type = u32)]
+    pub last_message_id: i64,
+    /// The session is still being recorded.
+    pub open: bool,
+}
+
+/// The sessions of a server, newest first.
+pub async fn sessions(db: &Db, server_id: &str) -> DbResult<Vec<SessionSummary>> {
+    let rows: Vec<(String, String, i64, Option<i64>, i64)> = sqlx::query_as(
+        "SELECT s.id, s.origin, s.started_at, s.ended_at, \
+         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) \
+         FROM sessions s WHERE s.server_id = ? ORDER BY s.started_at DESC, s.rowid DESC",
+    )
+    .bind(server_id)
+    .fetch_all(db.pool())
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, origin, started_at, ended_at, messages)| SessionSummary {
+                id,
+                origin,
+                started_at,
+                ended_at,
+                messages,
+            },
+        )
+        .collect())
+}
+
+/// What [`export`] would mask in the session as it is stored now. Writes nothing.
+pub async fn preview(
+    db: &Db,
+    secrets: &dyn SecretStore,
+    session_id: &str,
+) -> DbResult<SessionExportPreview> {
+    let document = document(db, secrets, session_id, None).await?;
+    Ok(SessionExportPreview {
+        masked: document.masked,
+        messages: document.messages,
+        last_message_id: document.last_message_id,
+        open: document.open,
+    })
+}
+
+/// Writes the session to `path`, completely or not at all. `last_message_id` limits the file to
+/// the messages a [`preview`] counted.
+pub async fn export(
+    db: &Db,
+    secrets: &dyn SecretStore,
+    session_id: &str,
+    last_message_id: Option<i64>,
+    path: &Path,
+) -> DbResult<MaskedCounts> {
+    let document = document(db, secrets, session_id, last_message_id).await?;
+    let text = serde_json::to_string_pretty(&document.value)
+        .map_err(|e| DbError::Invalid(e.to_string()))?;
+    write_atomically(path, &text)
+        .map_err(|e| DbError::Invalid(format!("could not write {}: {e}", path.display())))?;
+    Ok(document.masked)
+}
+
+/// Writes a temporary file next to `path` and renames it over `path`.
+fn write_atomically(path: &Path, content: &str) -> std::io::Result<()> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::other("the path names no file"))?;
+    let temporary = path.with_file_name(format!(".{}.{}.tmp", name.to_string_lossy(), new_id()));
+    let written = std::fs::File::create_new(&temporary)
+        .and_then(|mut file| {
+            file.write_all(content.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&temporary, path));
+    if written.is_err() {
+        // The failure to report is the one of writing, not of this clean-up.
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
+}
+
+struct Document {
+    value: Value,
+    masked: MaskedCounts,
+    messages: i64,
+    last_message_id: i64,
+    open: bool,
+}
+
+type SessionRow = (
+    String,
+    String,
+    i64,
+    Option<i64>,
+    Option<String>,
+    Option<String>,
+);
+
+type MessageRow = (i64, String, i64, i64, Option<i64>, Option<String>, String);
+
+async fn document(
+    db: &Db,
+    secrets: &dyn SecretStore,
+    session_id: &str,
+    up_to: Option<i64>,
+) -> DbResult<Document> {
+    let row: Option<SessionRow> = sqlx::query_as(
+        "SELECT server_id, origin, started_at, ended_at, protocol_version, server_info \
+         FROM sessions WHERE id = ?",
+    )
+    .bind(session_id)
+    .fetch_optional(db.pool())
+    .await?;
+    let (server_id, origin, started_at, ended_at, protocol_version, server_info) =
+        row.ok_or_else(|| DbError::NotFound(format!("session {session_id}")))?;
+    let server = Registry::new(db.clone()).get(&server_id).await?;
+    let mut masker = Masker::new(known_secrets(db, secrets, &server).await?);
+
+    let up_to = up_to.unwrap_or(i64::MAX);
+    let rows: Vec<MessageRow> = sqlx::query_as(
+        "SELECT id, direction, ts, bytes, tokens, token_source, payload FROM messages \
+         WHERE session_id = ? AND id <= ? ORDER BY id",
+    )
+    .bind(session_id)
+    .bind(up_to)
+    .fetch_all(db.pool())
+    .await?;
+    let newer: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE session_id = ? AND id > ?)",
+    )
+    .bind(session_id)
+    .bind(up_to)
+    .fetch_one(db.pool())
+    .await?;
+    // A file that lacks messages is not the whole session, even when the session has ended since.
+    let open = ended_at.is_none() || newer;
+
+    let mut said = Said::default();
+    let mut messages = Vec::with_capacity(rows.len());
+    let last_message_id = rows.last().map_or(0, |row| row.0);
+    for (id, direction, ts, bytes, tokens, token_source, payload) in rows {
+        // Keeping the text instead would leave the values under secret keys in it.
+        let mut payload: Value = serde_json::from_str(&payload).map_err(|e| {
+            DbError::Invalid(format!(
+                "message {id} cannot be read, nothing exported: {e}"
+            ))
+        })?;
+        said.read(&payload);
+        masker.mask(&mut payload);
+        messages.push(json!({
+            "direction": direction,
+            "ts": ts,
+            "bytes": bytes,
+            "tokens": tokens,
+            "tokenSource": token_source,
+            "message": payload,
+        }));
+    }
+
+    let stored_info = server_info.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    let mut header = json!({
+        "server": {
+            "name": server.input.name,
+            "info": stored_info.or(said.server_info),
+        },
+        "protocolVersion": protocol_version.or(said.protocol_version),
+        "clientInfo": said.client_info,
+    });
+    masker.mask(&mut header);
+
+    let count = messages.len() as i64;
+    let mut value = Map::new();
+    value.insert("format".into(), FORMAT.into());
+    value.insert("version".into(), VERSION.into());
+    value.insert("exportedAt".into(), now_ms().into());
+    if let Value::Object(header) = header {
+        value.extend(header);
+    }
+    value.insert("origin".into(), origin.into());
+    value.insert("startedAt".into(), started_at.into());
+    value.insert("endedAt".into(), json!(if open { None } else { ended_at }));
+    value.insert("open".into(), open.into());
+    value.insert("messages".into(), Value::Array(messages));
+    Ok(Document {
+        value: Value::Object(value),
+        masked: masker.counts,
+        messages: count,
+        last_message_id,
+        open,
+    })
+}
+
+/// What the messages of a session say about its two ends. A proxy recording does not store all of
+/// it with the session.
+#[derive(Default)]
+struct Said {
+    client_info: Option<Value>,
+    server_info: Option<Value>,
+    protocol_version: Option<String>,
+}
+
+impl Said {
+    fn read(&mut self, message: &Value) {
+        let params = &message["params"];
+        let result = &message["result"];
+        let object = |value: &Value| value.is_object().then(|| value.clone());
+        if self.client_info.is_none() {
+            let sent = (message["method"] == "initialize").then(|| &params["clientInfo"]);
+            self.client_info = sent
+                .and_then(object)
+                .or_else(|| object(&params["_meta"][CLIENT_INFO_META]));
+        }
+        if self.server_info.is_none() {
+            self.server_info = object(&result["serverInfo"])
+                .or_else(|| object(&result["_meta"][SERVER_INFO_META]));
+        }
+        // The answer to `initialize` names the agreed version; without one, each request does.
+        if let Some(version) = result["protocolVersion"]
+            .as_str()
+            .or_else(|| params["_meta"][PROTOCOL_VERSION_META].as_str())
+        {
+            self.protocol_version = Some(version.to_owned());
+        }
+    }
+}
+
+/// The values of all secrets the server uses now. Fails when one cannot be read, because the file
+/// could then hold it.
+async fn known_secrets(
+    db: &Db,
+    store: &dyn SecretStore,
+    server: &ServerDefinition,
+) -> DbResult<Vec<String>> {
+    let input = &server.input;
+    let read = |name: &str| {
+        store.get(name).map_err(|e| {
+            DbError::Invalid(format!(
+                "could not read the secret \"{name}\", nothing exported: {e}"
+            ))
+        })
+    };
+    let mut values = Vec::new();
+    // A value written into a definition under a name like a secret is one too.
+    let literal = |name: &str, value: &str, values: &mut Vec<String>| {
+        if named_like_secret(name) && value.len() >= 4 && placeholders_in(value).is_empty() {
+            values.push(value.to_owned());
+        }
+    };
+
+    for (name, value) in input.env.iter().chain(&input.headers) {
+        match reference_name(value) {
+            Some(secret) => values.push(read(secret)?.ok_or_else(|| {
+                DbError::NotFound(match store.missing_hint(secret) {
+                    Some(hint) => {
+                        format!("secret \"{secret}\" is not set, nothing exported: {hint}")
+                    }
+                    None => {
+                        format!("secret \"{secret}\" is missing from the keyring, nothing exported")
+                    }
+                })
+            })?),
+            None => literal(name, value, &mut values),
+        }
+    }
+    // Which environment a session was opened with is not recorded, so all of them count. A secret
+    // that is not set in one of them has no value to mask.
+    for environment in Environments::new(db.clone()).list().await? {
+        for (name, value) in &environment.input.variables {
+            match reference_name(value) {
+                Some(secret) => values.extend(read(secret)?),
+                None => literal(name, value, &mut values),
+            }
+        }
+    }
+    if input.oauth {
+        if let Some(stored) = read(&credential_key(&server.id))? {
+            let stored: Value = serde_json::from_str(&stored).map_err(|_| {
+                DbError::Invalid(
+                    "the stored sign-in of the server cannot be read, nothing exported".into(),
+                )
+            })?;
+            named_strings(&stored, &mut values);
+        }
+    }
+    // `Bearer abc` also shows up as `abc` alone.
+    let bare: Vec<String> = values
+        .iter()
+        .filter_map(|v| v.split_once(' '))
+        .filter(|(scheme, _)| {
+            ["bearer", "basic", "token"].contains(&scheme.to_ascii_lowercase().as_str())
+        })
+        .map(|(_, rest)| rest.trim().to_owned())
+        .collect();
+    values.extend(bare);
+    Ok(values)
+}
+
+/// The strings under keys named like a secret, at any depth.
+fn named_strings(value: &Value, found: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (key, value) in map {
+                match value {
+                    Value::String(text) if named_like_secret(key) => found.push(text.clone()),
+                    _ => named_strings(value, found),
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|item| named_strings(item, found)),
+        _ => {}
+    }
+}
+
+/// Lower case without separators: `X-API-Key`, `x_api_key` and `xApiKey` are one name.
+fn normalized(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn is_header(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    matches!(
+        normalized(name).as_str(),
+        "authorization" | "proxyauthorization" | "cookie" | "cookies" | "setcookie" | "xapikey"
+    ) || (lower.contains('-') && lower.ends_with("api-key"))
+}
+
+fn named_like_secret(name: &str) -> bool {
+    let name = normalized(name);
+    // The progress token only links notifications to their request.
+    if name == "progresstoken" {
+        return false;
+    }
+    [
+        "password",
+        "passwords",
+        "passwd",
+        "passphrase",
+        "secret",
+        "secrets",
+        "secretkey",
+        "accesskey",
+        "privatekey",
+        "apikey",
+        "apikeys",
+        "token",
+    ]
+    .iter()
+    .any(|end| name.ends_with(end))
+}
+
+/// `…Tokens` is mostly a count (`maxTokens`), so only text under such a name is a secret.
+fn named_like_token_list(name: &str) -> bool {
+    normalized(name).ends_with("tokens")
+}
+
+struct Masker {
+    known: Redactor,
+    counts: MaskedCounts,
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Header,
+    Named,
+}
+
+impl Masker {
+    fn new(known: Vec<String>) -> Self {
+        Self {
+            known: Redactor::new(known),
+            counts: MaskedCounts::default(),
+        }
+    }
+
+    fn mask(&mut self, value: &mut Value) {
+        self.walk(value, false);
+    }
+
+    /// `in_schema`: inside a JSON schema, where the keys under `properties` name parameters and
+    /// what stands under them describes them.
+    fn walk(&mut self, value: &mut Value, in_schema: bool) {
+        match value {
+            Value::String(text) => self.text(text, in_schema),
+            Value::Number(number) => {
+                let number = number.to_string();
+                if self.known.secrets().contains(&number) {
+                    self.counts.secrets += 1;
+                    *value = MASK.into();
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    self.walk(item, in_schema);
+                }
+            }
+            Value::Object(map) => self.object(map, in_schema),
+            Value::Null | Value::Bool(_) => {}
+        }
+    }
+
+    fn object(&mut self, map: &mut Map<String, Value>, in_schema: bool) {
+        // `{"name": "Authorization", "value": "..."}`.
+        let pair = ["name", "key", "header"]
+            .iter()
+            .filter_map(|field| map.get(*field)?.as_str())
+            .find_map(|name| kind_of(name, map.get("value")?));
+        let entries = std::mem::take(map);
+        for (mut key, mut value) in entries {
+            let schema = in_schema
+                || matches!(
+                    key.as_str(),
+                    "inputSchema" | "outputSchema" | "requestedSchema"
+                );
+            match kind_of(&key, &value).or(pair.filter(|_| key == "value")) {
+                Some(_) if in_schema && value.is_object() => {
+                    self.described(&mut value);
+                    self.walk(&mut value, true);
+                }
+                Some(kind) => {
+                    match kind {
+                        Kind::Header => self.counts.headers += 1,
+                        Kind::Named => self.counts.named_values += 1,
+                    }
+                    value = MASK.into();
+                }
+                None => self.walk(&mut value, schema),
+            }
+            // A secret can be a key too.
+            let redacted = self.known.redact(&key);
+            if redacted != key {
+                self.counts.secrets += 1;
+                key = redacted;
+            }
+            // Two keys can become the same one; neither value is dropped.
+            while map.contains_key(&key) {
+                key.push('_');
+            }
+            map.insert(key, value);
+        }
+    }
+
+    /// The values a schema gives for a parameter named like a secret.
+    fn described(&mut self, schema: &mut Value) {
+        for field in ["default", "const", "examples", "enum"] {
+            if let Some(value) = schema.get_mut(field) {
+                if holds_something(value) {
+                    self.counts.named_values += 1;
+                    *value = MASK.into();
+                }
+            }
+        }
+    }
+
+    fn text(&mut self, text: &mut String, in_schema: bool) {
+        // Known secrets first: one may itself be a JSON document.
+        let redacted = self.known.redact(text);
+        // JSON inside a string, such as the text of a tool result.
+        if redacted.trim_start().starts_with(['{', '[']) {
+            if let Ok(mut inner) = serde_json::from_str::<Value>(&redacted) {
+                let before = inner.clone();
+                self.walk(&mut inner, in_schema);
+                *text = if inner == before {
+                    redacted
+                } else {
+                    inner.to_string()
+                };
+                return;
+            }
+        }
+        let (redacted, headers) = mask_header_lines(&redacted);
+        let (redacted, bearer) = mask_bearer_tokens(&redacted);
+        // Every other mask in the text stands for a known secret, masked now or when recorded.
+        let all = redacted.matches(MASK).count() as u32;
+        self.counts.headers += headers;
+        self.counts.bearer_tokens += bearer;
+        self.counts.secrets += all.saturating_sub(headers + bearer);
+        *text = redacted;
+    }
+}
+
+fn holds_something(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        Value::Number(_) => true,
+    }
+}
+
+/// Whether the value under `name` is to be masked as a whole.
+fn kind_of(name: &str, value: &Value) -> Option<Kind> {
+    if !holds_something(value) {
+        None
+    } else if is_header(name) {
+        Some(Kind::Header)
+    } else if named_like_secret(name)
+        || (named_like_token_list(name)
+            && (value.is_string()
+                || value
+                    .as_array()
+                    .is_some_and(|items| items.iter().any(Value::is_string))))
+    {
+        Some(Kind::Named)
+    } else {
+        None
+    }
+}
+
+/// Masks what follows `Authorization:`, `Cookie:` or an API key header in running text.
+fn mask_header_lines(text: &str) -> (String, u32) {
+    // Lower case of ASCII letters only, so positions are those of `text`.
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut count) = (0, 0);
+    for (colon, _) in text.match_indices(':') {
+        if colon < copied {
+            continue;
+        }
+        let before = lower[..colon].trim_end_matches(['"', '\'']);
+        let start = before
+            .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .map_or(0, |at| {
+                at + before[at..].chars().next().map_or(1, char::len_utf8)
+            });
+        if !is_header(&before[start..]) {
+            continue;
+        }
+        let mut from = colon + 1;
+        from += text[from..].len() - text[from..].trim_start_matches([' ', '\t']).len();
+        // The value ends with its own quote, with the quote around the whole header, or the line.
+        let quote = |c: Option<char>| c.filter(|c| matches!(c, '"' | '\''));
+        let own = quote(text[from..].chars().next());
+        if own.is_some() {
+            from += 1;
+        }
+        let end = own.or_else(|| quote(before[..start].chars().next_back()));
+        let length = text[from..]
+            .find(|c| c == '\r' || c == '\n' || Some(c) == end)
+            .unwrap_or(text.len() - from);
+        if length == 0 {
+            continue;
+        }
+        out.push_str(&text[copied..from]);
+        out.push_str(MASK);
+        copied = from + length;
+        count += 1;
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+/// Masks the token of every `Bearer <token>`.
+fn mask_bearer_tokens(text: &str) -> (String, u32) {
+    const SCHEME: &str = "bearer ";
+    // Words that follow "bearer" in descriptions.
+    const PROSE: [&str; 6] = [
+        "token",
+        "tokens",
+        "auth",
+        "authentication",
+        "authorization",
+        "scheme",
+    ];
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut count) = (0, 0);
+    for (at, _) in lower.match_indices(SCHEME) {
+        if at < copied || lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+            continue;
+        }
+        let rest = &text[at + SCHEME.len()..];
+        let from = text.len() - rest.trim_start_matches(' ').len();
+        let value = &text[from..];
+        let length = if value.starts_with(MASK) {
+            MASK.len()
+        } else {
+            value
+                .find(|c: char| !(c.is_ascii_alphanumeric() || "._~+/=-|:%".contains(c)))
+                .unwrap_or(value.len())
+        };
+        let token = value[..length].trim_end_matches(['.', ':']);
+        let word = token.to_ascii_lowercase();
+        if token.is_empty()
+            || PROSE.contains(&word.as_str())
+            // The parameters of a `WWW-Authenticate` challenge.
+            || word.starts_with("realm=")
+            || word.starts_with("error=")
+        {
+            continue;
+        }
+        out.push_str(&text[copied..from]);
+        out.push_str(MASK);
+        copied = from + token.len();
+        count += 1;
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        environments::EnvironmentInput,
+        registry::{ServerInput, TransportKind},
+        secrets::MemoryStore,
+    };
+    use std::collections::BTreeMap;
+
+    struct Fixture {
+        db: Db,
+        store: MemoryStore,
+        server_id: String,
+        directory: tempfile::TempDir,
+    }
+
+    fn input() -> ServerInput {
+        ServerInput {
+            name: "Weather".into(),
+            transport: TransportKind::Stdio,
+            command: Some("/home/someone/bin/weather".into()),
+            args: vec!["--verbose".into()],
+            env: BTreeMap::from([
+                ("API_KEY".into(), "keyring:env-key".into()),
+                ("REGION".into(), "region-of-the-user".into()),
+            ]),
+            cwd: Some("/home/someone/project".into()),
+            url: None,
+            headers: BTreeMap::new(),
+            tags: vec![],
+            oauth: false,
+            oauth_client_id: None,
+            oauth_scopes: None,
+            oauth_callback_port: None,
+            azure_credentials: false,
+            roots: vec![],
+            protocol_version: None,
+        }
+    }
+
+    async fn fixture_with(input: ServerInput) -> Fixture {
+        let db = Db::open_in_memory().await.unwrap();
+        let store = MemoryStore::default();
+        store.set("env-key", "s3cr3t-env-value").unwrap();
+        let server = Registry::new(db.clone()).create(input).await.unwrap();
+        sqlx::query(
+            "INSERT INTO sessions (id, server_id, origin, started_at, ended_at) \
+             VALUES ('sess', ?, 'studio', 1000, 2000)",
+        )
+        .bind(&server.id)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        Fixture {
+            db,
+            store,
+            server_id: server.id,
+            directory: tempfile::tempdir().unwrap(),
+        }
+    }
+
+    async fn fixture() -> Fixture {
+        fixture_with(input()).await
+    }
+
+    impl Fixture {
+        async fn record(&self, direction: &str, payload: &Value) -> i64 {
+            sqlx::query_scalar(
+                "INSERT INTO messages (session_id, direction, payload, bytes, tokens, token_source, ts) \
+                 VALUES ('sess', ?, ?, 42, 7, 'estimate', 1500) RETURNING id",
+            )
+            .bind(direction)
+            .bind(payload.to_string())
+            .fetch_one(self.db.pool())
+            .await
+            .unwrap()
+        }
+
+        async fn export(&self) -> (String, MaskedCounts) {
+            let path = self.directory.path().join("session.json");
+            let masked = export(&self.db, &self.store, "sess", None, &path)
+                .await
+                .unwrap();
+            (std::fs::read_to_string(path).unwrap(), masked)
+        }
+
+        /// The exported message of the only one recorded.
+        async fn mask(&self, payload: Value) -> (Value, MaskedCounts) {
+            self.record("out", &payload).await;
+            let (text, masked) = self.export().await;
+            let file: Value = serde_json::from_str(&text).unwrap();
+            (file["messages"][0]["message"].clone(), masked)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_file_has_a_fixed_structure() {
+        let f = fixture().await;
+        f.record(
+            "out",
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "clientInfo": {"name": "studio", "version": "1"}}}),
+        )
+        .await;
+        f.record(
+            "in",
+            &json!({"jsonrpc": "2.0", "id": 1, "result": {
+                "protocolVersion": "2025-06-18", "serverInfo": {"name": "weather", "version": "2"}}}),
+        )
+        .await;
+
+        let (text, masked) = f.export().await;
+
+        let exported_at = serde_json::from_str::<Value>(&text).unwrap()["exportedAt"].clone();
+        let expected = r#"{
+  "format": "mcp-studio-session",
+  "version": 1,
+  "exportedAt": 0,
+  "server": {
+    "name": "Weather",
+    "info": {
+      "name": "weather",
+      "version": "2"
+    }
+  },
+  "protocolVersion": "2025-06-18",
+  "clientInfo": {
+    "name": "studio",
+    "version": "1"
+  },
+  "origin": "studio",
+  "startedAt": 1000,
+  "endedAt": 2000,
+  "open": false,
+  "messages": [
+    {
+      "direction": "out",
+      "ts": 1500,
+      "bytes": 42,
+      "tokens": 7,
+      "tokenSource": "estimate",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+          "clientInfo": {
+            "name": "studio",
+            "version": "1"
+          }
+        }
+      }
+    },
+    {
+      "direction": "in",
+      "ts": 1500,
+      "bytes": 42,
+      "tokens": 7,
+      "tokenSource": "estimate",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "protocolVersion": "2025-06-18",
+          "serverInfo": {
+            "name": "weather",
+            "version": "2"
+          }
+        }
+      }
+    }
+  ]
+}"#;
+        assert_eq!(
+            text,
+            expected.replace(
+                "\"exportedAt\": 0",
+                &format!("\"exportedAt\": {exported_at}")
+            )
+        );
+        assert_eq!(masked, MaskedCounts::default());
+    }
+
+    #[tokio::test]
+    async fn the_file_holds_nothing_of_the_server_definition() {
+        let f = fixture().await;
+        f.record("out", &json!({"method": "ping"})).await;
+
+        let (text, _) = f.export().await;
+
+        for hidden in [
+            "/home/someone",
+            "--verbose",
+            "region-of-the-user",
+            "s3cr3t-env-value",
+            "env-key",
+        ] {
+            assert!(!text.contains(hidden), "{hidden}");
+        }
+    }
+
+    #[tokio::test]
+    async fn secrets_of_the_server_are_masked() {
+        let mut input = input();
+        input.transport = TransportKind::Http;
+        input.url = Some("http://localhost/mcp".into());
+        input.headers = BTreeMap::from([
+            ("X-Custom".into(), "keyring:header".into()),
+            ("X-Other".into(), "keyring:env-key".into()),
+        ]);
+        let f = fixture_with(input).await;
+        // Escaped in the stored text, so a plain replacement would miss it.
+        f.store.set("header", "Bearer quo\"ted\\value").unwrap();
+        Environments::new(f.db.clone())
+            .create(EnvironmentInput {
+                name: "Staging".into(),
+                variables: BTreeMap::from([
+                    ("HOST".into(), "keyring:environment".into()),
+                    ("UNSET".into(), "keyring:nowhere".into()),
+                ]),
+            })
+            .await
+            .unwrap();
+        f.store.set("environment", "from-the-environment").unwrap();
+
+        let (message, masked) = f
+            .mask(json!({
+                "text": "a s3cr3t-env-value b from-the-environment",
+                "header": "quo\"ted\\value",
+                "s3cr3t-env-value": 1,
+                "recorded": MASK,
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "text": format!("a {MASK} b {MASK}"),
+                "header": MASK,
+                MASK: 1,
+                "recorded": MASK,
+            })
+        );
+        assert_eq!(masked.secrets, 5);
+    }
+
+    #[tokio::test]
+    async fn secrets_in_the_environment_of_a_server_are_masked() {
+        let f = fixture().await;
+
+        let (message, masked) = f.mask(json!({"text": "s3cr3t-env-value"})).await;
+
+        assert_eq!(message["text"], MASK);
+        assert_eq!(masked.secrets, 1);
+    }
+
+    #[tokio::test]
+    async fn a_secret_is_found_whatever_its_shape() {
+        let mut input = input();
+        input.env = BTreeMap::from([
+            ("KEY_FILE".into(), "keyring:document".into()),
+            ("PIN".into(), "keyring:number".into()),
+            ("DB_PASSWORD".into(), "written-in-the-definition".into()),
+        ]);
+        let f = fixture_with(input).await;
+        f.store.set("document", r#"{"key":"k"}"#).unwrap();
+        f.store.set("number", "90817263").unwrap();
+
+        let (message, masked) = f
+            .mask(json!({
+                "file": r#"{"key":"k"}"#,
+                "pin": 90817263,
+                "literal": "written-in-the-definition",
+            }))
+            .await;
+
+        assert_eq!(message, json!({"file": MASK, "pin": MASK, "literal": MASK}));
+        assert_eq!(masked.secrets, 3);
+    }
+
+    #[tokio::test]
+    async fn oauth_tokens_of_the_server_are_masked() {
+        let mut input = input();
+        input.transport = TransportKind::Http;
+        input.url = Some("http://localhost/mcp".into());
+        input.oauth = true;
+        let f = fixture_with(input).await;
+        f.store
+            .set(
+                &credential_key(&f.server_id),
+                r#"{"client_id":"app","token_response":{"access_token":"the-access","refresh_token":"the-refresh"}}"#,
+            )
+            .unwrap();
+
+        let (message, masked) = f.mask(json!({"text": "the-access the-refresh app"})).await;
+
+        assert_eq!(message["text"], format!("{MASK} {MASK} app"));
+        assert_eq!(masked.secrets, 2);
+    }
+
+    #[tokio::test]
+    async fn authorization_headers_are_masked() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "headers": {"Authorization": "Basic dXNlcg==", "proxy-authorization": "x"},
+                "list": [{"name": "authorization", "value": "abc"}],
+                "text": "curl -H \"Authorization: Basic dXNlcg==\" http://x\nAuthorization: Digest a=1, b=2\nnext",
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "headers": {"Authorization": MASK, "proxy-authorization": MASK},
+                "list": [{"name": "authorization", "value": MASK}],
+                "text": format!("curl -H \"Authorization: {MASK}\" http://x\nAuthorization: {MASK}\nnext"),
+            })
+        );
+        assert_eq!(masked.headers, 5);
+        assert_eq!(masked.secrets, 0);
+    }
+
+    #[tokio::test]
+    async fn cookie_headers_are_masked() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "Cookie": "sid=1",
+                "Set-Cookie": ["a=1", "b=2"],
+                "text": "Cookie: sid=1; theme=dark\r\nAccept: */*",
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "Cookie": MASK,
+                "Set-Cookie": MASK,
+                "text": format!("Cookie: {MASK}\r\nAccept: */*"),
+            })
+        );
+        assert_eq!(masked.headers, 3);
+    }
+
+    #[tokio::test]
+    async fn api_key_headers_are_masked() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "X-API-Key": "k1",
+                "api-key": "k2",
+                "text": "{'x-goog-api-key': 'k3'} X-Api-Key: k4",
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "X-API-Key": MASK,
+                "api-key": MASK,
+                "text": format!("{{'x-goog-api-key': '{MASK}'}} X-Api-Key: {MASK}"),
+            })
+        );
+        assert_eq!(masked.headers, 4);
+    }
+
+    #[tokio::test]
+    async fn bearer_tokens_are_masked() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "text": "send Bearer eyJh.eyJz.c2ln, then bearer abc123.",
+                "prose": "Uses a bearer token",
+                "challenge": "Bearer realm=\"mcp\"",
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "text": format!("send Bearer {MASK}, then bearer {MASK}."),
+                "prose": "Uses a bearer token",
+                "challenge": "Bearer realm=\"mcp\"",
+            })
+        );
+        assert_eq!(masked.bearer_tokens, 2);
+        assert_eq!(masked.secrets, 0);
+    }
+
+    #[tokio::test]
+    async fn values_under_secret_names_are_masked_at_any_depth() {
+        for name in [
+            "password",
+            "Password",
+            "db_passwd",
+            "token",
+            "access_token",
+            "refreshToken",
+            "tokens",
+            "api_key",
+            "apiKey",
+            "API-KEY",
+            "secret",
+            "clientSecret",
+            "client_secret",
+        ] {
+            let f = fixture().await;
+            let value = if name == "tokens" {
+                json!(["abc"])
+            } else {
+                json!("abc")
+            };
+            let (message, masked) = f
+                .mask(json!({"params": {"arguments": [{"deep": {name: value}}]}}))
+                .await;
+
+            assert_eq!(
+                message["params"]["arguments"][0]["deep"][name], MASK,
+                "{name}"
+            );
+            assert_eq!(masked.named_values + masked.headers, 1, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn secret_names_are_masked_in_json_inside_text_and_for_every_type() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "text": r#"{"user":"a","password":"p"}"#,
+                "pin": {"password": 1234},
+                "nested": {"secret": {"a": "b"}},
+                "empty": {"token": "", "secret": null},
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "text": format!(r#"{{"user":"a","password":"{MASK}"}}"#),
+                "pin": {"password": MASK},
+                "nested": {"secret": MASK},
+                "empty": {"token": "", "secret": null},
+            })
+        );
+        assert_eq!(masked.named_values, 3);
+    }
+
+    #[tokio::test]
+    async fn a_parameter_named_like_a_secret_keeps_its_description_in_a_schema() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({"result": {"tools": [{"inputSchema": {"properties": {
+                "password": {"type": "string", "default": "hunter2"}}}}]}}))
+            .await;
+
+        assert_eq!(
+            message["result"]["tools"][0]["inputSchema"]["properties"]["password"],
+            json!({"type": "string", "default": MASK})
+        );
+        assert_eq!(masked.named_values, 1);
+    }
+
+    #[tokio::test]
+    async fn token_counts_are_not_masked() {
+        let f = fixture().await;
+        let counts = json!({
+            "maxTokens": 100,
+            "max_tokens": 100,
+            "inputTokens": 5,
+            "usage": {"total_tokens": 9},
+            "_meta": {"progressToken": "p-1"},
+        });
+
+        let (message, masked) = f.mask(counts.clone()).await;
+
+        assert_eq!(message, counts);
+        assert_eq!(masked, MaskedCounts::default());
+    }
+
+    #[tokio::test]
+    async fn what_the_messages_say_about_the_two_ends_is_masked() {
+        let f = fixture().await;
+        f.record(
+            "out",
+            &json!({"method": "server/discover", "params": {"_meta": {
+                CLIENT_INFO_META: {"name": "c", "apiKey": "abc"},
+                PROTOCOL_VERSION_META: "2026-07-28"}}}),
+        )
+        .await;
+        f.record(
+            "in",
+            &json!({"result": {"_meta": {SERVER_INFO_META: {"name": "s3cr3t-env-value"}}}}),
+        )
+        .await;
+
+        let (text, _) = f.export().await;
+        let file: Value = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(file["clientInfo"], json!({"name": "c", "apiKey": MASK}));
+        assert_eq!(file["server"]["info"], json!({"name": MASK}));
+        assert_eq!(file["protocolVersion"], "2026-07-28");
+    }
+
+    struct BrokenStore;
+
+    impl SecretStore for BrokenStore {
+        fn get(&self, _name: &str) -> DbResult<Option<String>> {
+            Err(DbError::Invalid("keyring: the keyring is locked".into()))
+        }
+        fn set(&self, _name: &str, _value: &str) -> DbResult<()> {
+            unreachable!()
+        }
+        fn delete(&self, _name: &str) -> DbResult<()> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_exported_when_a_secret_cannot_be_read() {
+        let f = fixture().await;
+        let path = f.directory.path().join("session.json");
+
+        let error = export(&f.db, &BrokenStore, "sess", None, &path)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("the keyring is locked"), "{error}");
+        assert!(!path.exists());
+
+        f.store.delete("env-key").unwrap();
+        let error = preview(&f.db, &f.store, "sess")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("env-key"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_preview_writes_nothing_and_counts_what_the_export_masks() {
+        let f = fixture().await;
+        let id = f.record("out", &json!({"password": "p"})).await;
+
+        let preview = preview(&f.db, &f.store, "sess").await.unwrap();
+
+        assert_eq!(preview.masked.named_values, 1);
+        assert_eq!(
+            (preview.messages, preview.last_message_id, preview.open),
+            (1, id, false)
+        );
+        assert_eq!(std::fs::read_dir(f.directory.path()).unwrap().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn an_open_session_exports_what_is_stored_and_says_so() {
+        let f = fixture().await;
+        sqlx::query("UPDATE sessions SET ended_at = NULL")
+            .execute(f.db.pool())
+            .await
+            .unwrap();
+        f.record("out", &json!({"method": "ping"})).await;
+
+        let (text, _) = f.export().await;
+        let file: Value = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(file["open"], true);
+        assert_eq!(file["endedAt"], Value::Null);
+        assert_eq!(file["messages"].as_array().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn messages_recorded_after_the_preview_are_left_out_and_the_file_says_so() {
+        let f = fixture().await;
+        let first = f.record("out", &json!({"method": "ping"})).await;
+        f.record("out", &json!({"method": "tools/list"})).await;
+        let path = f.directory.path().join("session.json");
+
+        export(&f.db, &f.store, "sess", Some(first), &path)
+            .await
+            .unwrap();
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+
+        assert_eq!(file["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(file["open"], true);
+    }
+
+    #[tokio::test]
+    async fn a_file_that_cannot_be_written_leaves_nothing_behind() {
+        let f = fixture().await;
+        // A directory with something in it cannot be replaced by the rename.
+        let path = f.directory.path().join("taken");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("kept"), "kept").unwrap();
+
+        assert!(export(&f.db, &f.store, "sess", None, &path).await.is_err());
+
+        assert_eq!(std::fs::read_dir(f.directory.path()).unwrap().count(), 1);
+        assert_eq!(std::fs::read_to_string(path.join("kept")).unwrap(), "kept");
+    }
+
+    #[tokio::test]
+    async fn the_sessions_of_a_server_are_listed_newest_first() {
+        let f = fixture().await;
+        f.record("out", &json!({"method": "ping"})).await;
+        sqlx::query(
+            "INSERT INTO sessions (id, server_id, origin, started_at) VALUES ('later', ?, 'proxy', 5000)",
+        )
+        .bind(&f.server_id)
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+
+        let listed = sessions(&f.db, &f.server_id).await.unwrap();
+
+        assert_eq!(
+            listed,
+            [
+                SessionSummary {
+                    id: "later".into(),
+                    origin: "proxy".into(),
+                    started_at: 5000,
+                    ended_at: None,
+                    messages: 0,
+                },
+                SessionSummary {
+                    id: "sess".into(),
+                    origin: "studio".into(),
+                    started_at: 1000,
+                    ended_at: Some(2000),
+                    messages: 1,
+                },
+            ]
+        );
+        assert!(sessions(&f.db, "other").await.unwrap().is_empty());
+    }
+}

@@ -7,6 +7,9 @@ import {
   formatTokens,
   tokenSourceHint,
   labelFor,
+  maskedLines,
+  sessionFileTitle,
+  sessionLabel,
   matchesFilter,
   prettyPayload,
 } from "./inspector.model";
@@ -115,5 +118,28 @@ describe("formatTokens", () => {
   it("explains the source", () => {
     expect(tokenSourceHint("estimate")).toContain("Estimated");
     expect(tokenSourceHint("exact")).toContain("Exact");
+  });
+});
+
+describe("session export", () => {
+  const session = { id: "s", origin: "studio", startedAt: 0, endedAt: null, messages: 1 };
+
+  it("labels an open and an ended session", () => {
+    expect(sessionLabel(session)).toContain("still open · from the app · 1 message");
+    const ended = sessionLabel({ ...session, origin: "proxy", endedAt: 1000, messages: 2 });
+    expect(ended).toContain("through the proxy · 2 messages");
+    expect(ended).not.toContain("still open");
+  });
+
+  it("lists only the kinds that were masked", () => {
+    expect(maskedLines({ secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 })).toEqual([]);
+    expect(maskedLines({ secrets: 2, headers: 0, bearerTokens: 1, namedValues: 0 })).toEqual([
+      "2 values of server secrets",
+      "1 bearer token",
+    ]);
+  });
+
+  it("names the file after the server and the day", () => {
+    expect(sessionFileTitle("Weather", session)).toBe("Weather session 1970-01-01");
   });
 });

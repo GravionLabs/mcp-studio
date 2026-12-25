@@ -38,6 +38,14 @@ versioned migrations. Secrets are stored only as keyring references.
   Import shows what would be added or replaced, applies it in one transaction, never deletes, and
   lists the secrets that are missing from the keyring. Environments match by name, everything else
   by id.
+- One recorded session exports to a JSON file (`session_file.rs`): `format: "mcp-studio-session"`,
+  `version: 1`, `exportedAt`, `server` (`name`, `info`), `protocolVersion`, `clientInfo`, `origin`,
+  `startedAt`, `endedAt`, `open`, and `messages` (`direction`, `ts`, `bytes`, `tokens`,
+  `tokenSource`, `message`). It holds nothing of the server definition. Masked are the values of the
+  secrets the server uses (keyring references of the server and of the environments, the OAuth
+  sign-in, values written under a secret name), `Authorization`, `Cookie` and API key headers,
+  bearer tokens, and values under keys named like a secret, also in JSON inside a string. A secret
+  that cannot be read stops the export. The file is written to a temporary file and then renamed.
 
 ## Migrations
 

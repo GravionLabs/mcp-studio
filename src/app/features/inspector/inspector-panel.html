@@ -42,6 +42,7 @@
     >
       Clear
     </button>
+    <button type="button" class="ghost" (click)="exportOpen.set(true)">Export session…</button>
   </div>
 
   @if (needsModel()) {
@@ -173,3 +174,7 @@
     }
   </div>
 </section>
+
+@if (exportOpen()) {
+  <app-session-export [initialServerId]="exportServerId()" (closed)="exportOpen.set(false)" />
+}

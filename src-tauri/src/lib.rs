@@ -258,6 +258,9 @@ pub fn run() {
             commands::tool_call,
             commands::request_cancel,
             commands::messages_query,
+            commands::session_list,
+            commands::session_export_preview,
+            commands::session_export,
             commands::secret_set,
             commands::secret_delete,
         ])
