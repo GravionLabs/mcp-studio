@@ -28,7 +28,9 @@ use mcp_studio_core::{
         CompletionRequest, Message, ProviderSettings, ProviderStatus, ProviderTestResult,
         OPENAI_KEY_NAME,
     },
-    message_store::{query_messages, MessageFilter, RetentionPolicy},
+    message_store::{
+        check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
+    },
     metering::{self, ContextCost, SessionUsage},
     model::{AppInfo, JsonValue},
     oauth,
@@ -1072,6 +1074,15 @@ pub async fn messages_query(
     filter: MessageFilter,
 ) -> CommandResult<Vec<MessageRecord>> {
     Ok(query_messages(&state.db, &filter).await?)
+}
+
+/// Checks a recorded `tools/call` response against the `outputSchema` listed in its session.
+#[tauri::command]
+pub async fn message_output_check(
+    state: State<'_, AppState>,
+    message_id: u32,
+) -> CommandResult<ResponseCheck> {
+    Ok(check_response(&state.db, &state.schemas, i64::from(message_id)).await?)
 }
 
 #[tauri::command]

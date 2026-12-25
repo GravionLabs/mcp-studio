@@ -31,6 +31,7 @@ import type {
   MessageFilter,
   MessageRecord,
   ProxyInfo,
+  ResponseCheck,
   RetentionPolicy,
   StorageInfo,
   WorkspaceChanges,
@@ -518,6 +519,11 @@ export class TauriIpcService {
 
   environmentRemove(id: string): Promise<void> {
     return this.call("environment_remove", { id });
+  }
+
+  /** Checks a recorded `tools/call` response against the schema listed in its session. */
+  messageOutputCheck(messageId: number): Promise<ResponseCheck> {
+    return this.call("message_output_check", { messageId });
   }
 
   messagesQuery(filter: Partial<MessageFilter> = {}): Promise<MessageRecord[]> {

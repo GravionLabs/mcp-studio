@@ -16,6 +16,7 @@ use mcp_studio_core::{
     flow_runs::FlowRuns,
     flows::Flows,
     http_proxy::{self, HttpProxy},
+    message_store::CompiledSchemas,
     otlp::TraceExporter,
     prices::Prices,
     proxy::{discovery_path, ProxyService},
@@ -31,6 +32,8 @@ use tauri::Manager;
 /// Shared state managed by Tauri.
 pub struct AppState {
     pub db: Db,
+    /// Output schemas compiled for the messages the inspector has shown.
+    pub schemas: CompiledSchemas,
     pub registry: Registry,
     pub environments: Environments,
     pub collections: Collections,
@@ -124,6 +127,7 @@ pub fn run() {
             tauri::async_runtime::spawn(trace_exporter.clone().run());
             app.manage(AppState {
                 db,
+                schemas: CompiledSchemas::default(),
                 registry,
                 environments,
                 collections,
@@ -260,6 +264,7 @@ pub fn run() {
             commands::tool_call,
             commands::request_cancel,
             commands::messages_query,
+            commands::message_output_check,
             commands::session_list,
             commands::session_export_preview,
             commands::session_export,

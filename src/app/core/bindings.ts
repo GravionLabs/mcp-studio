@@ -691,6 +691,13 @@ export type ResourceUpdatedEvent = {
 	uri: string,
 };
 
+/**  What the recorded session says about a `tools/call` response and the schema of its tool. */
+export type ResponseCheck = 
+/**  Not a `tools/call` response, it reports an error, or its tool declares no schema. */
+{ status: "notChecked" } | 
+/**  No recorded `tools/list` before the call names the tool. */
+{ status: "unknownSchema" } | { status: "valid" } | { status: "violations"; violations: OutputViolation[] };
+
 /**  How long history is kept. */
 export type RetentionPolicy = {
 	maxAgeDays?: number,

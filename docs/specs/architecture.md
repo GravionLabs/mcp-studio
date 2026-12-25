@@ -51,7 +51,9 @@ webview never sees an API key.
   lifecycle.
 - **Output check**: `SessionManager::call_tool` checks the result of a tool that declares an
   `outputSchema` (`output_check.rs`, crate `jsonschema`). The schema comes from the tool list the
-  session last read; a `$ref` outside the schema is never fetched.
+  session last read; a `$ref` outside the schema is never fetched. The inspector checks recorded
+  responses with `message_store::check_response`, against the `tools/list` recorded last before the
+  call in the same session, only for the messages it shows; nothing is stored.
 - **Interception**: every transport is wrapped in a `RecordingTransport` that records each raw
   JSON-RPC message (direction, timestamp, bytes) before `rmcp` parses it. See
   [recording-and-observability.md](recording-and-observability.md).
@@ -90,7 +92,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `collections_tree`, `collection_*`, `request_save/update/delete`                            | Collections and saved requests              |
 | Command | `collection_export`, `collection_import`                                                    | Portable collection files                   |
 | Command | `history_list`, `history_clear`                                                             | Request history                             |
-| Command | `messages_query`                                                                            | Inspector                                   |
+| Command | `messages_query`, `message_output_check`                                                    | Inspector                                   |
 | Command | `session_list`, `session_export_preview`, `session_export`                                  | Export of a recorded session                |
 | Command | `proxy_info`, `proxy_set_environment`                                                       | Proxy mode                                  |
 | Event   | `mcp://status`                                                                              | Connection state per server                 |
