@@ -73,6 +73,10 @@ use crate::{
     tool_definitions::{self, ToolDefinitions},
 };
 
+mod input_rounds;
+
+use input_rounds::Rounds;
+
 /// Log lines kept per server for the log view.
 const LOG_CAPACITY: usize = 1000;
 /// A tool call to run.
@@ -596,6 +600,10 @@ pub struct LiveSession {
     pub session_id: String,
     pub server_id: String,
     pub peer: Peer<RoleClient>,
+    /// Answers the input requests of 2026-07-28 servers with the handlers of older ones.
+    client: StudioClient,
+    /// Cancelled when the session ended, before its open questions are withdrawn.
+    gone: CancellationToken,
     roots: Arc<Mutex<Vec<Root>>>,
     schemas: Arc<OutputSchemas>,
     /// The version the server was pinned to when this connection was opened.
@@ -877,6 +885,7 @@ impl SessionManager {
             pinned: pinned.clone(),
         };
 
+        let client = handler.clone();
         let timeout = *self.connect_timeout.lock().unwrap();
         // Everything that can fail while opening the transport happens in this block, so that the
         // session row is closed and the writer stopped on every error path.
@@ -956,6 +965,8 @@ impl SessionManager {
             session_id: session_id.clone(),
             server_id: server_id.to_owned(),
             peer,
+            client,
+            gone: CancellationToken::new(),
             roots,
             schemas,
             requested_protocol_version: server.input.protocol_version.clone(),
@@ -1091,6 +1102,7 @@ impl SessionManager {
         environment_id: Option<String>,
     ) {
         self.live.lock().unwrap().remove(&session.server_id);
+        session.gone.cancel();
         self.requests.drop_server(&session.server_id);
         self.state.lock().unwrap().remove(&session.server_id);
         self.end_session(&session.session_id).await;
@@ -1176,9 +1188,9 @@ impl SessionManager {
 
     /// Reads a resource and records the request in the history.
     pub async fn read_resource(&self, server_id: &str, uri: &str) -> DbResult<JsonValue> {
-        let peer = self.peer(server_id)?;
+        let session = self.connected_session(server_id)?;
         let started = std::time::Instant::now();
-        let outcome = crate::explorer::read_resource(&peer, uri).await;
+        let outcome = crate::explorer::read_resource(&session, uri).await;
         self.record_simple(
             server_id,
             "resources/read",
@@ -1198,9 +1210,9 @@ impl SessionManager {
         name: &str,
         arguments: &BTreeMap<String, String>,
     ) -> DbResult<JsonValue> {
-        let peer = self.peer(server_id)?;
+        let session = self.connected_session(server_id)?;
         let started = std::time::Instant::now();
-        let outcome = crate::explorer::get_prompt(&peer, name, arguments).await;
+        let outcome = crate::explorer::get_prompt(&session, name, arguments).await;
         let args = serde_json::to_value(arguments).unwrap_or_default();
         self.record_simple(server_id, "prompts/get", name, args, &outcome, started)
             .await;
@@ -1260,7 +1272,6 @@ impl SessionManager {
     async fn call_tool_inner(&self, request: &ToolCallRequest) -> DbResult<ToolCallResult> {
         let request = request.clone();
         let session = self.connected_session(&request.server_id)?;
-        let peer = session.peer.clone();
         let variables = match request.environment_id.as_deref() {
             Some(id) => {
                 let env = self.environments.get(id).await?;
@@ -1284,70 +1295,100 @@ impl SessionManager {
         params.arguments = arguments;
 
         let started = std::time::Instant::now();
-        let handle = peer
-            .send_cancellable_request(
-                ClientRequest::CallToolRequest(CallToolRequest::new(params)),
-                PeerRequestOptions::no_options(),
-            )
-            .await
-            .map_err(|e| DbError::Connection(e.to_string()))?;
-
-        let token = token_text(&handle.progress_token);
-        let cancel = CancellationToken::new();
-        self.progress
-            .lock()
-            .unwrap()
-            .insert(token.clone(), request.call_id.clone());
-        self.calls
-            .lock()
-            .unwrap()
-            .insert(request.call_id.clone(), cancel.clone());
-
-        let request_id = handle.id.clone();
-        let outcome = tokio::select! {
-            response = handle.await_response() => Some(response),
-            () = cancel.cancelled() => None,
-        };
-        self.progress.lock().unwrap().remove(&token);
+        let outcome = self.tool_rounds(&session, params, &request.call_id).await;
         self.calls.lock().unwrap().remove(&request.call_id);
         let duration_ms = started.elapsed().as_millis() as i64;
 
-        match outcome {
-            None => {
+        let Some(result) = outcome? else {
+            return Ok(ToolCallResult {
+                call_id: request.call_id,
+                result: JsonValue::default(),
+                is_error: false,
+                cancelled: true,
+                duration_ms,
+                output_check: OutputCheck::NotChecked,
+            });
+        };
+        // An error is never checked, so it needs no schema either.
+        let schema = if result.is_error == Some(true) {
+            None
+        } else {
+            session.output_schema(&request.tool_name).await
+        };
+        Ok(ToolCallResult {
+            call_id: request.call_id,
+            output_check: output_check::check(schema.as_ref(), &result),
+            is_error: result.is_error.unwrap_or(false),
+            result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
+            cancelled: false,
+            duration_ms,
+        })
+    }
+
+    /// Sends `tools/call`, and again for every input request of the server, until there is a
+    /// result. `None` when the user cancelled the call. The caller forgets `call_id` afterwards.
+    async fn tool_rounds(
+        &self,
+        session: &LiveSession,
+        mut params: CallToolRequestParams,
+        call_id: &str,
+    ) -> DbResult<Option<CallToolResult>> {
+        let peer = &session.peer;
+        let cancel = CancellationToken::new();
+        let mut rounds = Rounds::new(session);
+        loop {
+            let handle = peer
+                .send_cancellable_request(
+                    ClientRequest::CallToolRequest(CallToolRequest::new(params.clone())),
+                    PeerRequestOptions::no_options(),
+                )
+                .await
+                .map_err(|e| DbError::Connection(e.to_string()))?;
+
+            let token = token_text(&handle.progress_token);
+            self.progress
+                .lock()
+                .unwrap()
+                .insert(token.clone(), call_id.to_owned());
+            self.calls
+                .lock()
+                .unwrap()
+                .insert(call_id.to_owned(), cancel.clone());
+
+            let request_id = handle.id.clone();
+            let response = tokio::select! {
+                response = handle.await_response() => Some(response),
+                () = cancel.cancelled() => None,
+            };
+            self.progress.lock().unwrap().remove(&token);
+
+            let Some(response) = response else {
                 let _ = peer
                     .notify_cancelled(CancelledNotificationParam::new(
                         Some(request_id),
                         Some("cancelled by the user".into()),
                     ))
                     .await;
-                Ok(ToolCallResult {
-                    call_id: request.call_id,
-                    result: JsonValue::default(),
-                    is_error: false,
-                    cancelled: true,
-                    duration_ms,
-                    output_check: OutputCheck::NotChecked,
-                })
-            }
-            Some(Err(error)) => Err(DbError::Connection(error.to_string())),
-            Some(Ok(reply)) => {
-                let result = tool_result(reply).ok_or_else(|| {
-                    DbError::Connection("the server answered with an unexpected result type".into())
-                })?;
-                // An error is never checked, so it needs no schema either.
-                let schema = if result.is_error == Some(true) {
-                    None
-                } else {
-                    session.output_schema(&request.tool_name).await
-                };
-                Ok(ToolCallResult {
-                    call_id: request.call_id,
-                    output_check: output_check::check(schema.as_ref(), &result),
-                    is_error: result.is_error.unwrap_or(false),
-                    result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
-                    cancelled: false,
-                    duration_ms,
-                })
+                return Ok(None);
+            };
+            match response.map_err(|e| DbError::Connection(e.to_string()))? {
+                ServerResult::InputRequiredResult(asked) => {
+                    // No request is in flight here, so there is nothing to tell the server.
+                    let retry = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Ok(None),
+                        retry = rounds.answer(asked) => retry?,
+                    };
+                    params.input_responses = retry.input_responses;
+                    params.request_state = retry.request_state;
+                }
+                reply => {
+                    return tool_result(reply).map(Some).ok_or_else(|| {
+                        DbError::Connection(
+                            "the server answered with an unexpected result type".into(),
+                        )
+                    })
+                }
             }
         }
     }

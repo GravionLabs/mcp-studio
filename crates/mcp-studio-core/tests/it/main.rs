@@ -9,6 +9,7 @@ mod everything;
 mod flow_live;
 mod http_proxy;
 mod http_proxy_auth;
+mod input_requests;
 mod lifecycle;
 mod lint;
 mod oauth;

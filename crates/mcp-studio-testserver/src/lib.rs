@@ -2,7 +2,11 @@
 //! `measure_wrong` with an `outputSchema` (one keeps it, one breaks it), and tools that
 //! ask the client for something: `sample` (sampling), `elicit` (elicitation) and `roots` (roots).
 //! Those three ask with a request to the client, or, from protocol 2026-07-28 on, with an
-//! `InputRequiredResult` that the client answers by calling the tool again. With `--suspicious` it also
+//! `InputRequiredResult` that the client answers by calling the tool again. For 2026-07-28 clients
+//! there are also `insist`, a tool that asks forever, and a prompt and resources that are not
+//! listed: the prompt [`INTERVIEW_PROMPT`] (asks for two inputs at once), [`WAIT_RESOURCE`] (first
+//! answers with only a request state), [`URL_RESOURCE`] (asks for a URL elicitation) and
+//! [`INSIST_RESOURCE`] (asks forever). With `--suspicious` it also
 //! offers the tools of [`SUSPICIOUS_TOOLS`] for the security rules of the lint.
 
 // Sampling and roots are deprecated in the MCP spec (SEP-2577), but servers still use them.
@@ -89,6 +93,16 @@ pub struct TouchRequest {
     pub uri: String,
 }
 
+/// The prompt that asks for the name of the user and the roots before it answers.
+pub const INTERVIEW_PROMPT: &str = "interview";
+/// The resource that wants to be read a second time, with the request state it gave.
+pub const WAIT_RESOURCE: &str = "test://wait";
+/// The resource that asks for the roots again and again.
+pub const INSIST_RESOURCE: &str = "test://insist";
+
+/// The resource that asks the user to visit a URL and returns what the client answered.
+pub const URL_RESOURCE: &str = "test://url";
+
 /// The key of the input request a tool sends to a 2026-07-28 client.
 const INPUT_KEY: &str = "input";
 
@@ -116,6 +130,71 @@ fn ask(request: InputRequest) -> CallToolResponse {
 
 fn answered(text: String) -> CallToolResponse {
     CallToolResult::success(vec![ContentBlock::text(text)]).into()
+}
+
+/// The two questions of [`INTERVIEW_PROMPT`], then the prompt made of the answers.
+fn interview(
+    responses: Option<rmcp::model::InputResponses>,
+) -> Result<GetPromptResponse, McpError> {
+    let invalid = |e: serde_json::Error| McpError::invalid_params(e.to_string(), None);
+    let Some(mut responses) = responses else {
+        let schema = ElicitationSchema::builder()
+            .required_string("answer")
+            .build()
+            .map_err(|e| McpError::internal_error(e.to_string(), None))?;
+        let name = ElicitRequestParams::FormElicitationParams {
+            meta: None,
+            message: "Your name?".to_owned(),
+            requested_schema: schema,
+        };
+        let requests = [
+            (
+                "name".to_owned(),
+                InputRequest::Elicitation(ElicitRequest::new(name)),
+            ),
+            (
+                "roots".to_owned(),
+                InputRequest::ListRoots(ListRootsRequest::default()),
+            ),
+        ];
+        return Ok(InputRequiredResult::from_input_requests(requests.into()).into());
+    };
+    let name: ElicitResult =
+        serde_json::from_value(responses.remove("name").unwrap_or_default()).map_err(invalid)?;
+    let roots: ListRootsResult =
+        serde_json::from_value(responses.remove("roots").unwrap_or_default()).map_err(invalid)?;
+    let name = name.content.unwrap_or_default();
+    Ok(GetPromptResult::new(vec![PromptMessage::new_text(
+        Role::User,
+        format!(
+            "Hello, {}! {} root(s).",
+            name["answer"].as_str().unwrap_or_default(),
+            roots.roots.len()
+        ),
+    )])
+    .into())
+}
+
+/// The URL elicitation of [`URL_RESOURCE`], then the action the client answered with.
+fn url_question(responses: Option<rmcp::model::InputResponses>) -> ReadResourceResponse {
+    let Some(answer) = responses.and_then(|mut r| r.remove(INPUT_KEY)) else {
+        let request = ElicitRequestParams::UrlElicitationParams {
+            meta: None,
+            message: "Sign in".to_owned(),
+            url: "https://example.com/sign-in".to_owned(),
+            elicitation_id: "1".to_owned(),
+        };
+        return InputRequiredResult::from_input_requests(
+            [(
+                INPUT_KEY.to_owned(),
+                InputRequest::Elicitation(ElicitRequest::new(request)),
+            )]
+            .into(),
+        )
+        .into();
+    };
+    let action = answer["action"].as_str().unwrap_or_default().to_owned();
+    ReadResourceResult::new(vec![ResourceContents::text(action, URL_RESOURCE)]).into()
 }
 
 /// Names the completions of the test server offer.
@@ -383,6 +462,17 @@ impl TestServer {
         ))
     }
 
+    #[tool(description = "Ask for the roots again and again (2026-07-28 only)")]
+    async fn insist(
+        &self,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, String> {
+        if !answers_in_retry(&context) {
+            return Err("insist needs protocol 2026-07-28".to_owned());
+        }
+        Ok(ask(InputRequest::ListRoots(ListRootsRequest::default())))
+    }
+
     #[tool(description = "Tell the client that a resource changed (only if it is subscribed to)")]
     async fn touch(
         &self,
@@ -548,9 +638,30 @@ impl ServerHandler for TestServer {
     fn read_resource(
         &self,
         request: ReadResourceRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<ReadResourceResponse, McpError>> + MaybeSendFuture + '_ {
         let result = match request.uri.as_str() {
+            INSIST_RESOURCE if answers_in_retry(&context) => {
+                Ok(InputRequiredResult::from_input_requests(
+                    [(
+                        INPUT_KEY.to_owned(),
+                        InputRequest::ListRoots(ListRootsRequest::default()),
+                    )]
+                    .into(),
+                )
+                .into())
+            }
+            URL_RESOURCE if answers_in_retry(&context) => Ok(url_question(request.input_responses)),
+            WAIT_RESOURCE if answers_in_retry(&context) => {
+                Ok(match request.request_state.as_deref() {
+                    Some("waited") => ReadResourceResult::new(vec![ResourceContents::text(
+                        "Done waiting",
+                        WAIT_RESOURCE,
+                    )])
+                    .into(),
+                    _ => InputRequiredResult::from_request_state("waited").into(),
+                })
+            }
             "test://greeting" => Ok(ReadResourceResult::new(vec![ResourceContents::text(
                 "Hello from MCP Studio",
                 request.uri.clone(),
@@ -581,9 +692,11 @@ impl ServerHandler for TestServer {
     fn get_prompt(
         &self,
         request: GetPromptRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> impl Future<Output = Result<GetPromptResponse, McpError>> + MaybeSendFuture + '_ {
-        let result = if request.name == "greet" {
+        let result = if request.name == INTERVIEW_PROMPT && answers_in_retry(&context) {
+            interview(request.input_responses)
+        } else if request.name == "greet" {
             let name = request
                 .arguments
                 .as_ref()
