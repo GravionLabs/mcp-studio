@@ -1113,6 +1113,8 @@ fn escaped_line_length(text: &str, from: usize, depth: usize) -> Option<usize> {
 /// is not clear that the value ends earlier, the rest of the line is masked, and the rest of the text
 /// for a list or an object.
 fn mask_header_lines(text: &str) -> (String, u32) {
+    // Markdown around a name, as in `**Cookie**: …`.
+    const MARKS: [char; 3] = ['*', '_', '`'];
     let mut out = String::with_capacity(text.len());
     let (mut copied, mut count) = (0, 0);
     // Up to where the text was searched for the string around a header, and the depth of the one
@@ -1123,24 +1125,41 @@ fn mask_header_lines(text: &str) -> (String, u32) {
             continue;
         }
         let head = text[..colon].trim_end_matches([' ', '\t']);
-        let before = head.trim_end_matches(['"', '\'', '\\']);
+        let before =
+            head.trim_end_matches(|c| matches!(c, '"' | '\'' | '\\') || MARKS.contains(&c));
         let start = before
             .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
             .map_or(0, |at| {
                 at + before[at..].chars().next().map_or(1, char::len_utf8)
             });
+        // What stands before the header and the Markdown that opens in front of its name.
+        let lead = before[..start].trim_end_matches(MARKS);
         // In JSON that is escaped here, the header can follow an escaped line break or tab.
-        let unescaped = before[..start].trim_end_matches('\\');
-        let backslashes = start - unescaped.len();
+        let word = if lead.len() < start {
+            lead.trim_end_matches(|c: char| c.is_ascii_alphanumeric())
+                .len()
+        } else {
+            start
+        };
+        let backslashes = word - before[..word].trim_end_matches('\\').len();
         let escape = if backslashes > 0 {
-            escape_length(&before[start..])
+            escape_length(&before[word..])
         } else {
             0
         };
-        let start = start + escape;
+        let (lead, start) = if lead.len() < start {
+            (lead, start)
+        } else {
+            (&before[..start + escape], start + escape)
+        };
         // `"Authorization": "…"` is a field of a document; its value ends with its own quote.
         let field = head[before.len()..].contains(['"', '\'']);
         let name = &before[start..];
+        let name = if field {
+            name
+        } else {
+            name.trim_start_matches('_')
+        };
         if !is_header(name) || field && !is_header_key(name) {
             continue;
         }
@@ -1170,9 +1189,9 @@ fn mask_header_lines(text: &str) -> (String, u32) {
         } else if escape > 0 && !field {
             // The string around the header is escaped once less than what stands in it.
             let depth = backslashes - 1;
-            let inside = string_is_open(&text[..start], searched, depth)
-                .unwrap_or_else(|| open == Some(depth));
-            (searched, open) = (start, inside.then_some(depth));
+            let inside =
+                string_is_open(lead, searched, depth).unwrap_or_else(|| open == Some(depth));
+            (searched, open) = (lead.len(), inside.then_some(depth));
             inside
                 .then(|| {
                     let string = quoted_length(text, from, (depth, '"'), ends_quoted);
@@ -1182,11 +1201,11 @@ fn mask_header_lines(text: &str) -> (String, u32) {
                 .flatten()
         } else {
             // A quote around the whole header, as in `-H "Cookie: …"`, ends the value.
-            let outer = before[..start].chars().next_back();
+            let outer = lead.chars().next_back();
             outer
                 .filter(|c| !field && matches!(c, '"' | '\''))
                 .and_then(|quote| {
-                    let escapes = &before[..start - 1];
+                    let escapes = &lead[..lead.len() - 1];
                     let depth = escapes.len() - escapes.trim_end_matches('\\').len();
                     quoted_length(text, from, (depth, quote), ends_quoted)
                 })
@@ -2429,6 +2448,71 @@ mod tests {
 
             assert_eq!(message["text"], expected.replace("[M]", MASK), "{text}");
             assert_eq!((masked.headers, masked.secrets), (1, 0), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn headers_with_a_name_in_markdown_are_masked() {
+        for (text, expected) in [
+            ("**Authorization**: Basic LEAK", "**Authorization**: [M]"),
+            (
+                "- **Cookie**: sid=LEAK; b=LEAK\nok",
+                "- **Cookie**: [M]\nok",
+            ),
+            ("**X-API-Key**: LEAK", "**X-API-Key**: [M]"),
+            ("**X-API-Key:** LEAK", "**X-API-Key:[M]"),
+            (
+                "Send `Authorization`: Basic LEAK",
+                "Send `Authorization`: [M]",
+            ),
+            ("`Cookie` : sid=LEAK", "`Cookie` : [M]"),
+            ("* `X-API-Key`: `LEAK`", "* `X-API-Key`: [M]"),
+            ("*Cookie*: sid=LEAK", "*Cookie*: [M]"),
+            ("_apikey_: LEAK", "_apikey_: [M]"),
+            ("__Set-Cookie__: sid=LEAK", "__Set-Cookie__: [M]"),
+            ("_**`Cookie`**_: sid=LEAK", "_**`Cookie`**_: [M]"),
+            (r"\*\*Cookie\*\*: sid=LEAK", r"\*\*Cookie\*\*: [M]"),
+            (
+                r#"say "**Cookie**: sid=LEAK" twice"#,
+                r#"say "**Cookie**: [M]" twice"#,
+            ),
+            // In escaped JSON the value ends with its line or its string.
+            (
+                r#"Result: {"text":"a\n**Cookie**: sid=LEAK\nb","c":1}"#,
+                r#"Result: {"text":"a\n**Cookie**: [M]\nb","c":1}"#,
+            ),
+            (
+                r#"Result: {"text":"a\u000a`X-API-Key`: LEAK","c":1}"#,
+                r#"Result: {"text":"a\u000a`X-API-Key`: [M]","c":1}"#,
+            ),
+            (
+                r#"Result: {"text":"a\n_Cookie_: sid=LEAK","c":1}"#,
+                r#"Result: {"text":"a\n_Cookie_: [M]","c":1}"#,
+            ),
+        ] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert_eq!(message["text"], expected.replace("[M]", MASK), "{text}");
+            assert_eq!(
+                masked,
+                MaskedCounts {
+                    headers: 1,
+                    ..MaskedCounts::default()
+                },
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn markdown_around_other_names_is_kept() {
+        for text in ["**Accept**: */*", "`status`: 200", "**Cookie**:", "**: x"] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert_eq!(message["text"], text);
+            assert_eq!(masked, MaskedCounts::default(), "{text}");
         }
     }
 
