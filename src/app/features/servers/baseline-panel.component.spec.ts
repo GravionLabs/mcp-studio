@@ -71,11 +71,17 @@ describe("BaselinePanel", () => {
 
   it("says when nothing changed, and shows why a file is refused instead", async () => {
     let refused = false;
-    const { page, compare } = await render(() => {
+    const { fixture, page, compare } = await render(() => {
       if (refused) throw new IpcError("baseline_compare", "unsupported baseline version 2");
       return compared([]);
     });
-    await compare();
+    button(page, "Compare with baseline…").click();
+    fixture.detectChanges();
+    // No second run can start while one is under way.
+    expect(button(page, "Compare with baseline…").hasAttribute("disabled")).toBe(true);
+    expect(button(page, "Save baseline…").hasAttribute("disabled")).toBe(true);
+    await settle(fixture);
+    expect(button(page, "Save baseline…").hasAttribute("disabled")).toBe(false);
     expect(textOf(page)).toContain("No changes: the server matches the baseline.");
 
     refused = true;
