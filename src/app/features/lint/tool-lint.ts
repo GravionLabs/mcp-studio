@@ -14,8 +14,8 @@ import { ruleTitle, sections, summarize } from "./lint.model";
 
 /**
  * How good the tool definitions of a connected server are for a model that has to choose among them,
- * whether they hold text that may steer the model or hide from a person, and which results its
- * history shows to lack a declared schema.
+ * whether they hold text that may steer the model or hide from a person, whether the hints of a tool
+ * fit its name, and which results its history shows to lack a declared schema.
  */
 @Component({
   selector: "app-tool-lint",
