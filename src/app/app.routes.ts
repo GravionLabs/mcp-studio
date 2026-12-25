@@ -2,6 +2,7 @@ import type { Routes } from "@angular/router";
 import { EnvironmentsPage } from "./features/environments/environments-page";
 import { ToolPlayground } from "./features/playground/tool-playground";
 import { HistoryPage } from "./features/history/history-page";
+import { McpRegistryPage } from "./features/mcp-registry/mcp-registry-page";
 import { ImportPage } from "./features/import/import-page";
 import { ClientsPage } from "./features/clients/clients-page";
 import { MocksPage } from "./features/mocks/mocks-page";
@@ -35,6 +36,7 @@ export const routes: Routes = [
   { path: "clients", component: ClientsPage },
   { path: "traces", component: TracesPage },
   { path: "servers/import", component: ImportPage },
+  { path: "servers/registry", component: McpRegistryPage },
   { path: "servers/new", component: ServerForm },
   { path: "servers/:id/edit", component: ServerForm },
   { path: "servers/:id/tools/:name", component: ToolPlayground },

@@ -47,6 +47,7 @@ use crate::{
         Completion, CompletionRequest, ContentBlock, Message, ProviderSettings, ProviderStatus,
         ProviderTestResult, Role, StopReason, StreamEvent, ToolDefinition, Usage,
     },
+    mcp_registry::{McpRegistryPackage, McpRegistryPage, McpRegistryRemote, McpRegistryServer},
     message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
     mock::{Mock, MockHandshake},
@@ -71,6 +72,10 @@ use crate::{
 pub fn ipc_types() -> Types {
     Types::default()
         .register::<AppInfo>()
+        .register::<McpRegistryPage>()
+        .register::<McpRegistryServer>()
+        .register::<McpRegistryPackage>()
+        .register::<McpRegistryRemote>()
         .register::<Mock>()
         .register::<MockHandshake>()
         .register::<TransportKind>()

@@ -580,6 +580,38 @@ export type MaskingRules = {
 	paths: string[],
 };
 
+export type McpRegistryPackage = {
+	/**  For example `npm`, `pypi` or `oci`. */
+	registryType: string,
+	identifier: string,
+	version: string | null,
+	/**  For example `stdio` or `streamable-http`. */
+	transport: string | null,
+};
+
+export type McpRegistryPage = {
+	servers: McpRegistryServer[],
+	/**  Asks for the next page, with the same search. `None` after the last one. */
+	nextCursor: string | null,
+};
+
+export type McpRegistryRemote = {
+	transport: string,
+	url: string,
+};
+
+export type McpRegistryServer = {
+	name: string,
+	title: string | null,
+	description: string,
+	version: string,
+	packages: McpRegistryPackage[],
+	remotes: McpRegistryRemote[],
+	repositoryUrl: string | null,
+	deprecated: boolean,
+	statusMessage: string | null,
+};
+
 export type Message = {
 	role: Role,
 	content: ContentBlock[],
