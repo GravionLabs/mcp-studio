@@ -10,6 +10,8 @@ import type {
 import { describeOutputCheck, type OutputCheckSummary } from "../results/result.model";
 
 export interface MessageFilterState {
+  /** Only the messages of this session; empty for all of them. */
+  sessionId: string;
   serverId: string;
   method: string;
   direction: "" | "out" | "in";
@@ -18,6 +20,7 @@ export interface MessageFilterState {
 }
 
 export const NO_FILTER: MessageFilterState = {
+  sessionId: "",
   serverId: "",
   method: "",
   direction: "",
@@ -32,6 +35,7 @@ export function matchesFilter(
   requestMethodOf: (jsonrpcId: string | null, sessionId: string) => string | undefined = () =>
     undefined,
 ): boolean {
+  if (filter.sessionId && message.sessionId !== filter.sessionId) return false;
   if (filter.serverId && message.serverId !== filter.serverId) return false;
   if (filter.direction && message.direction !== filter.direction) return false;
   if (filter.errorsOnly && !message.isError) return false;
@@ -43,6 +47,24 @@ export function matchesFilter(
     return false;
   }
   return true;
+}
+
+/** An action of the detail of a message. None of them sends anything to an MCP server. */
+export type DetailAction = "copy" | "countExactly";
+
+/**
+ * What the detail offers for a message. An imported one belongs to no server, so an action that
+ * needs one, such as sending it again or subscribing, must not be added without looking at that.
+ */
+export function detailActions(message: MessageRecord): DetailAction[] {
+  return message.tokens !== null && message.tokenSource !== "exact"
+    ? ["countExactly", "copy"]
+    : ["copy"];
+}
+
+/** How an imported session is marked: with the name of its file and of its server. */
+export function importedMark(session: SessionSummary): string {
+  return `imported from ${session.fileName ?? ""} · server ${session.serverName}`;
 }
 
 /**
@@ -149,7 +171,8 @@ export function sessionLabel(session: SessionSummary): string {
   const end =
     session.endedAt === null ? "still open" : new Date(session.endedAt).toLocaleTimeString();
   const count = `${session.messages} ${session.messages === 1 ? "message" : "messages"}`;
-  const origin = session.origin === "proxy" ? "through the proxy" : "from the app";
+  const origins: Record<string, string> = { proxy: "through the proxy", imported: "imported" };
+  const origin = origins[session.origin] ?? "from the app";
   return `${start} – ${end} · ${origin} · ${count}`;
 }
 

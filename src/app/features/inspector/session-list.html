@@ -1,0 +1,38 @@
+<div class="backdrop" (click)="closed.emit()" role="presentation">
+  <div
+    #dialog
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Sessions"
+    (click)="$event.stopPropagation()"
+    (keydown.escape)="closed.emit()"
+    tabindex="-1"
+  >
+    <h3>Sessions</h3>
+    @if (sessions(); as list) {
+      <div class="sessions">
+        @for (session of list; track session.id) {
+          <div class="session">
+            <span>
+              {{ label(session) }} ·
+              {{ session.origin === "imported" ? mark(session) : session.serverName }}
+            </span>
+            <button type="button" class="ghost" (click)="opened.emit(session.id)">Open</button>
+            @if (session.origin === "imported") {
+              <button type="button" class="ghost" (click)="remove(session)">Remove</button>
+            }
+          </div>
+        } @empty {
+          <p class="muted">No session is recorded or imported.</p>
+        }
+      </div>
+    }
+    @if (problem()) {
+      <p class="problem" role="alert">{{ problem() }}</p>
+    }
+    <div class="actions">
+      <button type="button" (click)="closed.emit()">Close</button>
+    </div>
+  </div>
+</div>

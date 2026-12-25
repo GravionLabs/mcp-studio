@@ -67,6 +67,7 @@ function priced(tokens: number, model: unknown): Cost | null {
 
 function queryMessages(filter: Partial<MessageFilter>) {
   const state = {
+    sessionId: filter.sessionId ?? "",
     serverId: filter.serverId ?? "",
     method: filter.method ?? "",
     direction: filter.direction ?? ("" as const),
@@ -79,8 +80,9 @@ function queryMessages(filter: Partial<MessageFilter>) {
   return MESSAGES.filter((m) => matchesFilter(m, state, methodOf)).slice(-(filter.limit ?? 500));
 }
 
-function sessionsOf(serverId: string): SessionSummary[] {
-  const messages = MESSAGES.filter((m) => m.serverId === serverId);
+/** Without a server, the sessions of all of them. The demo has no imported session. */
+function sessionsOf(serverId: unknown): SessionSummary[] {
+  const messages = MESSAGES.filter((m) => !serverId || m.serverId === serverId);
   return [...new Set(messages.map((m) => m.sessionId))].map((id) => {
     const own = messages.filter((m) => m.sessionId === id);
     return {
@@ -89,6 +91,8 @@ function sessionsOf(serverId: string): SessionSummary[] {
       startedAt: own[0]?.ts ?? DEMO_NOW,
       endedAt: own.at(-1)?.ts ?? DEMO_NOW,
       messages: own.length,
+      serverName: serverById(own[0]?.serverId ?? "").name,
+      fileName: null,
     };
   });
 }
@@ -382,7 +386,7 @@ export function createDemoBackend(): DemoBackend {
     // No sample tool declares an output schema.
     message_output_check: () => ({ status: "notChecked" }),
     session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
-    session_list: (a) => sessionsOf(text(a, "serverId")),
+    session_list: (a) => sessionsOf(a["serverId"]),
     session_export_rules: () => ({ patterns: [], paths: [] }),
     session_export_preview: (a) => {
       const messages = MESSAGES.filter((m) => m.sessionId === text(a, "sessionId"));

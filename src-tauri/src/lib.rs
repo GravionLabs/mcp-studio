@@ -273,6 +273,8 @@ pub fn run() {
             commands::session_export_rules,
             commands::session_export_preview,
             commands::session_export,
+            commands::session_import,
+            commands::session_remove,
             commands::secret_set,
             commands::secret_delete,
         ])

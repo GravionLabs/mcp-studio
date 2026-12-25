@@ -837,15 +837,23 @@ pub async fn variants_run(
 }
 
 /// Checks tool definitions for vague descriptions, missing `required` fields, overlapping tools and
-/// oversized definitions, and the recorded history of the server for results without a declared
-/// output schema. Nothing is sent anywhere.
+/// oversized definitions, the recorded history of the server for results without a declared output
+/// schema, and the stored definitions of the other servers for tools of the same name. Nothing is sent
+/// anywhere.
 #[tauri::command]
 pub async fn tools_lint(
     state: State<'_, AppState>,
     server_id: String,
     tools: Vec<ToolInfo>,
 ) -> CommandResult<LintReport> {
-    Ok(lint::lint_server(state.sessions.history(), &server_id, &tools).await?)
+    let sessions = &state.sessions;
+    Ok(lint::lint_server(
+        sessions.history(),
+        sessions.tool_definitions(),
+        &server_id,
+        &tools,
+    )
+    .await?)
 }
 
 #[tauri::command]
@@ -1092,9 +1100,24 @@ pub async fn message_output_check(
 #[tauri::command]
 pub async fn session_list(
     state: State<'_, AppState>,
-    server_id: String,
+    server_id: Option<String>,
 ) -> CommandResult<Vec<SessionSummary>> {
-    Ok(session_file::sessions(&state.db, &server_id).await?)
+    Ok(session_file::sessions(&state.db, server_id.as_deref()).await?)
+}
+
+/// Stores the session of a file as a new, imported session.
+#[tauri::command]
+pub async fn session_import(
+    state: State<'_, AppState>,
+    path: String,
+) -> CommandResult<SessionSummary> {
+    Ok(session_file::import(&state.db, std::path::Path::new(&path)).await?)
+}
+
+/// Removes one imported session and its messages.
+#[tauri::command]
+pub async fn session_remove(state: State<'_, AppState>, session_id: String) -> CommandResult<()> {
+    Ok(session_file::remove_imported(&state.db, &session_id).await?)
 }
 
 /// The patterns and paths of the last export.

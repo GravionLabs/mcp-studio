@@ -14,7 +14,7 @@ versioned migrations. Secrets are stored only as keyring references.
 | `collections`           | id, parent_id, name, sort_order — a folder tree                                                                                                                                                                                                         |
 | `requests`              | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                                                                |
 | `history`               | id, server_id, method, target, arguments (JSON, as entered), is_error, cancelled, duration_ms, result (JSON, secrets masked; large results replaced by a marker), error, ts                                                                             |
-| `sessions`              | id, server_id, origin (`studio` \| `proxy`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON)                                                                                                                            |
+| `sessions`              | id, server_id, origin (`studio` \| `proxy` \| `imported`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON), imported_file, imported_server — an imported session, and only it, has no server_id                         |
 | `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts                                                                                               |
 | `spans`                 | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                 |
 | `flows`                 | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                             |
@@ -60,6 +60,13 @@ versioned migrations. Secrets are stored only as keyring references.
   info as `/serverInfo/…`. They are applied after the masking of secrets, which cannot be switched
   off. A rule that cannot be used stops the export. The rules of the last export are stored in the
   `settings` table under `session_export_masking`, never in the file.
+- Such a file imports as a new session with the origin `imported` and an id of its own, without a
+  server; ids in the file are not used. The messages keep their direction, time, size, token count
+  and payload, and the session keeps the names of the file and of the server. A file with another
+  `format`, another `version`, invalid JSON, a missing field, a time out of range or more than 200 MB
+  is refused with the reason. The session is stored in one transaction. Retention applies to its
+  messages as to all others, by their own times, so messages older than the age limit go at the next
+  cleanup. Imported sessions are listed under **Sessions…** and removed there one by one.
 
 ## Baseline files
 

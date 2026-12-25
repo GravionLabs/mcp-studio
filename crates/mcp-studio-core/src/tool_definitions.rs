@@ -259,6 +259,25 @@ impl ToolDefinitions {
         Ok(())
     }
 
+    /// Per server other than `server_id`: its name, and the names of the tools its last read found.
+    /// Ordered by server name. A server whose tools were never read is not listed.
+    pub async fn offered_by_others(&self, server_id: &str) -> DbResult<Vec<(String, Vec<String>)>> {
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT servers.name, reads.latest FROM tool_definition_reads AS reads \
+             JOIN servers ON servers.id = reads.server_id \
+             WHERE reads.server_id <> ? ORDER BY servers.name, servers.id",
+        )
+        .bind(server_id)
+        .fetch_all(self.db.pool())
+        .await?;
+        rows.into_iter()
+            .map(|(server, latest)| {
+                let latest: Definitions = from_json(&latest)?;
+                Ok((server, latest.into_keys().collect()))
+            })
+            .collect()
+    }
+
     /// The servers with changes the user has not seen.
     pub async fn changes(&self) -> DbResult<Vec<DefinitionChanges>> {
         let _writing = self.writing.lock().await;

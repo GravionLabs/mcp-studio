@@ -1,7 +1,8 @@
 import { Injector, runInInjectionContext } from "@angular/core";
 import { describe, expect, it } from "vitest";
-import type { MessageFilter, MessageRecord } from "../../core/bindings";
+import type { MessageFilter, MessageRecord, SessionSummary } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
+import { NO_FILTER } from "./inspector.model";
 import { InspectorStore, MAX_MESSAGES } from "./inspector.store";
 
 let nextId = 1;
@@ -23,11 +24,28 @@ const message = (overrides: Partial<MessageRecord> = {}): MessageRecord => ({
   ...overrides,
 });
 
+const session = (id: string, origin: string): SessionSummary => ({
+  id,
+  origin,
+  startedAt: 0,
+  endedAt: 0,
+  messages: 1,
+  serverName: "Weather",
+  fileName: origin === "imported" ? "given.json" : null,
+});
+
 function create(rows: MessageRecord[] = [], failures = 0) {
+  const removed: string[] = [];
   const queries: MessageFilter[] = [];
   const checks: number[] = [];
   let handler: ((m: MessageRecord) => void) | undefined;
   const ipc = {
+    sessionList: async () => [session("rec", "studio"), session("old", "imported")],
+    sessionImport: async (path: string) => {
+      if (path === "broken") throw new Error("not imported");
+      return session("new", "imported");
+    },
+    sessionRemove: async (id: string) => void removed.push(id),
     messagesQuery: async (filter: MessageFilter) => {
       queries.push(filter);
       return rows;
@@ -47,6 +65,7 @@ function create(rows: MessageRecord[] = [], failures = 0) {
     store: runInInjectionContext(injector, () => new InspectorStore()),
     queries,
     checks,
+    removed,
     emit: (m: MessageRecord) => handler?.(m),
   };
 }
@@ -154,5 +173,59 @@ describe("InspectorStore", () => {
     await store.checkOutput(message());
     expect(checks).toEqual([response.id, response.id]);
     expect(store.outputChecks().get(response.id)).toEqual({ status: "valid" });
+  });
+});
+
+describe("InspectorStore with imported sessions", () => {
+  it("knows the imported sessions, not the recorded ones", async () => {
+    const { store } = create();
+
+    await store.loadImported();
+
+    expect([...store.imported().keys()]).toEqual(["old"]);
+  });
+
+  it("shows the session of an imported file alone, also for live messages", async () => {
+    const { store, queries } = create();
+    await store.setFilter({ serverId: "srv", errorsOnly: true });
+
+    await store.importSession("given.json");
+    store.receive(message({ sessionId: "sess" }));
+
+    expect(store.imported().get("new")?.fileName).toBe("given.json");
+    expect(store.filter()).toEqual({ ...NO_FILTER, sessionId: "new" });
+    expect(queries.at(-1)).toMatchObject({ sessionId: "new", serverId: null, errorsOnly: false });
+    expect(store.messages()).toEqual([]);
+  });
+
+  it("changes nothing when the file is refused", async () => {
+    const { store, queries } = create();
+
+    await expect(store.importSession("broken")).rejects.toThrow("not imported");
+
+    expect(store.filter()).toEqual(NO_FILTER);
+    expect(queries).toEqual([]);
+  });
+
+  it("goes back to all messages when the shown session is removed", async () => {
+    const { store, removed, queries } = create();
+    await store.loadImported();
+    await store.openSession("old");
+
+    await store.removeSession("old");
+
+    expect(removed).toEqual(["old"]);
+    expect(store.imported().size).toBe(0);
+    expect(store.filter().sessionId).toBe("");
+    expect(queries.at(-1)?.sessionId).toBeNull();
+  });
+
+  it("leaves the session when a server is chosen", async () => {
+    const { store } = create();
+    await store.openSession("old");
+
+    await store.setFilter({ serverId: "srv" });
+
+    expect(store.filter().sessionId).toBe("");
   });
 });

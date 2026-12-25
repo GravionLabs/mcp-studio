@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { MessageRecord } from "../../core/bindings";
+import type { MessageRecord, SessionSummary } from "../../core/bindings";
 import {
   NO_FILTER,
   describeResponseCheck,
+  detailActions,
+  importedMark,
   mayBeToolResult,
   outputMark,
   formatBytes,
@@ -188,6 +190,42 @@ describe("output schema checks", () => {
     expect(mayBeToolResult({ ...record, isError: true })).toBe(false);
     expect(mayBeToolResult({ ...record, method: "tools/call" })).toBe(false);
     expect(mayBeToolResult({ ...record, jsonrpcId: null })).toBe(false);
+  });
+});
+
+describe("an imported session", () => {
+  const session: SessionSummary = {
+    id: "i",
+    origin: "imported",
+    startedAt: 0,
+    endedAt: 1000,
+    messages: 1,
+    serverName: "<b>Weather</b>",
+    fileName: "<i>given</i>.json",
+  };
+  const record: MessageRecord = {
+    ...message({ sessionId: "i", serverId: "" }),
+    tokens: 3,
+    tokenSource: "estimate",
+    spanId: null,
+  };
+
+  it("is marked with the names of the file and of the server, as they are", () => {
+    expect(importedMark(session)).toBe("imported from <i>given</i>.json · server <b>Weather</b>");
+    expect(sessionLabel(session)).toContain(" · imported · 1 message");
+  });
+
+  it("offers for a message what a recorded one offers, and nothing that needs a server", () => {
+    expect(detailActions(record)).toEqual(["countExactly", "copy"]);
+    expect(detailActions({ ...record, serverId: "srv" })).toEqual(detailActions(record));
+    expect(detailActions({ ...record, tokenSource: "exact" })).toEqual(["copy"]);
+    expect(detailActions({ ...record, tokens: null })).toEqual(["copy"]);
+  });
+
+  it("can be shown alone", () => {
+    const filter = { ...NO_FILTER, sessionId: "i" };
+    expect(matchesFilter(record, filter)).toBe(true);
+    expect(matchesFilter({ ...record, sessionId: "other" }, filter)).toBe(false);
   });
 });
 

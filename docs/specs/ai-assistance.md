@@ -25,6 +25,7 @@ heuristics, and shows the result on the server page ("Tool quality"). Findings a
 | `contradictoryHint`    | error    | `readOnlyHint` is `true` on a tool whose name has a verb for writing or deleting                                                                                                                                                |
 | `missingHint`          | info     | such a tool has neither `readOnlyHint` nor `destructiveHint`                                                                                                                                                                    |
 | `undeclaredOutput`     | info     | the history shows a successful call that returned `structuredContent`, but the tool declares no `outputSchema`                                                                                                                  |
+| `nameCollision`        | warning  | another server offers a tool of the same name, ignoring case, `-` and `_` (one finding per tool, naming those servers)                                                                                                          |
 
 The four rules `instructionToModel`, `suspiciousText`, `contradictoryHint` and `missingHint` are about
 **security**. The server page and the generated documentation list their findings in a group "Security".
@@ -49,6 +50,12 @@ inspector. The thresholds are constants in `crates/mcp-studio-core/src/lint.rs`.
 (no history, history deleted, or a result too large to be stored) it reports nothing. A declared
 schema helps clients: they can validate the result and know its fields before the first call. The
 generated documentation does not include this rule.
+
+`nameCollision` compares with the tool definitions MCP Studio stored at the last read of each other
+server, so those servers need not be connected. A server whose tools were never read is not compared,
+and a removed one is gone with its definitions. A client that has two tools of one name may call the
+wrong one, and a hostile server can use that to shadow a tool. The generated documentation does not
+include this rule, as it depends on the servers on this machine.
 
 ## Tool documentation
 

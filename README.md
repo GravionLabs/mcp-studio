@@ -101,8 +101,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   can also hold calls from your collections with their masked responses: after you confirmed the
   list, they run again and the responses are compared by structure, or by exact values.
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
-  `required` fields, overlapping tools, oversized definitions, and results with structured content
-  but no declared output schema, as seen in your call history (offline, no model needed).
+  `required` fields, overlapping tools, oversized definitions, tool names another server uses too,
+  and results with structured content but no declared output schema, as seen in your call history
+  (offline, no model needed).
 - **Tool documentation**: Markdown docs per server (purpose, parameters, examples from your call
   history, error cases) to copy or save, offline.
 - **Test suites**: per server, inputs with the tool or answer a model should give, export to and
@@ -126,6 +127,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   such as `password` or `apiKey` are masked, and you see how many before the file is written. You can
   add your own text patterns (regular expressions) and JSON paths to mask in arguments and results.
   Message contents can still be confidential.
+- **Import a session**: **Import session…** opens such a file in the inspector, read-only and marked
+  as imported with the names of the file and the server. **Sessions…** lists all sessions and removes
+  imported ones. The history retention applies to the imported messages too, by their own times.
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 
