@@ -310,6 +310,39 @@ With `flow.yaml` and `servers.json` in your repository, and your server installe
 
 The step fails when the run does, with the exit codes above; `result.json` then holds the error.
 
+### Test suites
+
+`mcp-studio-cli test` runs every case of a suite file (the YAML the app exports) and tells whether
+the model would call the tool you expect:
+
+```yaml
+kind: mcp-studio-suite
+version: 1
+name: smoke
+server: test
+cases:
+  - input: Please echo the word hello
+    expectation: { kind: tool, name: echo }
+```
+
+```sh
+mcp-studio-cli test suite.yaml --servers servers.json --model anthropic:claude-sonnet-5-5
+```
+
+The server the suite names is taken from `servers.json`, a client config in the `mcpServers` format,
+and connected; its tools are offered to the model, but none is called, so there is no
+`--allow-tools`. The model is `anthropic:<model>` (or just `<model>`), `openai:<model>` or
+`ollama:<model>`, with `--openai-url` and `--ollama-url` for other addresses. Its key comes from
+`ANTHROPIC_API_KEY`, `OPENAI_API_KEY` or `MCP_STUDIO_SECRET_<NAME>`; an OpenAI-compatible endpoint
+of your own may need none. A `keyring:<name>` value in `servers.json` is read from
+`MCP_STUDIO_SECRET_<NAME>`. Every case is one model request, which a paid API charges for.
+
+The output is one line per case, then `passed/total` and the tokens the provider reported;
+`--format json` prints one object with `version: 1` instead. `--timeout <seconds>` cancels a run
+that takes longer. The exit code is 0 when every case passed, 1 when a case failed or errored (or
+the server could not be connected, or the run was cancelled) and 2 for usage and configuration
+errors, such as an unknown server, a missing key, an invalid file or a suite without cases.
+
 ## Documents
 
 - [Product spec](docs/specs/product-spec.md)

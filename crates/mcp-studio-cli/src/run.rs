@@ -5,43 +5,28 @@
 //! after that the status of the run decides. With `--format json` stdout holds the report of the run
 //! and nothing else (see [`crate::report`]).
 
-use std::{
-    collections::{BTreeMap, HashMap},
-    io::Write,
-    path::{Path, PathBuf},
-    process::ExitCode,
-    sync::{Arc, OnceLock, Weak},
-    time::Duration,
-};
+use std::{collections::BTreeMap, path::PathBuf, process::ExitCode, sync::Arc};
 
-use async_trait::async_trait;
 use mcp_studio_core::{
-    client_requests::ClientRequests,
-    client_requests::{ClientAnswer, ClientRequest, ClientRequestDone, ClientRequestKind},
     db::{new_id, Db},
-    environments::Environments,
-    events::{
-        EventSink, ListChangedEvent, LogEvent, MessageRecord, ProgressEvent, ResourceUpdatedEvent,
-        StatusEvent, ToolDefinitionsEvent,
-    },
-    explorer::ToolInfo,
     flow::{referenced_servers, validate_available, Flow, StepKind, ToolCatalog},
     flow_live::{ConfiguredModels, FixedConfirmer, NoObserver, SessionTools},
-    flow_run::{Decision, FlowEngine, RunInputs, RunRequest, ToolOutcome, ToolRunner},
+    flow_run::{Decision, FlowEngine, RunInputs, RunRequest},
     flow_runs::RunStatus,
     flow_yaml,
     llm::{ProviderSettings, OPENAI_KEY_NAME},
-    registry::{Registry, TransportKind},
-    secrets::{self, EnvStore, Redactor, SecretStore},
-    session::{self, SessionManager},
+    registry::Registry,
+    secrets::{Redactor, SecretStore},
+    session::SessionManager,
 };
 use mcp_studio_llm::ProviderKind;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    common::{self, complain, read, say, usage_error, Watched},
     processes::Descendants,
-    report::{self, Format, Report},
+    report::{Format, Report},
     servers,
 };
 
@@ -100,7 +85,7 @@ fn key_value(text: &str) -> Result<(String, String), String> {
 
 /// Runs the command and returns the exit code.
 pub fn main(args: RunArgs) -> ExitCode {
-    let secrets = take_secrets();
+    let secrets = common::take_secrets();
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(runtime) => runtime,
         Err(error) => return usage_error(&format!("could not start: {error}")),
@@ -112,36 +97,6 @@ pub fn main(args: RunArgs) -> ExitCode {
     }
 }
 
-fn usage_error(message: &str) -> ExitCode {
-    complain(&format!("error: {message}"));
-    ExitCode::from(2)
-}
-
-// A closed pipe must not turn into a panic, so write errors are ignored.
-fn say(line: &str) {
-    let _ = writeln!(std::io::stdout(), "{line}");
-}
-
-fn complain(line: &str) {
-    let _ = writeln!(std::io::stderr(), "{line}");
-}
-
-/// The secret variables of this process. The prefixed ones are removed from the environment so that
-/// a server only gets the secrets its definition names. Call before any thread is started.
-fn take_secrets() -> Arc<dyn SecretStore> {
-    let mut variables = HashMap::new();
-    for (name, value) in std::env::vars_os() {
-        let (Ok(name), Ok(value)) = (name.into_string(), value.into_string()) else {
-            continue;
-        };
-        if name.starts_with(secrets::ENV_PREFIX) {
-            std::env::remove_var(&name);
-        }
-        variables.insert(name, value);
-    }
-    Arc::new(EnvStore::new(move |name| variables.get(name).cloned()))
-}
-
 /// What can be known before anything runs.
 struct Prepared {
     flow: Flow,
@@ -151,10 +106,6 @@ struct Prepared {
     db: Db,
     redactor: Redactor,
     http_servers: Vec<String>,
-}
-
-fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))
 }
 
 async fn prepare(args: &RunArgs, secrets: Arc<dyn SecretStore>) -> Result<Prepared, String> {
@@ -183,77 +134,22 @@ async fn prepare(args: &RunArgs, secrets: Arc<dyn SecretStore>) -> Result<Prepar
     let definitions = servers::select(
         &read(&args.servers)?,
         &referenced_servers(&flow),
+        "the flow",
         &servers_file,
     )?;
 
-    let db = Db::open_in_memory().await.map_err(|e| e.to_string())?;
-    let registry = Registry::new(db.clone());
-    let mut secret_values = Vec::new();
-    let mut http_servers = Vec::new();
-    for definition in &definitions {
-        let name = definition.name.clone();
-        if definition.transport == TransportKind::Http {
-            http_servers.push(name.clone());
-        }
-        let server = registry
-            .create(definition.clone())
-            .await
-            .map_err(|e| format!("the server {name:?} cannot be used: {e}"))?;
-        // Finds missing secrets and undefined variables before anything is started.
-        let prepared = session::prepare(&server, &BTreeMap::new(), secrets.as_ref())
-            .map_err(|e| format!("the server {name:?} cannot be used: {e}"))?;
-        secret_values.extend(prepared.redactor.secrets().iter().cloned());
-    }
-    secret_values.extend(model_keys(&flow, secrets.as_ref())?);
-    // Servers inherit the model keys under their plain names, also when the flow asks no model.
-    for name in [mcp_studio_core::tokens::ANTHROPIC_KEY_NAME, OPENAI_KEY_NAME] {
-        if let Ok(Some(key)) = secrets.get(name) {
-            if key.len() >= 4 {
-                secret_values.push(key);
-            }
-        }
-    }
-
-    for secret in servers::clear_secrets(&definitions) {
-        complain(&format!(
-            "warning: {servers_file} has a secret in clear text: {} of server {:?}",
-            secret.key, secret.server
-        ));
-        // Very short values are words like `none`; masking them would garble the output.
-        if secret.value.len() >= 4 {
-            secret_values.push(secret.value);
-        }
-    }
-    // `Authorization: Bearer <token>` also protects the token on its own.
-    let tokens: Vec<String> = secret_values
-        .iter()
-        .filter_map(|value| {
-            value
-                .strip_prefix("Bearer ")
-                .or_else(|| value.strip_prefix("Basic "))
-                .map(str::to_owned)
-        })
-        .collect();
-    secret_values.extend(tokens);
-
-    let sink = Arc::new(Unattended::default());
-    let sessions = SessionManager::new(
-        db.clone(),
-        registry.clone(),
-        Environments::new(db.clone()),
-        secrets,
-        sink.clone(),
-    );
-    let _ = sink.requests.set(Arc::downgrade(sessions.requests()));
+    let mut registered = common::register(&definitions, &servers_file, secrets.clone()).await?;
+    let keys = model_keys(&flow, secrets.as_ref())?;
+    registered.secret_values.extend(keys);
 
     Ok(Prepared {
         flow,
         inputs,
-        sessions,
-        registry,
-        db,
-        redactor: report::redactor(secret_values),
-        http_servers,
+        redactor: common::redactor(registered.secret_values),
+        sessions: registered.sessions,
+        registry: registered.registry,
+        db: registered.db,
+        http_servers: registered.http_servers,
     })
 }
 
@@ -328,154 +224,15 @@ fn model_keys(flow: &Flow, secrets: &dyn SecretStore) -> Result<Vec<String>, Str
     Ok(keys)
 }
 
-/// Declines what servers ask the user: there is nobody to ask, and a waiting request would hang the
-/// run.
-#[derive(Default)]
-struct Unattended {
-    requests: OnceLock<Weak<ClientRequests>>,
-}
-
-impl EventSink for Unattended {
-    fn status(&self, _: StatusEvent) {}
-    fn message(&self, _: MessageRecord) {}
-    fn log(&self, _: LogEvent) {}
-    fn tool_definitions(&self, _: ToolDefinitionsEvent) {}
-    fn list_changed(&self, _: ListChangedEvent) {}
-    fn progress(&self, _: ProgressEvent) {}
-    fn resource_updated(&self, _: ResourceUpdatedEvent) {}
-    fn client_request_done(&self, _: ClientRequestDone) {}
-
-    fn client_request(&self, request: ClientRequest) {
-        let answer = match request.kind {
-            ClientRequestKind::Sampling => ClientAnswer::Reject,
-            ClientRequestKind::Elicitation => ClientAnswer::Decline,
-        };
-        if let Some(requests) = self.requests.get().and_then(Weak::upgrade) {
-            complain("warning: declined a question a server asked: there is nobody to ask");
-            let _ = requests.answer(&request.id, answer);
-        }
-    }
-}
-
-/// The session tools, noting the processes a server starts while it connects.
-struct Watched {
-    tools: SessionTools,
-    descendants: Arc<Descendants>,
-    http_servers: Vec<String>,
-}
-
-#[async_trait]
-impl ToolRunner for Watched {
-    async fn list_tools(&self, server: &str) -> Result<Vec<ToolInfo>, String> {
-        // A connection that times out ends the server at once; what it started can only be found
-        // before that.
-        let listing = self.tools.list_tools(server);
-        tokio::pin!(listing);
-        let mut ticks = tokio::time::interval(Duration::from_millis(250));
-        let listed = loop {
-            tokio::select! {
-                listed = &mut listing => break listed,
-                _ = ticks.tick() => self.descendants.note(),
-            }
-        };
-        self.descendants.note();
-        listed.map_err(|error| {
-            let refused = ["401", "Auth", "Entra"]
-                .iter()
-                .any(|sign| error.contains(sign));
-            if refused && self.http_servers.iter().any(|name| name == server) {
-                format!("{error} (the command line cannot sign in to a server with OAuth or the Azure login)")
-            } else {
-                error
-            }
-        })
-    }
-
-    async fn call_tool(
-        &self,
-        server: &str,
-        tool: &str,
-        arguments: Value,
-        cancel: &CancellationToken,
-    ) -> Result<ToolOutcome, String> {
-        self.tools.call_tool(server, tool, arguments, cancel).await
-    }
-}
-
-/// Waits for Ctrl-C (or, on Unix, `SIGTERM`). The handlers are installed when this is called.
-fn interrupted() -> std::io::Result<impl std::future::Future<Output = ()>> {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        let mut interrupt = signal(SignalKind::interrupt())?;
-        let mut terminate = signal(SignalKind::terminate())?;
-        Ok(async move {
-            tokio::select! {
-                _ = interrupt.recv() => {}
-                _ = terminate.recv() => {}
-            }
-        })
-    }
-    #[cfg(not(unix))]
-    {
-        Ok(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-    }
-}
-
-/// Runs `work`, then disconnects every server and ends what they started, whether `work` returned or
-/// panicked. `None` after a panic.
-async fn then_disconnect<T: Send + 'static>(
-    work: impl std::future::Future<Output = T> + Send + 'static,
-    sessions: &SessionManager,
-    descendants: &Descendants,
-) -> Option<T> {
-    let result = tokio::spawn(work).await.ok();
-    descendants.note();
-    sessions.disconnect_all().await;
-    descendants.kill();
-    result
-}
-
 async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, String> {
-    let interrupted = interrupted().map_err(|e| format!("could not listen for Ctrl-C: {e}"))?;
+    let interrupted =
+        common::interrupted().map_err(|e| format!("could not listen for Ctrl-C: {e}"))?;
     let prepared = prepare(&args, secrets.clone()).await?;
 
     let descendants = Arc::new(Descendants::default());
-    // A release build aborts on a panic, so nothing after it runs.
-    #[cfg(panic = "abort")]
-    {
-        let descendants = descendants.clone();
-        let report = std::panic::take_hook();
-        std::panic::set_hook(Box::new(move |info| {
-            report(info);
-            descendants.kill();
-        }));
-    }
-
+    common::kill_on_panic(&descendants);
     let cancel = CancellationToken::new();
-    let timed_out = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let watcher = tokio::spawn({
-        let cancel = cancel.clone();
-        let descendants = descendants.clone();
-        let timed_out = timed_out.clone();
-        let timeout = args.timeout;
-        async move {
-            let deadline = async {
-                match timeout {
-                    Some(seconds) => tokio::time::sleep(Duration::from_secs(seconds)).await,
-                    None => std::future::pending().await,
-                }
-            };
-            tokio::select! {
-                () = interrupted => {}
-                () = deadline => timed_out.store(true, std::sync::atomic::Ordering::SeqCst),
-            }
-            descendants.note();
-            cancel.cancel();
-        }
-    });
+    let watcher = common::watch(interrupted, args.timeout, &cancel, &descendants);
 
     let engine = FlowEngine::new(
         prepared.db,
@@ -510,13 +267,13 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
         inputs: prepared.inputs,
         replay_of: None,
     };
-    let finished = then_disconnect(
+    let finished = common::then_disconnect(
         async move { engine.run(request, cancel).await },
         &prepared.sessions,
         &descendants,
     )
     .await;
-    watcher.abort();
+    let timed_out = watcher.stop();
 
     let run = match finished {
         Some(Ok(run)) => Ok(run),
@@ -542,7 +299,7 @@ async fn run(args: RunArgs, secrets: Arc<dyn SecretStore>) -> Result<RunStatus, 
     if denied {
         complain("error: a tool call was denied: run again with --allow-tools to allow tool calls");
     }
-    if status == RunStatus::Cancelled && timed_out.load(std::sync::atomic::Ordering::SeqCst) {
+    if status == RunStatus::Cancelled && timed_out {
         complain(&format!(
             "error: the run took longer than {} seconds (--timeout)",
             args.timeout.unwrap_or_default()
@@ -576,70 +333,7 @@ fn final_status(status: RunStatus, denied: bool) -> RunStatus {
 
 #[cfg(test)]
 mod tests {
-    use mcp_studio_core::{events::NullSink, registry::ServerInput};
-
     use super::*;
-
-    fn testserver() -> String {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args(["build", "-p", "mcp-studio-testserver"])
-            .status()
-            .expect("cargo build");
-        assert!(status.success());
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/debug")
-            .join(format!(
-                "mcp-studio-testserver{}",
-                std::env::consts::EXE_SUFFIX
-            ))
-            .to_string_lossy()
-            .into_owned()
-    }
-
-    #[tokio::test]
-    async fn servers_are_disconnected_when_the_work_panics() {
-        let db = Db::open_in_memory().await.unwrap();
-        let registry = Registry::new(db.clone());
-        let server = registry
-            .create(ServerInput {
-                name: "test".into(),
-                transport: TransportKind::Stdio,
-                command: Some(testserver()),
-                args: vec![],
-                env: BTreeMap::new(),
-                cwd: None,
-                url: None,
-                headers: BTreeMap::new(),
-                tags: vec![],
-                oauth: false,
-                oauth_client_id: None,
-                oauth_scopes: None,
-                oauth_callback_port: None,
-                azure_credentials: false,
-                roots: vec![],
-                protocol_version: None,
-            })
-            .await
-            .unwrap();
-        let sessions = SessionManager::new(
-            db.clone(),
-            registry,
-            Environments::new(db),
-            Arc::new(EnvStore::new(|_| None)),
-            Arc::new(NullSink),
-        );
-        sessions.connect(&server.id, None).await.unwrap();
-
-        let result = then_disconnect(
-            async { panic!("a step panicked") },
-            &sessions,
-            &Descendants::default(),
-        )
-        .await;
-
-        assert_eq!(result, None::<()>);
-        assert!(sessions.session(&server.id).is_none());
-    }
 
     #[test]
     fn a_denied_call_fails_a_run_that_carried_on() {

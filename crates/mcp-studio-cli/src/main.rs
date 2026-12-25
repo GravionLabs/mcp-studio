@@ -1,7 +1,9 @@
+mod common;
 mod processes;
 mod report;
 mod run;
 mod servers;
+mod test;
 
 use std::process::ExitCode;
 
@@ -18,6 +20,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     Run(run::RunArgs),
+    Test(test::TestArgs),
 }
 
 fn main() -> ExitCode {
@@ -25,5 +28,6 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Run(args) => run::main(args),
+        Command::Test(args) => test::main(args),
     }
 }
