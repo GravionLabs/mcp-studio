@@ -1,0 +1,67 @@
+.page {
+  padding: 20px;
+}
+
+input {
+  width: 100%;
+  max-width: 420px;
+}
+
+.columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+  margin-top: 12px;
+}
+
+.list,
+.detail {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+}
+
+.entry {
+  display: block;
+  width: 100%;
+  text-align: left;
+  margin-bottom: 4px;
+
+  &.active {
+    border-color: var(--accent);
+  }
+}
+
+.name {
+  font-weight: 600;
+  margin-right: 6px;
+}
+
+.description {
+  display: block;
+}
+
+.detail {
+  overflow-wrap: anywhere;
+}
+
+.badge {
+  display: inline-block;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 11px;
+  color: var(--warn);
+}
+
+.link {
+  text-align: left;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+}

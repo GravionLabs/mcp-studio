@@ -13,6 +13,10 @@
       <span class="muted">Take the servers from Claude Desktop or Claude Code.</span>
     </li>
     <li>
+      <a class="action" routerLink="/servers/registry">Browse registry</a>
+      <span class="muted">Look up servers in the MCP Registry, a public service.</span>
+    </li>
+    <li>
       <button type="button" class="action" [disabled]="busy()" (click)="tryDemo()">
         Try a demo server
       </button>
