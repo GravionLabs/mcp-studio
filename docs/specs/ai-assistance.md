@@ -22,16 +22,23 @@ heuristics, and shows the result on the server page ("Tool quality"). Findings a
 | `instructionToModel`   | warning  | a text asks to ignore other instructions or to keep something from the user, has a tag such as `<IMPORTANT>`, orders to call another tool of the server first, or names a file that holds secrets (`~/.ssh`, `.env`, key files) |
 | `suspiciousText`       | error    | a text has zero-width, bidirectional control or Unicode tag characters; joiners in emoji and in scripts such as Persian, and the flags of England, Scotland and Wales, are ordinary                                             |
 | `suspiciousText`       | warning  | a text has a string of 40 or more characters that looks like base64, or at least 100 blank characters or 10 line breaks with text after them                                                                                    |
+| `undeclaredOutput`     | info     | the history shows a successful call that returned `structuredContent`, but the tool declares no `outputSchema`                                                                                                                  |
 
-The last two rules are about **security**. They read the name, title and description of a tool and
-every name, title and description in its `inputSchema`, however deeply nested. Each finding quotes
-the place, with invisible characters written as `U+XXXX`, and says why it may be a risk. The server
-page and the generated documentation list them in a group "Security". Harmless text can match, and
-text written to evade the patterns (another language, other words) is not found.
+The two rules `instructionToModel` and `suspiciousText` are about **security**. They read the name, title and
+description of a tool and every name, title and description in its `inputSchema`, however deeply nested. Each
+finding quotes the place, with invisible characters written as `U+XXXX`, and says why it may be a risk. The
+server page and the generated documentation list them in a group "Security". Harmless text can match, and text
+written to evade the patterns (another language, other words) is not found.
 
 Words are compared in lower case, split at `_`, `-` and camelCase, without common stop words and with
 a crude stem (`lists`, `listed` and `list` are one word). Token counts are the offline estimates of the
 inspector. The thresholds are constants in `crates/mcp-studio-core/src/lint.rs`.
+
+`undeclaredOutput` is the one rule that looks beyond the definitions: it reads the recorded
+`tools/call` entries of the server once per lint, and only successful ones. Without such an entry
+(no history, history deleted, or a result too large to be stored) it reports nothing. A declared
+schema helps clients: they can validate the result and know its fields before the first call. The
+generated documentation does not include this rule.
 
 ## Tool documentation
 

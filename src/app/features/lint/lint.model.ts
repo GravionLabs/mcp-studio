@@ -63,6 +63,7 @@ const RULE_TITLES: Record<LintRule, string> = {
   oversizedServer: "Oversized server",
   instructionToModel: "Instruction to the model",
   suspiciousText: "Suspicious text",
+  undeclaredOutput: "Undeclared output",
 };
 
 export const ruleTitle = (rule: LintRule): string => RULE_TITLES[rule];

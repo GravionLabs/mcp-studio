@@ -113,5 +113,6 @@ describe("ruleTitle", () => {
     expect(ruleTitle("missingRequired")).toBe("No required parameters");
     expect(ruleTitle("instructionToModel")).toBe("Instruction to the model");
     expect(ruleTitle("suspiciousText")).toBe("Suspicious text");
+    expect(ruleTitle("undeclaredOutput")).toBe("Undeclared output");
   });
 });
