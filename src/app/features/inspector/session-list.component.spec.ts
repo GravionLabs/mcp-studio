@@ -1,0 +1,152 @@
+import { TestBed } from "@angular/core/testing";
+import { provideRouter } from "@angular/router";
+import { describe, expect, it } from "vitest";
+import { fakeIpc } from "../../../testing/fake-ipc";
+import type { CannedAnswers } from "../../../testing/fake-ipc";
+import { button, settle, textOf } from "../../../testing/screen";
+import { DialogService } from "../../core/dialog.service";
+import { FileDialogService } from "../../core/file-dialog.service";
+import { InspectorPanel } from "./inspector-panel";
+
+const HOSTILE = '<img src="x" onerror="alert(1)">';
+
+const imported = {
+  id: "imp",
+  origin: "imported",
+  startedAt: 1000,
+  endedAt: 2000,
+  messages: 1,
+  serverName: HOSTILE,
+  fileName: "given.json",
+};
+
+const recorded = { ...imported, id: "rec", origin: "studio", serverName: "W", fileName: null };
+
+const row = {
+  id: 1,
+  sessionId: "imp",
+  serverId: "",
+  direction: "in" as const,
+  jsonrpcId: "1",
+  method: "notifications/message",
+  payload: JSON.stringify({ params: { data: HOSTILE } }),
+  bytes: 2,
+  isError: false,
+  ts: 0,
+  durationMs: null,
+  tokens: 3,
+  tokenSource: "estimate" as const,
+  spanId: null,
+};
+
+async function open(canned: CannedAnswers = {}, confirm = true, path: string | null = null) {
+  const ipc = fakeIpc({
+    messagesQuery: [row],
+    serverList: [],
+    pricesList: [],
+    sessionList: [recorded, imported],
+    sessionRemove: undefined,
+    sessionUsage: () => {
+      throw new Error("not needed");
+    },
+    ...canned,
+  });
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      ...ipc.providers,
+      { provide: DialogService, useValue: { confirm: () => Promise.resolve(confirm) } },
+      { provide: FileDialogService, useValue: { pickOpenPath: () => Promise.resolve(path) } },
+    ],
+  });
+  const fixture = TestBed.createComponent(InspectorPanel);
+  await settle(fixture);
+  const page = fixture.nativeElement as HTMLElement;
+  const press = async (label: string) => {
+    button(page, label).click();
+    await settle(fixture);
+  };
+  const click = async (selector: string) => {
+    page.querySelector<HTMLElement>(selector)?.click();
+    await settle(fixture);
+  };
+  const called = (command: string) => ipc.calls.filter((call) => call.command === command);
+  return { ipc, page, press, click, called };
+}
+
+describe("imported sessions in the inspector", () => {
+  it("marks their messages and shows the texts of the file as text", async () => {
+    const { page, click } = await open();
+    expect(page.querySelector(".msg .imported")?.getAttribute("title")).toContain("given.json");
+
+    await click(".msg");
+
+    const detail = page.querySelector(".detail") as HTMLElement;
+    expect(textOf(detail)).toContain(`imported from given.json · server ${HOSTILE}`);
+    expect(detail.querySelector("pre")?.textContent).toContain("onerror");
+    expect(page.querySelector("img")).toBeNull();
+    expect(Array.from(detail.querySelectorAll("button"), textOf)).toEqual([
+      "Count exactly",
+      "Copy JSON",
+    ]);
+  });
+
+  it("imports the chosen file and shows its session", async () => {
+    const { page, press, called } = await open(
+      { sessionImport: imported },
+      true,
+      "/tmp/given.json",
+    );
+
+    await press("Import session…");
+
+    expect(called("sessionImport")[0]?.args).toEqual(["/tmp/given.json"]);
+    expect(textOf(page)).toContain("Showing imported from given.json");
+    expect(called("messagesQuery").at(-1)?.args[0]).toMatchObject({ sessionId: "imp" });
+
+    await press("Show all sessions");
+    expect(textOf(page)).not.toContain("Showing");
+  });
+
+  it("imports nothing when the file picker is cancelled", async () => {
+    const { press, called } = await open();
+
+    await press("Import session…");
+
+    expect(called("sessionImport")).toEqual([]);
+  });
+
+  it("lists all sessions and offers to remove only the imported one", async () => {
+    const { page, press, called } = await open();
+
+    await press("Sessions…");
+
+    const rows = Array.from(page.querySelectorAll("app-session-list .session"), textOf);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).not.toContain("Remove");
+    expect(rows[1]).toContain(`imported from given.json · server ${HOSTILE}`);
+    expect(page.querySelector("img")).toBeNull();
+
+    await press("Remove");
+    expect(called("sessionRemove")[0]?.args).toEqual(["imp"]);
+  });
+
+  it("keeps the session when the removal is not confirmed", async () => {
+    const { press, called } = await open({}, false);
+
+    await press("Sessions…");
+    await press("Remove");
+
+    expect(called("sessionRemove")).toEqual([]);
+  });
+
+  it("opens a session of the list and closes it", async () => {
+    const { page, press, called } = await open();
+
+    await press("Sessions…");
+    await press("Open");
+
+    expect(page.querySelector("app-session-list")).toBeNull();
+    expect(called("messagesQuery").at(-1)?.args[0]).toMatchObject({ sessionId: "rec" });
+  });
+});

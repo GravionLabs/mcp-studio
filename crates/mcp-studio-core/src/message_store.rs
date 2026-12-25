@@ -63,16 +63,7 @@ impl Recorder for ChannelRecorder {
 impl Pending {
     fn from_message(message: RecordedMessage, redactor: &Redactor) -> Self {
         let payload = &message.payload;
-        let jsonrpc_id = payload.get("id").map(|id| match id {
-            serde_json::Value::String(s) => s.clone(),
-            other => other.to_string(),
-        });
-        let method = payload
-            .get("method")
-            .and_then(|m| m.as_str())
-            .map(str::to_owned);
-        let is_error = payload.get("error").is_some()
-            || payload["result"]["isError"].as_bool().unwrap_or(false);
+        let (jsonrpc_id, method, is_error) = describe(payload);
         let tool_name = (method.as_deref() == Some("tools/call"))
             .then(|| payload["params"]["name"].as_str().map(str::to_owned))
             .flatten();
@@ -89,6 +80,21 @@ impl Pending {
             tool_name,
         }
     }
+}
+
+/// What is stored beside a payload: its JSON-RPC id, its method, and whether it reports an error.
+pub(crate) fn describe(payload: &Value) -> (Option<String>, Option<String>, bool) {
+    let jsonrpc_id = payload.get("id").map(|id| match id {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    });
+    let method = payload
+        .get("method")
+        .and_then(|m| m.as_str())
+        .map(str::to_owned);
+    let is_error =
+        payload.get("error").is_some() || payload["result"]["isError"].as_bool().unwrap_or(false);
+    (jsonrpc_id, method, is_error)
 }
 
 impl MessageWriter {
@@ -308,7 +314,7 @@ type MessageRow = (
 /// Reads recorded messages. Responses carry `duration_ms`, measured from their request.
 pub async fn query_messages(db: &Db, filter: &MessageFilter) -> DbResult<Vec<MessageRecord>> {
     let mut query = sqlx::QueryBuilder::<sqlx::Sqlite>::new(
-        "SELECT m.id, m.session_id, (SELECT server_id FROM sessions WHERE id = m.session_id), m.direction, m.jsonrpc_id, m.method, m.payload, m.bytes, m.is_error, m.ts, \
+        "SELECT m.id, m.session_id, COALESCE((SELECT server_id FROM sessions WHERE id = m.session_id), ''), m.direction, m.jsonrpc_id, m.method, m.payload, m.bytes, m.is_error, m.ts, \
          (SELECT m.ts - r.ts FROM messages r WHERE r.session_id = m.session_id AND r.jsonrpc_id = m.jsonrpc_id \
             AND r.method IS NOT NULL AND r.direction != m.direction AND r.id < m.id \
             ORDER BY r.id DESC LIMIT 1) AS duration, m.tokens, m.token_source, m.span_id \

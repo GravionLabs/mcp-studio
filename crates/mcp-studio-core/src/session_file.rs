@@ -1,4 +1,4 @@
-//! Exports one recorded session as a JSON file, with secrets masked.
+//! Exports one recorded session as a JSON file, with secrets masked, and imports such a file.
 //!
 //! The file holds the messages and what they say about the server and the client. It never holds
 //! the definition of the server: no environment values, headers, command line or paths.
@@ -8,8 +8,16 @@
 //!
 //! The user adds own [`MaskingRules`] for arguments and results. They are applied after the masking
 //! of secrets, which has no switch, so they can only mask more.
+//!
+//! An imported session belongs to no server. It gets an id of its own, and nothing of the file is
+//! used as an id in the database.
 
-use std::{borrow::Cow, collections::BTreeMap, io::Write, path::Path};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    io::{Read, Write},
+    path::Path,
+};
 
 use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
@@ -19,15 +27,22 @@ use specta::Type;
 use crate::{
     db::{new_id, now_ms, Db, DbError, DbResult},
     environments::Environments,
+    message_store::describe,
     oauth::credential_key,
     placeholders::{placeholders_in, resolve_str},
+    recording::Direction,
     registry::{Registry, ServerDefinition},
     secrets::{reference_name, Redactor, SecretStore, MASK},
     settings::Settings,
+    tokens::TokenSource,
 };
 
 const FORMAT: &str = "mcp-studio-session";
 const VERSION: u32 = 1;
+/// A larger file is not imported.
+const MAX_FILE_BYTES: u64 = 200_000_000;
+/// The latest time a `Date` of the frontend can hold.
+const MAX_TIME_MS: i64 = 8_640_000_000_000_000;
 
 const CLIENT_INFO_META: &str = "io.modelcontextprotocol/clientInfo";
 const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
@@ -44,12 +59,12 @@ const SAMPLE_CHARS: usize = 4000;
 /// the value is not counted twice.
 const MASKED: &str = "\u{e000}masked\u{e000}";
 
-/// A recorded session of a server, as offered for export.
+/// A recorded or imported session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
-    /// `studio` or `proxy`.
+    /// `studio`, `proxy` or `imported`.
     pub origin: String,
     #[specta(type = u32)]
     pub started_at: i64,
@@ -58,6 +73,10 @@ pub struct SessionSummary {
     pub ended_at: Option<i64>,
     #[specta(type = u32)]
     pub messages: i64,
+    /// Name of the server: the registered one, or the one the imported file names.
+    pub server_name: String,
+    /// Name of the file of an imported session.
+    pub file_name: Option<String>,
 }
 
 /// How many places of an exported file are masked, by what gave them away.
@@ -115,28 +134,209 @@ pub struct SessionExportPreview {
     pub sample: Option<String>,
 }
 
-/// The sessions of a server, newest first.
-pub async fn sessions(db: &Db, server_id: &str) -> DbResult<Vec<SessionSummary>> {
-    let rows: Vec<(String, String, i64, Option<i64>, i64)> = sqlx::query_as(
+type SummaryRow = (
+    String,
+    String,
+    i64,
+    Option<i64>,
+    i64,
+    String,
+    Option<String>,
+);
+
+/// The sessions of a server, or without one all sessions, also the imported ones; newest first.
+pub async fn sessions(db: &Db, server_id: Option<&str>) -> DbResult<Vec<SessionSummary>> {
+    let rows: Vec<SummaryRow> = sqlx::query_as(
         "SELECT s.id, s.origin, s.started_at, s.ended_at, \
-         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id) \
-         FROM sessions s WHERE s.server_id = ? ORDER BY s.started_at DESC, s.rowid DESC",
+         (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id), \
+         COALESCE(v.name, s.imported_server, ''), s.imported_file \
+         FROM sessions s LEFT JOIN servers v ON v.id = s.server_id \
+         WHERE ?1 IS NULL OR s.server_id = ?1 \
+         ORDER BY s.started_at DESC, s.rowid DESC",
     )
     .bind(server_id)
     .fetch_all(db.pool())
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(
-            |(id, origin, started_at, ended_at, messages)| SessionSummary {
-                id,
-                origin,
-                started_at,
-                ended_at,
-                messages,
-            },
+    Ok(rows.into_iter().map(summary).collect())
+}
+
+fn summary(row: SummaryRow) -> SessionSummary {
+    let (id, origin, started_at, ended_at, messages, server_name, file_name) = row;
+    SessionSummary {
+        id,
+        origin,
+        started_at,
+        ended_at,
+        messages,
+        server_name,
+        file_name,
+    }
+}
+
+/// Removes one imported session with its messages. A recorded session is not removed this way.
+pub async fn remove_imported(db: &Db, session_id: &str) -> DbResult<()> {
+    let removed = sqlx::query("DELETE FROM sessions WHERE id = ? AND origin = 'imported'")
+        .bind(session_id)
+        .execute(db.pool())
+        .await?
+        .rows_affected();
+    if removed == 0 {
+        return Err(DbError::NotFound(format!("imported session {session_id}")));
+    }
+    Ok(())
+}
+
+/// What an exported file holds, as far as it is stored again.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionFile {
+    server: FileServer,
+    protocol_version: Option<String>,
+    started_at: i64,
+    ended_at: Option<i64>,
+    messages: Vec<FileMessage>,
+}
+
+#[derive(Deserialize)]
+struct FileServer {
+    name: String,
+    info: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileMessage {
+    direction: Direction,
+    ts: i64,
+    bytes: u32,
+    tokens: Option<u32>,
+    token_source: Option<TokenSource>,
+    message: Value,
+}
+
+/// Stores the session of the file at `path` as a new imported session, as a whole or not at all.
+pub async fn import(db: &Db, path: &Path) -> DbResult<SessionSummary> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| DbError::Invalid("the path names no file".into()))?
+        .to_string_lossy()
+        .into_owned();
+    let owned = path.to_owned();
+    // Reading and parsing a large file takes a while.
+    let file = tokio::task::spawn_blocking(move || read_file(&owned))
+        .await
+        .map_err(|e| DbError::Invalid(e.to_string()))??;
+
+    let id = new_id();
+    let last = file.messages.iter().map(|m| m.ts).max();
+    // An imported session is over, so that retention can remove it.
+    let ended_at = file
+        .ended_at
+        .or(last)
+        .unwrap_or(file.started_at)
+        .min(now_ms());
+    let count = file.messages.len() as i64;
+    let mut tx = db.pool().begin().await?;
+    sqlx::query(
+        "INSERT INTO sessions (id, origin, started_at, ended_at, protocol_version, server_info, \
+         imported_file, imported_server) VALUES (?, 'imported', ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(file.started_at)
+    .bind(ended_at)
+    .bind(&file.protocol_version)
+    .bind(file.server.info.map(|info| info.to_string()))
+    .bind(&file_name)
+    .bind(&file.server.name)
+    .execute(&mut *tx)
+    .await?;
+    for message in file.messages {
+        let (jsonrpc_id, method, is_error) = describe(&message.message);
+        sqlx::query(
+            "INSERT INTO messages (session_id, direction, jsonrpc_id, method, payload, bytes, \
+             is_error, tokens, token_source, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .collect())
+        .bind(&id)
+        .bind(match message.direction {
+            Direction::Out => "out",
+            Direction::In => "in",
+        })
+        .bind(jsonrpc_id)
+        .bind(method)
+        .bind(message.message.to_string())
+        .bind(i64::from(message.bytes))
+        .bind(is_error)
+        .bind(message.tokens.map(i64::from))
+        .bind(message.token_source.map(TokenSource::as_str))
+        .bind(message.ts)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    Ok(SessionSummary {
+        id,
+        origin: "imported".into(),
+        started_at: file.started_at,
+        ended_at: Some(ended_at),
+        messages: count,
+        server_name: file.server.name,
+        file_name: Some(file_name),
+    })
+}
+
+/// Reads and checks a session file. Every refusal names its reason.
+fn read_file(path: &Path) -> DbResult<SessionFile> {
+    let refused = |reason: String| DbError::Invalid(format!("not imported: {reason}"));
+    let unreadable = |e: std::io::Error| refused(format!("the file cannot be read: {e}"));
+    let too_large = || refused("the file is larger than 200 MB".into());
+
+    let file = std::fs::File::open(path).map_err(unreadable)?;
+    let size = file.metadata().map_err(unreadable)?.len();
+    if size > MAX_FILE_BYTES {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::with_capacity(size as usize);
+    // The file can grow while it is read.
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(unreadable)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(too_large());
+    }
+
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|e| refused(format!("the file is not valid JSON: {e}")))?;
+    drop(bytes);
+    if value["format"] != FORMAT {
+        return Err(refused(format!(
+            "the file has another format, not \"{FORMAT}\""
+        )));
+    }
+    match value["version"].as_u64() {
+        Some(version) if version == u64::from(VERSION) => {}
+        Some(version) if version > u64::from(VERSION) => {
+            return Err(refused(format!(
+                "the file has the newer version {version}, this app reads version {VERSION}"
+            )))
+        }
+        _ => {
+            return Err(refused(format!(
+                "the file does not name the version {VERSION}"
+            )))
+        }
+    }
+    let file: SessionFile = serde_json::from_value(value)
+        .map_err(|e| refused(format!("the file is not a complete session: {e}")))?;
+    let times = file.messages.iter().map(|m| m.ts);
+    if times
+        .chain([file.started_at])
+        .chain(file.ended_at)
+        .any(|time| !(0..=MAX_TIME_MS).contains(&time))
+    {
+        return Err(refused("the file holds a time out of range".into()));
+    }
+    Ok(file)
 }
 
 /// The rules of the last export; none before the first.
@@ -234,7 +434,7 @@ struct Document {
 }
 
 type SessionRow = (
-    String,
+    Option<String>,
     String,
     i64,
     Option<i64>,
@@ -260,6 +460,8 @@ async fn document(
     .await?;
     let (server_id, origin, started_at, ended_at, protocol_version, server_info) =
         row.ok_or_else(|| DbError::NotFound(format!("session {session_id}")))?;
+    let server_id = server_id
+        .ok_or_else(|| DbError::Invalid("an imported session cannot be exported".into()))?;
     let server = Registry::new(db.clone()).get(&server_id).await?;
     let mut masker = Masker::new(known_secrets(db, secrets, &server).await?);
 
@@ -1675,8 +1877,8 @@ mod tests {
     use crate::{
         environments::EnvironmentInput,
         events::NullSink,
-        message_store::MessageWriter,
-        recording::{Direction, RecordedMessage},
+        message_store::{cleanup, query_messages, MessageFilter, MessageWriter, RetentionPolicy},
+        recording::RecordedMessage,
         registry::{ServerInput, TransportKind},
         secrets::MemoryStore,
     };
@@ -3134,7 +3336,7 @@ mod tests {
         .await
         .unwrap();
 
-        let listed = sessions(&f.db, &f.server_id).await.unwrap();
+        let listed = sessions(&f.db, Some(&f.server_id)).await.unwrap();
 
         assert_eq!(
             listed,
@@ -3145,6 +3347,8 @@ mod tests {
                     started_at: 5000,
                     ended_at: None,
                     messages: 0,
+                    server_name: "Weather".into(),
+                    file_name: None,
                 },
                 SessionSummary {
                     id: "sess".into(),
@@ -3152,10 +3356,315 @@ mod tests {
                     started_at: 1000,
                     ended_at: Some(2000),
                     messages: 1,
+                    server_name: "Weather".into(),
+                    file_name: None,
                 },
             ]
         );
-        assert!(sessions(&f.db, "other").await.unwrap().is_empty());
+        assert!(sessions(&f.db, Some("other")).await.unwrap().is_empty());
+    }
+
+    type StoredMessage = (
+        String,
+        Option<String>,
+        Option<String>,
+        String,
+        i64,
+        bool,
+        Option<i64>,
+        Option<String>,
+        i64,
+    );
+
+    async fn stored(db: &Db, session_id: &str) -> Vec<StoredMessage> {
+        sqlx::query_as(
+            "SELECT direction, jsonrpc_id, method, payload, bytes, is_error, tokens, \
+             token_source, ts FROM messages WHERE session_id = ? ORDER BY id",
+        )
+        .bind(session_id)
+        .fetch_all(db.pool())
+        .await
+        .unwrap()
+    }
+
+    /// Session, message and server rows.
+    async fn rows(db: &Db) -> (i64, i64, i64) {
+        sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM sessions), (SELECT COUNT(*) FROM messages), \
+             (SELECT COUNT(*) FROM servers)",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap()
+    }
+
+    fn file(messages: Value) -> Value {
+        json!({
+            "format": FORMAT, "version": 1, "server": {"name": "Elsewhere"},
+            "startedAt": 1000, "endedAt": null, "messages": messages,
+        })
+    }
+
+    fn write(directory: &tempfile::TempDir, content: &str) -> std::path::PathBuf {
+        let path = directory.path().join("given.json");
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn an_exported_session_is_imported_with_the_same_messages() {
+        let f = fixture().await;
+        let writer = MessageWriter::spawn(
+            f.db.clone(),
+            "sess".into(),
+            f.server_id.clone(),
+            Redactor::default(),
+            Arc::new(NullSink),
+        );
+        for (direction, ts, payload) in [
+            (
+                Direction::Out,
+                1100,
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "a"}}),
+            ),
+            (
+                Direction::In,
+                1200,
+                json!({"jsonrpc": "2.0", "id": 1, "result": {"isError": true, "content": []}}),
+            ),
+            (
+                Direction::In,
+                1300,
+                json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {"z": 1.5, "a": "ä <b>"}}),
+            ),
+        ] {
+            writer.recorder().record(RecordedMessage {
+                direction,
+                ts,
+                bytes: 0,
+                payload,
+            });
+        }
+        writer.finish().await;
+        sqlx::query("UPDATE messages SET tokens = 99, token_source = 'exact' WHERE id = 1")
+            .execute(f.db.pool())
+            .await
+            .unwrap();
+        let path = f.directory.path().join("weather.json");
+        export(
+            &f.db,
+            &f.store,
+            "sess",
+            None,
+            &path,
+            &MaskingRules::default(),
+        )
+        .await
+        .unwrap();
+
+        // Into another database, which knows no server.
+        let other = Db::open_in_memory().await.unwrap();
+        let imported = import(&other, &path).await.unwrap();
+
+        let original = stored(&f.db, "sess").await;
+        assert_eq!(original.len(), 3);
+        assert_eq!(stored(&other, &imported.id).await, original);
+        assert_eq!(
+            sessions(&other, None).await.unwrap(),
+            std::slice::from_ref(&imported)
+        );
+        assert_eq!(
+            imported,
+            SessionSummary {
+                id: imported.id.clone(),
+                origin: "imported".into(),
+                started_at: 1000,
+                ended_at: Some(2000),
+                messages: 3,
+                server_name: "Weather".into(),
+                file_name: Some("weather.json".into()),
+            }
+        );
+        let records = query_messages(
+            &other,
+            &MessageFilter {
+                session_id: Some(imported.id),
+                ..MessageFilter::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].server_id, "");
+        assert_eq!(records[1].duration_ms, Some(100));
+    }
+
+    #[tokio::test]
+    async fn a_refused_file_names_the_reason_and_stores_nothing() {
+        let f = fixture().await;
+        let good = json!({"direction": "out", "ts": 1, "bytes": 2, "message": {}});
+        let with = |key: &str, value: Value| {
+            let mut file = file(json!([good]));
+            file[key] = value;
+            file.to_string()
+        };
+        for (content, reason) in [
+            (with("format", json!("other")), "another format"),
+            ("[]".into(), "another format"),
+            (with("version", json!(2)), "newer version 2"),
+            (with("version", json!("1")), "does not name the version"),
+            ("{\"format\": ".into(), "not valid JSON"),
+            (file(json!([good])).to_string() + "x", "not valid JSON"),
+            (
+                // The second message is broken, the first one fine.
+                file(json!([good, {"direction": "up", "ts": 1, "bytes": 2, "message": {}}]))
+                    .to_string(),
+                "not a complete session",
+            ),
+            (with("messages", Value::Null), "not a complete session"),
+            (with("startedAt", json!(-1)), "time out of range"),
+            (with("endedAt", json!(i64::MAX)), "time out of range"),
+        ] {
+            let path = write(&f.directory, &content);
+
+            let error = import(&f.db, &path).await.unwrap_err().to_string();
+
+            assert!(error.contains(reason), "{content}: {error}");
+            assert_eq!(rows(&f.db).await, (1, 0, 1), "{content}");
+        }
+        let missing = f.directory.path().join("missing.json");
+        let error = import(&f.db, &missing).await.unwrap_err().to_string();
+        assert!(error.contains("cannot be read"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_file_of_more_than_200_mb_is_refused() {
+        let f = fixture().await;
+        let path = write(&f.directory, "");
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_len(MAX_FILE_BYTES + 1).unwrap();
+
+        let error = import(&f.db, &path).await.unwrap_err().to_string();
+
+        assert!(error.contains("larger than 200 MB"), "{error}");
+        assert_eq!(rows(&f.db).await, (1, 0, 1));
+    }
+
+    #[tokio::test]
+    async fn a_failure_while_storing_leaves_no_part_of_the_session() {
+        let f = fixture().await;
+        sqlx::query(
+            "CREATE TRIGGER fail BEFORE INSERT ON messages WHEN new.ts = 2 \
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+        let content = file(json!([
+            {"direction": "out", "ts": 1, "bytes": 2, "message": {}},
+            {"direction": "in", "ts": 2, "bytes": 2, "message": {}},
+        ]));
+        let path = write(&f.directory, &content.to_string());
+
+        assert!(import(&f.db, &path).await.is_err());
+
+        assert_eq!(rows(&f.db).await, (1, 0, 1));
+    }
+
+    #[tokio::test]
+    async fn every_import_is_a_session_of_its_own_and_ids_of_the_file_are_not_used() {
+        let f = fixture().await;
+        let kept = f.record("out", &json!({"method": "ping"})).await;
+        let before = stored(&f.db, "sess").await;
+        let mut content = file(json!([{
+            "id": kept, "sessionId": "sess", "direction": "in", "ts": 5, "bytes": 2,
+            "message": {"id": 1},
+        }]));
+        content["id"] = "sess".into();
+        content["sessionId"] = "sess".into();
+        let path = write(&f.directory, &content.to_string());
+
+        let first = import(&f.db, &path).await.unwrap();
+        let second = import(&f.db, &path).await.unwrap();
+
+        assert_ne!(first.id, second.id);
+        assert!(first.id != "sess" && second.id != "sess");
+        assert_eq!(rows(&f.db).await, (3, 3, 1));
+        assert_eq!(stored(&f.db, "sess").await, before);
+        assert_eq!(stored(&f.db, &first.id).await.len(), 1);
+        assert_eq!(stored(&f.db, &second.id).await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn imported_sessions_are_listed_and_removed_one_by_one() {
+        let f = fixture().await;
+        f.record("out", &json!({"method": "ping"})).await;
+        let content = file(json!([{"direction": "out", "ts": 5, "bytes": 2, "message": {}}]));
+        let path = write(&f.directory, &content.to_string());
+        let first = import(&f.db, &path).await.unwrap();
+        let second = import(&f.db, &path).await.unwrap();
+
+        let ids = |list: Vec<SessionSummary>| list.into_iter().map(|s| s.id).collect::<Vec<_>>();
+        assert_eq!(
+            ids(sessions(&f.db, None).await.unwrap()),
+            [second.id.clone(), first.id.clone(), "sess".into()]
+        );
+        // They belong to no server, so no export of a server offers them.
+        assert_eq!(
+            ids(sessions(&f.db, Some(&f.server_id)).await.unwrap()),
+            ["sess"]
+        );
+        let error = preview(&f.db, &f.store, &first.id, &MaskingRules::default())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("imported session"), "{error}");
+
+        remove_imported(&f.db, &first.id).await.unwrap();
+
+        assert_eq!(
+            ids(sessions(&f.db, None).await.unwrap()),
+            [second.id.clone(), "sess".into()]
+        );
+        assert_eq!(rows(&f.db).await, (2, 2, 1));
+        assert!(remove_imported(&f.db, &first.id).await.is_err());
+        assert!(remove_imported(&f.db, "sess").await.is_err());
+        assert_eq!(rows(&f.db).await, (2, 2, 1));
+    }
+
+    #[tokio::test]
+    async fn retention_applies_to_imported_messages_as_to_the_others() {
+        let f = fixture().await;
+        let now = now_ms();
+        let old = file(json!([{"direction": "out", "ts": 5, "bytes": 2, "message": {}}]));
+        let mut new = file(json!([
+            {"direction": "out", "ts": now, "bytes": 2, "message": {"n": 1}},
+            {"direction": "in", "ts": now, "bytes": 2, "message": {"n": 2}},
+        ]));
+        new["startedAt"] = now.into();
+        let old = import(&f.db, &write(&f.directory, &old.to_string()))
+            .await
+            .unwrap();
+        let new = import(&f.db, &write(&f.directory, &new.to_string()))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE sessions SET ended_at = NULL WHERE id = 'sess'")
+            .execute(f.db.pool())
+            .await
+            .unwrap();
+
+        // By age: the old message and its empty session are removed.
+        cleanup(&f.db, RetentionPolicy::default()).await.unwrap();
+        assert!(stored(&f.db, &old.id).await.is_empty());
+        assert_eq!(stored(&f.db, &new.id).await.len(), 2);
+        assert_eq!(rows(&f.db).await, (2, 2, 1));
+
+        // By count: the oldest beyond the limit.
+        let policy = RetentionPolicy {
+            max_messages: 1,
+            ..RetentionPolicy::default()
+        };
+        cleanup(&f.db, policy).await.unwrap();
+        assert_eq!(stored(&f.db, &new.id).await.len(), 1);
     }
 
     fn rules(patterns: &[&str], paths: &[&str]) -> MaskingRules {

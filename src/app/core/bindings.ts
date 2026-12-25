@@ -897,15 +897,19 @@ export type SessionState = {
 	logLevel: string | null,
 };
 
-/**  A recorded session of a server, as offered for export. */
+/**  A recorded or imported session. */
 export type SessionSummary = {
 	id: string,
-	/**  `studio` or `proxy`. */
+	/**  `studio`, `proxy` or `imported`. */
 	origin: string,
 	startedAt: number,
 	/**  Empty while the session is still being recorded. */
 	endedAt: number | null,
 	messages: number,
+	/**  Name of the server: the registered one, or the one the imported file names. */
+	serverName: string,
+	/**  Name of the file of an imported session. */
+	fileName: string | null,
 };
 
 /**  Tokens and cost of one session. */
