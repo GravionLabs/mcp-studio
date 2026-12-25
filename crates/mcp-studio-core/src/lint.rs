@@ -5,8 +5,9 @@
 //! worth a second look and never claim that something is wrong for certain. They run offline and
 //! need no model. [`lint_server`] also looks at the recorded calls of a server.
 //!
-//! Two of the rules are about security ([`LintRule::is_security`]): text that reads like an order to
-//! the model, and text a person cannot see. They are heuristics like the others.
+//! Four of the rules are about security ([`LintRule::is_security`]): text that reads like an order to
+//! the model, text a person cannot see, and a tool that writes or deletes by its name while its hints
+//! are missing or say that it only reads. They are heuristics like the others.
 
 use std::collections::BTreeSet;
 
@@ -16,6 +17,7 @@ use specta::Type;
 
 use crate::{db::DbResult, explorer::ToolInfo, history::History, tokens::estimate_value};
 
+mod hints;
 mod security;
 
 /// A description with fewer words than this says too little to choose by.
@@ -42,13 +44,21 @@ pub enum LintRule {
     OversizedServer,
     InstructionToModel,
     SuspiciousText,
+    ContradictoryHint,
+    MissingHint,
     UndeclaredOutput,
 }
 
 impl LintRule {
     /// The rules that are shown in the group "Security".
     pub fn is_security(self) -> bool {
-        matches!(self, Self::InstructionToModel | Self::SuspiciousText)
+        matches!(
+            self,
+            Self::InstructionToModel
+                | Self::SuspiciousText
+                | Self::ContradictoryHint
+                | Self::MissingHint
+        )
     }
 }
 
@@ -403,6 +413,7 @@ pub fn lint_tools(tools: &[ToolInfo]) -> LintReport {
         check_description(tool, &mut findings);
         check_parameters(tool, &mut findings);
         security::check(tool, tools, &mut findings);
+        hints::check(tool, &mut findings);
         let tokens = definition_tokens(tool);
         total = total.saturating_add(tokens);
         if tokens > OVERSIZED_TOOL_TOKENS {
@@ -635,7 +646,7 @@ mod tests {
                 good_schema(),
             ),
             tool(
-                "create_pr",
+                "open_pr",
                 Some("Creates a pull request from a branch with a title and a description"),
                 good_schema(),
             ),
