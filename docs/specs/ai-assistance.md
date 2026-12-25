@@ -19,10 +19,17 @@ heuristics, and shows the result on the server page ("Tool quality"). Findings a
 | `overlappingTools`     | warning  | two descriptions share at least 60 % of their distinctive words (one finding per pair)                                                   |
 | `oversizedDefinition`  | warning  | one definition takes more than about 1200 estimated tokens                                                                               |
 | `oversizedServer`      | warning  | all definitions together take more than about 12000 estimated tokens                                                                     |
+| `undeclaredOutput`     | info     | the history shows a successful call that returned `structuredContent`, but the tool declares no `outputSchema`                           |
 
 Words are compared in lower case, split at `_`, `-` and camelCase, without common stop words and with
 a crude stem (`lists`, `listed` and `list` are one word). Token counts are the offline estimates of the
 inspector. The thresholds are constants in `crates/mcp-studio-core/src/lint.rs`.
+
+`undeclaredOutput` is the one rule that looks beyond the definitions: it reads the recorded
+`tools/call` entries of the server once per lint, and only successful ones. Without such an entry
+(no history, history deleted, or a result too large to be stored) it reports nothing. A declared
+schema helps clients: they can validate the result and know its fields before the first call. The
+generated documentation does not include this rule.
 
 ## Tool documentation
 

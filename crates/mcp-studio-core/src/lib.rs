@@ -32,6 +32,7 @@ pub mod metering;
 pub mod model;
 pub mod oauth;
 pub mod otlp;
+pub mod output_check;
 pub mod path_env;
 pub mod placeholders;
 pub mod prices;

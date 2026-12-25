@@ -77,7 +77,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   templates), and prompts of a connected server; lists refresh when the server announces changes.
 - **Test**: call tools with a form generated from the JSON Schema (or raw JSON in an editor), with
   validation, progress, and cancellation. Read resources and get prompts. Results are rendered by
-  content type (text, JSON, images, audio, resources, structured content).
+  content type (text, JSON, images, audio, resources, structured content). The result of a tool with
+  an `outputSchema` is checked against it: the result says "valid" or lists each violation.
 - **Inspect**: a live, filterable timeline of every JSON-RPC message with durations, sizes, estimated
   token counts for tool definitions, arguments, and results, a JSON
   detail view, and a structural diff between two messages.
@@ -93,7 +94,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   later lists other ones, it shows **Definitions changed** with the differences per tool until you
   choose **Seen**.
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
-  `required` fields, overlapping tools, and oversized definitions (offline, no model needed).
+  `required` fields, overlapping tools, oversized definitions, and results with structured content
+  but no declared output schema, as seen in your call history (offline, no model needed).
 - **Tool documentation**: Markdown docs per server (purpose, parameters, examples from your call
   history, error cases) to copy or save, offline.
 - **Test suites**: per server, inputs with the tool or answer a model should give, export to and

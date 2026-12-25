@@ -49,6 +49,9 @@ webview never sees an API key.
 - **MCP client**: the official Rust SDK `rmcp` with the `child-process` (stdio) and Streamable HTTP
   transports. A `SessionManager` holds one `RunningService` per server and manages reconnects and
   lifecycle.
+- **Output check**: `SessionManager::call_tool` checks the result of a tool that declares an
+  `outputSchema` (`output_check.rs`, crate `jsonschema`). The schema comes from the tool list the
+  session last read; a `$ref` outside the schema is never fetched.
 - **Interception**: every transport is wrapped in a `RecordingTransport` that records each raw
   JSON-RPC message (direction, timestamp, bytes) before `rmcp` parses it. See
   [recording-and-observability.md](recording-and-observability.md).

@@ -29,7 +29,7 @@ async function readEveryView(ipc: TauriIpcService) {
         await ipc.sessionState(id),
         await ipc.serverLogs(id),
         await ipc.oauthStatus(id),
-        await ipc.toolsLint(tools),
+        await ipc.toolsLint(id, tools),
         await ipc.toolsContextCost(tools, "example-large"),
         await ipc.serverDocs(id, tools),
         await ipc.testSuiteList(id),

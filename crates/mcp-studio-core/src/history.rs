@@ -1,5 +1,7 @@
 //! History of everything the user asked a server to do (tool calls, resource reads, prompts).
 
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use sqlx::FromRow;
@@ -170,6 +172,23 @@ impl History {
             .push_bind(i64::from(filter.limit.unwrap_or(100).clamp(1, 1000)));
         let rows: Vec<Row> = query.build_query_as().fetch_all(self.db.pool()).await?;
         rows.into_iter().map(HistoryEntry::try_from).collect()
+    }
+
+    /// Names of the tools of a server for which a successful `tools/call` returned
+    /// `structuredContent`. A result too large to be stored is not seen.
+    pub async fn tools_with_structured_content(
+        &self,
+        server_id: &str,
+    ) -> DbResult<BTreeSet<String>> {
+        let names: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT target FROM history \
+             WHERE server_id = ? AND method = 'tools/call' AND is_error = 0 AND cancelled = 0 \
+             AND json_type(result, '$.structuredContent') <> 'null'",
+        )
+        .bind(server_id)
+        .fetch_all(self.db.pool())
+        .await?;
+        Ok(names.into_iter().collect())
     }
 
     pub async fn get(&self, id: i64) -> DbResult<HistoryEntry> {
