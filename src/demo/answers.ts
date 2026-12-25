@@ -6,6 +6,7 @@
 import type {
   Baseline,
   BaselineComparison,
+  CallOffer,
   Change,
   ContextCost,
   Cost,
@@ -163,6 +164,29 @@ function contextCost(tools: ToolInfo[], model: unknown): ContextCost {
   return { tokens, tools: costs, tokenSource: "estimate", cost: priced(tokens, model) };
 }
 
+/** The saved requests of the sample collections that belong to the server. */
+function callOffers({ id }: { id: string }): CallOffer[] {
+  const readOnly = (tool: string) =>
+    (TOOLS[id] ?? []).some(
+      (t) =>
+        t.name === tool &&
+        (t.annotations as { readOnlyHint?: boolean } | null)?.readOnlyHint === true,
+    );
+  return COLLECTIONS.requests.flatMap(({ id: requestId, serverId, method, ...r }) =>
+    serverId === id && method === "tools/call" && r.toolName !== null
+      ? [
+          {
+            requestId,
+            name: r.name,
+            tool: r.toolName,
+            arguments: r.arguments,
+            readOnly: readOnly(r.toolName),
+          },
+        ]
+      : [],
+  );
+}
+
 /** A sample baseline of the server; only the one of the weather server differs from it. */
 function compareBaseline({ id, name }: { id: string; name: string }): BaselineComparison {
   const side = (tools: ToolInfo[]): Baseline => ({
@@ -191,6 +215,7 @@ function compareBaseline({ id, name }: { id: string; name: string }): BaselineCo
         path: "description",
         impact: "compatible",
         message: "description changed",
+        values: null,
       },
       {
         ...change,
@@ -198,6 +223,7 @@ function compareBaseline({ id, name }: { id: string; name: string }): BaselineCo
         path: "inputSchema.properties.units",
         impact: "breaking",
         message: 'property "units" removed',
+        values: null,
       },
     );
   }
@@ -218,6 +244,7 @@ function compareBaseline({ id, name }: { id: string; name: string }): BaselineCo
       tokensAfter: total(tools),
       tokenSource: "estimate",
     },
+    callsNotRun: [],
   };
 }
 
@@ -301,7 +328,21 @@ export function createDemoBackend(): DemoBackend {
     resources_list: (a) => RESOURCES[text(a, "id")] ?? [],
     resource_templates_list: (a) => RESOURCE_TEMPLATES[text(a, "id")] ?? [],
     prompts_list: (a) => PROMPTS[text(a, "id")] ?? [],
-    baseline_save: (a) => void serverById(text(a, "id")),
+    baseline_call_offers: (a) => callOffers(serverById(text(a, "id"))),
+    baseline_save: (a) => {
+      serverById(text(a, "id"));
+      return { calls: (a["calls"] as unknown[]).length, failed: 0 };
+    },
+    baseline_calls: (a) => ({
+      revision: "demo",
+      calls: callOffers(serverById(text(a, "id"))).map((offer, index) => ({
+        index,
+        name: offer.name,
+        tool: offer.tool,
+        arguments: offer.arguments,
+        readOnly: offer.readOnly,
+      })),
+    }),
     baseline_compare: (a) => compareBaseline(serverById(text(a, "id"))),
     session_state: (a) => ({ subscriptions: [], logLevel: logLevels.get(text(a, "id")) ?? null }),
     server_set_log_level: (a) => void logLevels.set(text(a, "id"), text(a, "level")),

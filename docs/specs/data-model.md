@@ -76,14 +76,31 @@ of the database: `format: "mcp-studio-baseline"`, `version: 1`, `server` (name a
 sorted by name, with the keys of schemas sorted, and holds no time and no path, so an unchanged
 server gives the same bytes. Another `format` or `version` is refused.
 
+A baseline can also hold `calls`, taken from the saved `tools/call` requests of the server: `name`,
+`tool`, `arguments` as saved (`{{variables}}` stay unresolved), `exact`, `ignore`, `failed` and
+`response`, and `ignore` for all calls. Both fields are left out when empty, so a file without calls
+is as before; the version stays 1. Responses are masked like an exported session, and a request
+whose arguments hold a secret is refused. A response can hold times or ids, so a file with calls
+can differ from one save to the next.
+
 Comparing two baselines lists what was added, removed and changed, each as breaking, compatible or
 unknown, and the token estimate per tool before and after. For an input schema, accepting fewer
 values breaks clients; for an output schema, accepting more does. A removed property always breaks.
 Schema keywords the rules do not understand (`$ref`, `$defs`, `oneOf`, `anyOf`, `pattern`, …) are
 unknown when they change.
 
+Comparing calls runs them again, one after the other, each with a limit of 60 seconds, with the
+active environment. By default the structure of the responses is compared: added, missing and
+differently typed fields. The elements of a list count as one (`*`), so their number and order do
+not matter, and an empty list says nothing about its elements. A field is missing when no element
+has it any more, or when every element had it and one lacks it now. With `exact`, values and list
+positions count too. `ignore` holds JSON pointers into the response, where `*` stands for one level,
+and covers what is below them. A missing field, another type, another value (`exact`) and a call
+that fails now and did not before are breaking; an added field is compatible.
+
 The **Baseline** tab of a connected server saves such a file and compares the server with one; it
-does not remember the path.
+does not remember the path. Before a call runs, for saving or comparing, the user confirms the list;
+a tool without `readOnlyHint: true` is marked and not selected at first.
 
 ## Migrations
 

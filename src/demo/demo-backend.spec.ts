@@ -215,11 +215,21 @@ describe("demo backend", () => {
     const path = await files.pickSavePath("weather.baseline.json");
     expect(path).not.toBeNull();
     expect(await files.pickOpenPath(["json"], BASELINE_DIALOG_TITLE)).toBe(path);
-    await ipc.baselineSave(WEATHER, path!);
-    const view = baselineView(await ipc.baselineCompare(WEATHER, path!));
+    const offers = await ipc.baselineCallOffers(WEATHER);
+    const calls = offers.map((o) => ({ requestId: o.requestId, exact: false, ignore: [] }));
+    expect(await ipc.baselineSave(WEATHER, path!, calls, [], null)).toEqual({
+      calls: offers.length,
+      failed: 0,
+    });
+    const plan = await ipc.baselineCalls(WEATHER, path!);
+    expect(plan.calls.map((c) => c.name)).toEqual(offers.map((o) => o.name));
+    expect(offers.length).toBeGreaterThan(0);
+    const view = baselineView(await ipc.baselineCompare(WEATHER, path!, null, null));
     expect(view.groups.map((g) => g.impact)).toEqual(["breaking", "compatible"]);
     expect(view.groups.flatMap((g) => g.changes).every((c) => c.rows.length > 0)).toBe(true);
-    expect(baselineView(await ipc.baselineCompare("demo-files", path!)).groups).toEqual([]);
+    expect(baselineView(await ipc.baselineCompare("demo-files", path!, null, null)).groups).toEqual(
+      [],
+    );
     expect(globalThis.__demoFailures).toBeUndefined();
   });
 
