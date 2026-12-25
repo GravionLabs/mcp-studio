@@ -23,13 +23,19 @@ const message = (overrides: Partial<MessageRecord> = {}): MessageRecord => ({
   ...overrides,
 });
 
-function create(rows: MessageRecord[] = []) {
+function create(rows: MessageRecord[] = [], failures = 0) {
   const queries: MessageFilter[] = [];
+  const checks: number[] = [];
   let handler: ((m: MessageRecord) => void) | undefined;
   const ipc = {
     messagesQuery: async (filter: MessageFilter) => {
       queries.push(filter);
       return rows;
+    },
+    messageOutputCheck: async (id: number) => {
+      checks.push(id);
+      if (checks.length <= failures) throw new Error("busy");
+      return { status: "valid" as const };
     },
     listen: async (_: string, h: (m: MessageRecord) => void) => {
       handler = h;
@@ -40,6 +46,7 @@ function create(rows: MessageRecord[] = []) {
   return {
     store: runInInjectionContext(injector, () => new InspectorStore()),
     queries,
+    checks,
     emit: (m: MessageRecord) => handler?.(m),
   };
 }
@@ -135,5 +142,17 @@ describe("InspectorStore", () => {
     const [first, second] = store.messages();
     expect(first).toMatchObject({ tokens: 12, tokenSource: "exact" });
     expect(second?.tokenSource).toBeNull();
+  });
+
+  it("checks a shown response once, and again only after a failure", async () => {
+    const response = message({ method: null, direction: "in" });
+    const { store, checks } = create([], 1);
+    await store.checkOutput(response);
+    expect(store.outputChecks().size).toBe(0);
+    await Promise.all([store.checkOutput(response), store.checkOutput(response)]);
+    await store.checkOutput(response);
+    await store.checkOutput(message());
+    expect(checks).toEqual([response.id, response.id]);
+    expect(store.outputChecks().get(response.id)).toEqual({ status: "valid" });
   });
 });

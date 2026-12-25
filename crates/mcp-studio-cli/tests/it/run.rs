@@ -525,3 +525,68 @@ fn a_server_that_wants_a_sign_in_is_rejected_with_a_reason() {
     assert_eq!(code, Some(1), "{stdout}{stderr}");
     assert!(stderr.contains("cannot sign in"), "{stderr}");
 }
+
+#[test]
+fn a_failing_step_writes_the_junit_report_and_still_exits_1() {
+    let servers = Servers::reference();
+    let file = servers.dir.path().join("report.xml");
+
+    let (code, stdout, stderr) = parts(&servers.run(
+        "failing.yaml",
+        &["--allow-tools", "--junit", file.to_str().unwrap()],
+    ));
+
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("status: failed"), "{stdout}");
+    let xml = std::fs::read_to_string(&file).expect("the report");
+    let document = roxmltree::Document::parse(&xml).expect("XML");
+    let suite = document.root_element();
+    assert_eq!(suite.attribute("name"), Some("a step that fails"));
+    assert_eq!(suite.attribute("failures"), Some("1"), "{xml}");
+    assert_eq!(suite.attribute("errors"), Some("0"), "{xml}");
+    let cases: Vec<_> = suite
+        .children()
+        .filter(|node| node.has_tag_name("testcase"))
+        .collect();
+    let failed: Vec<_> = cases
+        .iter()
+        .filter(|case| case.children().any(|node| node.has_tag_name("failure")))
+        .map(|case| case.attribute("name"))
+        .collect();
+    assert_eq!(failed, [Some("broken")], "{xml}");
+    assert!(cases
+        .iter()
+        .any(|case| case.attribute("name") == Some("first")));
+    for case in &cases {
+        let time = case.attribute("time").expect("a duration");
+        assert!(time.parse::<f64>().is_ok(), "{time}");
+    }
+    servers.assert_no_server_left();
+}
+
+#[test]
+fn a_junit_file_that_cannot_be_created_exits_2_and_runs_nothing() {
+    let servers = Servers::reference();
+    let file = servers.dir.path().join("no-such-directory/report.xml");
+
+    let output = servers.run(
+        "failing.yaml",
+        &["--allow-tools", "--junit", file.to_str().unwrap()],
+    );
+
+    assert_config_error(&output, &["JUnit report", "report.xml"]);
+}
+
+/// `/dev/full` can be opened and refuses every write.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_junit_file_that_cannot_be_written_after_the_run_exits_2() {
+    let servers = Servers::reference();
+
+    let (code, stdout, stderr) =
+        parts(&servers.run("failing.yaml", &["--allow-tools", "--junit", "/dev/full"]));
+
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert!(stdout.contains("status: failed"), "{stdout}");
+    assert!(stderr.contains("JUnit report"), "{stderr}");
+}

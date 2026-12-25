@@ -18,7 +18,8 @@ use crate::{
 /// What the stub answers to every request.
 #[derive(Clone)]
 enum Stub {
-    /// Calls `echo` when the input asks for an echo and says hello otherwise.
+    /// Calls `echo` when the input asks for an echo, refuses the input `break` and says hello
+    /// otherwise.
     Model,
     /// Answers with this text.
     Says(String),
@@ -91,6 +92,10 @@ fn serve(stream: TcpStream, stub: &Stub, kept: &Mutex<Vec<(String, Value)>>) {
             std::thread::sleep(std::time::Duration::from_secs(600));
             return;
         }
+        Stub::Model if input == "break" => (
+            "500 Internal Server Error",
+            json!({ "error": { "message": "the stub is broken" } }),
+        ),
         Stub::Fails => (
             "500 Internal Server Error",
             json!({ "error": { "message": "the stub is broken" } }),
@@ -404,4 +409,192 @@ fn a_timeout_while_connecting_reports_every_case_as_cancelled() {
             .status
             .success()
     });
+}
+
+/// The root of a JUnit report and, per test case, its name, the tag inside it and its message.
+fn junit_cases<'a>(document: &'a roxmltree::Document) -> Vec<(&'a str, &'a str, &'a str)> {
+    document
+        .descendants()
+        .filter(|node| node.has_tag_name("testcase"))
+        .map(|case| {
+            let inside = case.children().find(roxmltree::Node::is_element);
+            (
+                case.attribute("name").expect("a name"),
+                inside.map_or("", |node| node.tag_name().name()),
+                inside
+                    .and_then(|node| node.attribute("message"))
+                    .unwrap_or(""),
+            )
+        })
+        .collect()
+}
+
+/// The `tests`, `failures` and `errors` of a report.
+fn junit_counts<'a>(document: &'a roxmltree::Document) -> [&'a str; 3] {
+    let suite = document.root_element();
+    assert!(suite.has_tag_name("testsuite"));
+    ["tests", "failures", "errors"].map(|name| suite.attribute(name).expect("a count"))
+}
+
+/// A suite file of its own, with one case per input, each expecting `echo`.
+fn suite_of(servers: &Servers, inputs: &[&str]) -> String {
+    let cases: Vec<Value> = inputs
+        .iter()
+        .map(|input| json!({ "input": input, "expectation": { "kind": "tool", "name": "echo" } }))
+        .collect();
+    // JSON is YAML.
+    let suite = json!({
+        "kind": "mcp-studio-suite", "version": 1, "name": "a <suite> & more",
+        "server": "test", "cases": cases
+    });
+    let path = servers.dir.path().join("suite.yaml");
+    std::fs::write(&path, suite.to_string()).expect("write the suite");
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn junit_of_a_suite_has_the_passed_failed_and_errored_case_and_their_counts() {
+    let servers = Servers::reference();
+    // The stub refuses the third case.
+    let endpoint = Endpoint::new(Stub::Model);
+    let suite = suite_of(&servers, &["Please echo hi", "Add 1 and 2", "break"]);
+    let file = servers.dir.path().join("report.xml");
+
+    let output = test_with(
+        &servers,
+        &endpoint,
+        &suite,
+        &["--junit", file.to_str().unwrap()],
+    );
+
+    let (code, stdout, stderr) = parts(&output);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    assert!(stdout.contains("1/3 passed"), "{stdout}");
+    let xml = std::fs::read_to_string(&file).expect("the report");
+    let document = roxmltree::Document::parse(&xml).expect("XML");
+    assert_eq!(junit_counts(&document), ["3", "1", "1"], "{xml}");
+    assert_eq!(
+        document.root_element().attribute("name"),
+        Some("a <suite> & more")
+    );
+    let cases = junit_cases(&document);
+    assert_eq!(cases[0], ("Please echo hi", "", ""));
+    assert_eq!(
+        cases[1],
+        (
+            "Add 1 and 2",
+            "failure",
+            "expected that the model calls the tool echo; \
+             the model called no tool and answered \"Hello there.\""
+        )
+    );
+    assert_eq!((cases[2].0, cases[2].1), ("break", "error"));
+    assert!(cases[2].2.contains("the stub is broken"), "{xml}");
+}
+
+#[test]
+fn junit_of_a_case_input_with_markup_and_a_control_character_is_valid_xml() {
+    let servers = Servers::reference();
+    let endpoint = Endpoint::new(Stub::Says("</failure> & \u{1b}[0m".into()));
+    let suite = suite_of(&servers, &["a < b & \"c\" \u{7}]]>\nend"]);
+    let file = servers.dir.path().join("report.xml");
+
+    let output = test_with(
+        &servers,
+        &endpoint,
+        &suite,
+        &["--junit", file.to_str().unwrap()],
+    );
+
+    let (code, stdout, stderr) = parts(&output);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    let xml = std::fs::read_to_string(&file).expect("the report");
+    let document = roxmltree::Document::parse(&xml).unwrap_or_else(|e| panic!("{e}: {xml}"));
+    let cases = junit_cases(&document);
+    assert_eq!(cases[0].0, "a < b & \"c\" ]]> end");
+    assert!(cases[0].2.contains("</failure> & "), "{xml}");
+}
+
+#[test]
+fn junit_masks_secrets() {
+    let servers = Servers::json(json!({
+        "command": crate::support::server_binary(),
+        "env": { "API_TOKEN": "keyring:my-token" }
+    }));
+    let endpoint = Endpoint::new(Stub::Says("hello se&cret".into()));
+    let file = servers.dir.path().join("report.xml");
+
+    let output = test_command(&servers, "suite-passing.yaml", "openai:stub")
+        .args(["--openai-url", &endpoint.url, "--junit"])
+        .arg(&file)
+        .env("MCP_STUDIO_SECRET_MY_TOKEN", "se&cret")
+        .output()
+        .expect("run the binary");
+
+    let (code, stdout, stderr) = parts(&output);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    let xml = std::fs::read_to_string(&file).expect("the report");
+    assert!(!xml.contains("cret"), "{xml}");
+    assert!(xml.contains("hello ••••••••"), "{xml}");
+}
+
+#[test]
+fn junit_of_a_server_that_cannot_be_connected_has_an_errored_case() {
+    let servers = Servers::json(json!({ "command": "does-not-exist" }));
+    let endpoint = Endpoint::new(Stub::Model);
+    let file = servers.dir.path().join("report.xml");
+
+    let output = test_with(
+        &servers,
+        &endpoint,
+        "suite-passing.yaml",
+        &["--junit", file.to_str().unwrap()],
+    );
+
+    let (code, stdout, stderr) = parts(&output);
+    assert_eq!(code, Some(1), "{stdout}{stderr}");
+    let xml = std::fs::read_to_string(&file).expect("the report");
+    let document = roxmltree::Document::parse(&xml).expect("XML");
+    assert_eq!(junit_counts(&document), ["1", "0", "1"], "{xml}");
+    assert!(
+        junit_cases(&document)[0].2.contains("could not connect"),
+        "{xml}"
+    );
+}
+
+#[test]
+fn a_junit_file_that_cannot_be_created_exits_2_before_the_model_is_asked() {
+    let servers = Servers::reference();
+    let endpoint = Endpoint::new(Stub::Model);
+    let file = servers.dir.path().join("no-such-directory/report.xml");
+
+    let output = test_with(
+        &servers,
+        &endpoint,
+        "suite-passing.yaml",
+        &["--junit", file.to_str().unwrap()],
+    );
+
+    assert_config_error(&output, &["JUnit report", "report.xml"]);
+    assert!(endpoint.requests().is_empty());
+}
+
+/// `/dev/full` can be opened and refuses every write.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_junit_file_that_cannot_be_written_after_the_run_exits_2() {
+    let servers = Servers::reference();
+    let endpoint = Endpoint::new(Stub::Model);
+
+    let output = test_with(
+        &servers,
+        &endpoint,
+        "suite-passing.yaml",
+        &["--junit", "/dev/full"],
+    );
+
+    let (code, stdout, stderr) = parts(&output);
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert!(stdout.contains("3/3 passed"), "{stdout}");
+    assert!(stderr.contains("JUnit report"), "{stderr}");
 }

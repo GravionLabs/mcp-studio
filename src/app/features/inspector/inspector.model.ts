@@ -1,4 +1,10 @@
-import type { MaskedCounts, MessageRecord, SessionSummary } from "../../core/bindings";
+import type {
+  MaskedCounts,
+  MessageRecord,
+  ResponseCheck,
+  SessionSummary,
+} from "../../core/bindings";
+import { describeOutputCheck, type OutputCheckSummary } from "../results/result.model";
 
 export interface MessageFilterState {
   serverId: string;
@@ -34,6 +40,32 @@ export function matchesFilter(
     return false;
   }
   return true;
+}
+
+/**
+ * Whether the message can be a successful `tools/call` response. The backend finds its request, which
+ * may not be loaded and may share its id with a request from the other side.
+ */
+export function mayBeToolResult(message: MessageRecord): boolean {
+  return message.method === null && message.jsonrpcId !== null && !message.isError;
+}
+
+/** The text that marks the row of a response that breaks its `outputSchema`. */
+export function outputMark(check: ResponseCheck | undefined): string | null {
+  return check?.status === "violations" ? "invalid output" : null;
+}
+
+/** What the detail says about the `outputSchema` of a response; `null` says nothing. */
+export function describeResponseCheck(check: ResponseCheck | undefined): OutputCheckSummary | null {
+  if (!check) return null;
+  if (check.status === "unknownSchema") {
+    return {
+      valid: true,
+      text: "Output schema: unknown, no recorded tools/list names this tool",
+      violations: [],
+    };
+  }
+  return describeOutputCheck(check);
 }
 
 /** `HH:MM:SS.mmm` in local time. */

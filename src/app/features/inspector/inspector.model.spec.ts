@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { MessageRecord } from "../../core/bindings";
 import {
   NO_FILTER,
+  describeResponseCheck,
+  mayBeToolResult,
+  outputMark,
   formatBytes,
   formatClock,
   formatTokens,
@@ -141,5 +144,48 @@ describe("session export", () => {
 
   it("names the file after the server and the day", () => {
     expect(sessionFileTitle("Weather", session)).toBe("Weather session 1970-01-01");
+  });
+});
+
+describe("output schema checks", () => {
+  const violations = {
+    status: "violations" as const,
+    violations: [{ pointer: "/total", message: '"five" is not of type "integer"' }],
+  };
+
+  it("marks a violating response with a text and lists the violations", () => {
+    expect(outputMark(violations)).toBe("invalid output");
+    expect(describeResponseCheck(violations)).toEqual({
+      valid: false,
+      text: "Output schema: 1 violation",
+      violations: [{ path: "/total", message: '"five" is not of type "integer"' }],
+    });
+  });
+
+  it("has no mark and says that the schema is unknown without a recorded one", () => {
+    const check = { status: "unknownSchema" as const };
+    expect(outputMark(check)).toBeNull();
+    expect(describeResponseCheck(check)?.text).toMatch(/^Output schema: unknown/);
+  });
+
+  it("has no mark for a valid, unchecked or not yet checked response", () => {
+    for (const check of [
+      { status: "valid" as const },
+      { status: "notChecked" as const },
+      undefined,
+    ]) {
+      expect(outputMark(check)).toBeNull();
+    }
+    expect(describeResponseCheck({ status: "notChecked" })).toBeNull();
+    expect(describeResponseCheck(undefined)).toBeNull();
+  });
+
+  it("asks only for successful responses", () => {
+    const response = { ...message({ method: null, direction: "in" }), tokens: null };
+    const record = { ...response, tokenSource: null, spanId: null };
+    expect(mayBeToolResult(record)).toBe(true);
+    expect(mayBeToolResult({ ...record, isError: true })).toBe(false);
+    expect(mayBeToolResult({ ...record, method: "tools/call" })).toBe(false);
+    expect(mayBeToolResult({ ...record, jsonrpcId: null })).toBe(false);
   });
 });

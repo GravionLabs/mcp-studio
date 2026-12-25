@@ -274,6 +274,8 @@ export function createDemoBackend(): DemoBackend {
     tool_call: (a) => callTool(a["request"] as ToolCallRequest),
     history_list: (a) => queryHistory(a["filter"] as HistoryFilter),
     messages_query: (a) => queryMessages(a["filter"] as Partial<MessageFilter>),
+    // No sample tool declares an output schema.
+    message_output_check: () => ({ status: "notChecked" }),
     session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
     session_list: (a) => sessionsOf(text(a, "serverId")),
     session_export_preview: (a) => {

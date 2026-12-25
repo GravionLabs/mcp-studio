@@ -99,8 +99,8 @@ missing value is rejected, and nothing is stored.
 
 `mcp-studio-cli test <suite.yaml> --servers <file> --model <provider:model>` runs such a file
 without the app: the server of that name (with the same case) is taken from a `mcpServers` config,
-and each case is checked like the baseline of a comparison. A file without cases is rejected. See
-`test --help`.
+and each case is checked like the baseline of a comparison. A file without cases is rejected.
+`--junit <file>` also writes the cases as a JUnit XML report. See `test --help`.
 
 ## Variant comparison
 

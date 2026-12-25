@@ -34,6 +34,8 @@ export class VirtualList<T> implements OnDestroy {
   readonly follow = input(false);
   readonly trackBy = input<(item: T, index: number) => unknown>((_, index) => index);
   readonly atBottomChange = output<boolean>();
+  /** The items that have a row in the DOM, after every change of them. */
+  readonly shownChange = output<readonly T[]>();
 
   protected readonly row = contentChild.required<TemplateRef<RowContext<T>>>("row");
   private readonly viewport = viewChild.required<ElementRef<HTMLElement>>("viewport");
@@ -59,6 +61,8 @@ export class VirtualList<T> implements OnDestroy {
       this.observer = new ResizeObserver(() => this.height.set(element.clientHeight));
       this.observer.observe(element);
     });
+
+    effect(() => this.shownChange.emit(this.slice().map((entry) => entry.item)));
 
     // When following, jump to the end whenever the list grows.
     effect(() => {

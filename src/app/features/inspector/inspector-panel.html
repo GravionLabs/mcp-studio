@@ -73,6 +73,7 @@
     [follow]="follow()"
     [trackBy]="trackById"
     (atBottomChange)="onBottom($event)"
+    (shownChange)="shown.set($event)"
   >
     <ng-template #row let-message>
       @let info = label(message);
@@ -91,6 +92,11 @@
           message.direction === "out" ? "→" : "←"
         }}</span>
         <span class="text" [class]="info.kind" [title]="info.text">{{ info.text }}</span>
+        @if (mark(message); as text) {
+          <span class="meta mark" title="The result breaks the outputSchema of the tool">{{
+            text
+          }}</span>
+        }
         @if (message.durationMs !== null) {
           <span class="meta muted">{{ message.durationMs }} ms</span>
         }
@@ -167,6 +173,21 @@
             · <strong>{{ formatCost(money) }}</strong>
           }
         </p>
+      }
+      @if (detailCheck(); as c) {
+        <div class="summary" [class.invalid]="!c.valid">
+          <p role="status">{{ c.text }}</p>
+          @if (c.violations.length > 0) {
+            <ul aria-label="Output schema violations">
+              @for (violation of c.violations; track $index) {
+                <li>
+                  <span class="mono">{{ violation.path }}</span
+                  >: {{ violation.message }}
+                </li>
+              }
+            </ul>
+          }
+        </div>
       }
       <app-json-view class="json" [value]="d.text" />
     } @else {

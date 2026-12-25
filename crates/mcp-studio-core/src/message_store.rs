@@ -1,14 +1,22 @@
 //! Persists recorded messages: batched writes, live events, and retention.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
+use futures_util::TryStreamExt;
+use rmcp::model::CallToolResult;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use specta::Type;
 use tokio::{sync::mpsc, task::JoinHandle};
 
 use crate::{
     db::{now_ms, Db, DbResult},
     events::{EventSink, MessageRecord},
+    output_check::{CompiledSchema, OutputCheck, OutputViolation},
     recording::{Direction, RecordedMessage, Recorder},
     secrets::Redactor,
     tokens::{message_tokens, TokenSource},
@@ -404,6 +412,169 @@ pub async fn query_messages(db: &Db, filter: &MessageFilter) -> DbResult<Vec<Mes
         .collect();
     records.reverse();
     Ok(records)
+}
+
+/// What the recorded session says about a `tools/call` response and the schema of its tool.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum ResponseCheck {
+    /// Not a `tools/call` response, it reports an error, or its tool declares no schema.
+    NotChecked,
+    /// No recorded `tools/list` before the call names the tool.
+    UnknownSchema,
+    Valid,
+    Violations {
+        violations: Vec<OutputViolation>,
+    },
+}
+
+type SchemasOfTool = Vec<(Value, Arc<CompiledSchema>)>;
+
+/// The compiled output schemas, by session and tool. A tool whose schema changed within a session
+/// has one entry per schema.
+#[derive(Default)]
+pub struct CompiledSchemas(Mutex<HashMap<(String, String), SchemasOfTool>>);
+
+impl CompiledSchemas {
+    fn get(&self, session_id: &str, tool: &str, schema: &Value) -> Arc<CompiledSchema> {
+        let mut cache = self.0.lock().unwrap();
+        let known = cache
+            .entry((session_id.to_owned(), tool.to_owned()))
+            .or_default();
+        if let Some((_, compiled)) = known.iter().find(|(s, _)| s == schema) {
+            return compiled.clone();
+        }
+        let compiled = Arc::new(CompiledSchema::new(schema));
+        known.push((schema.clone(), compiled.clone()));
+        compiled
+    }
+}
+
+/// The request a response answers: the closest earlier one with its id from the other side.
+type RequestRow = (i64, Option<String>, String);
+
+/// Checks the stored `tools/call` response `message_id` against the `outputSchema` in the
+/// `tools/list` result recorded last before its request in the same session.
+pub async fn check_response(
+    db: &Db,
+    schemas: &CompiledSchemas,
+    message_id: i64,
+) -> DbResult<ResponseCheck> {
+    let response: Option<(String, String, String, String)> = sqlx::query_as(
+        "SELECT session_id, direction, jsonrpc_id, payload FROM messages \
+         WHERE id = ? AND method IS NULL AND jsonrpc_id IS NOT NULL",
+    )
+    .bind(message_id)
+    .fetch_optional(db.pool())
+    .await?;
+    let Some((session_id, direction, jsonrpc_id, payload)) = response else {
+        return Ok(ResponseCheck::NotChecked);
+    };
+    let request: Option<RequestRow> = sqlx::query_as(
+        "SELECT id, method, payload FROM messages WHERE session_id = ? AND jsonrpc_id = ? \
+         AND method IS NOT NULL AND direction != ? AND id < ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(&session_id)
+    .bind(&jsonrpc_id)
+    .bind(&direction)
+    .bind(message_id)
+    .fetch_optional(db.pool())
+    .await?;
+    let Some((request_id, method, request)) = request else {
+        return Ok(ResponseCheck::NotChecked);
+    };
+    if method.as_deref() != Some("tools/call") {
+        return Ok(ResponseCheck::NotChecked);
+    }
+    let Some(result) = result_of(&payload)
+        .and_then(tool_result)
+        .filter(|result| result.is_error != Some(true))
+    else {
+        return Ok(ResponseCheck::NotChecked);
+    };
+    let request: Value = serde_json::from_str(&request).unwrap_or_default();
+    let Some(tool) = request["params"]["name"].as_str() else {
+        return Ok(ResponseCheck::NotChecked);
+    };
+    let Some(listed) = listed_tool(db, &session_id, request_id, tool).await? else {
+        return Ok(ResponseCheck::UnknownSchema);
+    };
+    let Some(schema) = listed.get("outputSchema").filter(|s| !s.is_null()) else {
+        return Ok(ResponseCheck::NotChecked);
+    };
+    Ok(
+        match schemas.get(&session_id, tool, schema).check(&result) {
+            OutputCheck::NotChecked => ResponseCheck::NotChecked,
+            OutputCheck::Valid => ResponseCheck::Valid,
+            OutputCheck::Violations { violations } => ResponseCheck::Violations { violations },
+        },
+    )
+}
+
+fn result_of(payload: &str) -> Option<Value> {
+    let mut payload: Value = serde_json::from_str(payload).ok()?;
+    payload.get_mut("result").map(Value::take)
+}
+
+/// The `result` of a response as a tool result. One that holds nothing is an empty result, as for
+/// the result of a call in the app; a task or a request for input is none.
+fn tool_result(result: Value) -> Option<CallToolResult> {
+    let empty = result.as_object().is_some_and(|fields| {
+        fields
+            .iter()
+            .all(|(key, value)| key == "_meta" || (key == "resultType" && value == "complete"))
+    });
+    if empty {
+        return Some(CallToolResult::default());
+    }
+    serde_json::from_value(result).ok()
+}
+
+/// The definition of `tool` in the last list answered before the message `before`. A list in pages
+/// is followed from its last recorded page back to the first one, through the cursors.
+async fn listed_tool(
+    db: &Db,
+    session_id: &str,
+    before: i64,
+    tool: &str,
+) -> DbResult<Option<Value>> {
+    // Newest first: the responses to `tools/list`, each with the request that asked for it. The
+    // query starts at the requests, so that a long session is not read for every message.
+    let mut pages = sqlx::query_as::<_, (String, String)>(
+        "SELECT q.payload, r.payload FROM messages q JOIN messages r ON r.id = \
+           (SELECT id FROM messages WHERE session_id = q.session_id AND id > q.id \
+              AND jsonrpc_id = q.jsonrpc_id AND method IS NULL AND direction != q.direction \
+              ORDER BY id LIMIT 1) \
+         WHERE q.session_id = ? AND q.method = 'tools/list' AND r.id < ? ORDER BY r.id DESC",
+    )
+    .bind(session_id)
+    .bind(before)
+    .fetch(db.pool());
+
+    // The cursor of the page that was asked for after the ones read so far.
+    let mut wanted: Option<String> = None;
+    while let Some((request, response)) = pages.try_next().await? {
+        // An error answer lists nothing.
+        let Some(result) = result_of(&response) else {
+            continue;
+        };
+        if wanted.is_some() && result["nextCursor"].as_str() != wanted.as_deref() {
+            continue;
+        }
+        let found = result["tools"]
+            .as_array()
+            .and_then(|tools| tools.iter().find(|t| t["name"] == tool));
+        if let Some(found) = found {
+            return Ok(Some(found.clone()));
+        }
+        let request: Value = serde_json::from_str(&request).unwrap_or_default();
+        match request["params"]["cursor"].as_str() {
+            Some(cursor) => wanted = Some(cursor.to_owned()),
+            // The first page: the list is complete and the tool is not on it.
+            None => break,
+        }
+    }
+    Ok(None)
 }
 
 /// How long history is kept.
@@ -1164,5 +1335,197 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, ["m3", "m4"]);
+    }
+
+    fn request(id: i64, method: &str, params: serde_json::Value) -> RecordedMessage {
+        message(
+            Direction::Out,
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
+        )
+    }
+
+    fn answer(id: i64, result: serde_json::Value) -> RecordedMessage {
+        message(
+            Direction::In,
+            json!({"jsonrpc":"2.0","id":id,"result":result}),
+        )
+    }
+
+    /// A `tools/call` of `sum` and its answer.
+    fn call(id: i64, total: serde_json::Value) -> [RecordedMessage; 2] {
+        [
+            request(id, "tools/call", json!({"name":"sum","arguments":{}})),
+            answer(
+                id,
+                json!({"content":[],"structuredContent":{"total":total}}),
+            ),
+        ]
+    }
+
+    fn sum_tool(kind: &str) -> serde_json::Value {
+        json!({"name":"sum","inputSchema":{"type":"object"},"outputSchema":
+            {"type":"object","properties":{"total":{"type":kind}},"required":["total"]}})
+    }
+
+    /// A `tools/list` without a cursor and its answer.
+    fn list(id: i64, tools: serde_json::Value) -> [RecordedMessage; 2] {
+        [
+            request(id, "tools/list", json!({})),
+            answer(id, json!({ "tools": tools })),
+        ]
+    }
+
+    /// The checks of all `tools/call` answers of the recorded messages, oldest first.
+    async fn checks(messages: Vec<RecordedMessage>) -> Vec<ResponseCheck> {
+        let (db, session) = setup().await;
+        record_all(&db, &session, messages).await;
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT r.id FROM messages r WHERE r.method IS NULL AND EXISTS \
+             (SELECT 1 FROM messages q WHERE q.jsonrpc_id = r.jsonrpc_id \
+                AND q.method = 'tools/call') ORDER BY r.id",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        let schemas = CompiledSchemas::default();
+        let mut found = Vec::new();
+        for id in ids {
+            found.push(check_response(&db, &schemas, id).await.unwrap());
+        }
+        found
+    }
+
+    fn assert_violates(check: &ResponseCheck) {
+        match check {
+            ResponseCheck::Violations { violations } => {
+                assert_eq!(violations[0].pointer, "/total", "{violations:?}");
+            }
+            other => panic!("expected violations, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_is_checked_against_the_schema_of_the_recorded_list() {
+        let mut messages = Vec::from(list(1, json!([sum_tool("integer")])));
+        messages.extend(call(2, json!(5)));
+        messages.extend(call(3, json!("five")));
+        let found = checks(messages).await;
+        assert_eq!(found[0], ResponseCheck::Valid);
+        assert_violates(&found[1]);
+    }
+
+    #[tokio::test]
+    async fn without_a_recorded_list_the_schema_is_unknown() {
+        // A list that is recorded after the call does not count.
+        let mut messages = Vec::from(call(1, json!("five")));
+        messages.extend(list(2, json!([sum_tool("integer")])));
+        // Neither does one that failed, or one that does not name the tool.
+        assert_eq!(checks(messages).await, [ResponseCheck::UnknownSchema]);
+
+        let mut messages = vec![
+            request(1, "tools/list", json!({})),
+            message(
+                Direction::In,
+                json!({"jsonrpc":"2.0","id":1,"error":{"code":-1,"message":"no"}}),
+            ),
+        ];
+        messages.extend(call(2, json!("five")));
+        messages.extend(list(3, json!([])));
+        messages.extend(call(4, json!("five")));
+        assert_eq!(
+            checks(messages).await,
+            [ResponseCheck::UnknownSchema, ResponseCheck::UnknownSchema]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_call_is_checked_against_the_list_recorded_last_before_it() {
+        let mut messages = Vec::from(list(1, json!([sum_tool("integer")])));
+        messages.extend(call(2, json!("five")));
+        messages.extend(list(3, json!([sum_tool("string")])));
+        messages.extend(call(4, json!("five")));
+        let found = checks(messages).await;
+        assert_violates(&found[0]);
+        assert_eq!(found[1], ResponseCheck::Valid);
+    }
+
+    #[tokio::test]
+    async fn a_list_in_several_pages_is_read_as_one() {
+        let other = json!({"name":"other","inputSchema":{"type":"object"}});
+        let mut messages = vec![
+            request(1, "tools/list", json!({})),
+            answer(1, json!({"tools":[sum_tool("integer")],"nextCursor":"2"})),
+            request(2, "tools/list", json!({"cursor":"2"})),
+            answer(2, json!({"tools":[other.clone()],"nextCursor":"3"})),
+            request(3, "tools/list", json!({"cursor":"3"})),
+            answer(3, json!({ "tools": [other.clone()] })),
+        ];
+        messages.extend(call(4, json!("five")));
+        assert_violates(&checks(messages).await[0]);
+
+        // A newer list in pages that no longer has the tool hides the older one.
+        let mut messages = Vec::from(list(1, json!([sum_tool("integer")])));
+        messages.extend([
+            request(2, "tools/list", json!({})),
+            answer(2, json!({"tools":[other.clone()],"nextCursor":"2"})),
+            request(3, "tools/list", json!({"cursor":"2"})),
+            answer(3, json!({ "tools": [other] })),
+        ]);
+        messages.extend(call(4, json!("five")));
+        assert_eq!(checks(messages).await, [ResponseCheck::UnknownSchema]);
+    }
+
+    #[tokio::test]
+    async fn errors_tools_without_a_schema_and_other_methods_are_not_checked() {
+        let plain = json!({"name":"sum","inputSchema":{"type":"object"}});
+        let mut messages = Vec::from(list(1, json!([plain])));
+        messages.extend(call(2, json!("five")));
+        messages.extend(list(3, json!([sum_tool("integer")])));
+        messages.extend([
+            request(4, "tools/call", json!({"name":"sum"})),
+            answer(4, json!({"content":[],"isError":true})),
+            request(5, "tools/call", json!({"name":"sum"})),
+            message(
+                Direction::In,
+                json!({"jsonrpc":"2.0","id":5,"error":{"code":-1,"message":"no"}}),
+            ),
+        ]);
+        assert_eq!(checks(messages).await, vec![ResponseCheck::NotChecked; 3]);
+
+        let (db, session) = setup().await;
+        record_all(&db, &session, Vec::from(list(1, json!([])))).await;
+        let schemas = CompiledSchemas::default();
+        // The request, the answer to another method, and a message that does not exist.
+        for id in [1, 2, 99] {
+            let found = check_response(&db, &schemas, id).await.unwrap();
+            assert_eq!(found, ResponseCheck::NotChecked, "message {id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_empty_result_lacks_structured_content_and_a_task_is_not_checked() {
+        let mut messages = Vec::from(list(1, json!([sum_tool("integer")])));
+        messages.extend([
+            request(2, "tools/call", json!({"name":"sum"})),
+            answer(2, json!({})),
+            request(3, "tools/call", json!({"name":"sum"})),
+            answer(3, json!({"resultType":"task","taskId":"t"})),
+        ]);
+        let found = checks(messages).await;
+        assert!(matches!(found[0], ResponseCheck::Violations { .. }));
+        assert_eq!(found[1], ResponseCheck::NotChecked);
+    }
+
+    #[test]
+    fn a_schema_is_compiled_once_per_session_and_tool() {
+        let schemas = CompiledSchemas::default();
+        let (integer, string) = (json!({"type":"integer"}), json!({"type":"string"}));
+        let first = schemas.get("s", "sum", &integer);
+        assert!(Arc::ptr_eq(&first, &schemas.get("s", "sum", &integer)));
+        let changed = schemas.get("s", "sum", &string);
+        assert!(!Arc::ptr_eq(&first, &changed));
+        // Going back to a call of the older list does not compile again.
+        assert!(Arc::ptr_eq(&first, &schemas.get("s", "sum", &integer)));
+        assert!(!Arc::ptr_eq(&first, &schemas.get("t", "sum", &integer)));
     }
 }

@@ -1,8 +1,8 @@
 import { Injectable, computed, inject, signal } from "@angular/core";
-import type { MessageFilter, MessageRecord } from "../../core/bindings";
+import type { MessageFilter, MessageRecord, ResponseCheck } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import type { MessageFilterState } from "./inspector.model";
-import { NO_FILTER, matchesFilter } from "./inspector.model";
+import { NO_FILTER, matchesFilter, mayBeToolResult } from "./inspector.model";
 
 /** Newest messages kept in memory; older ones stay in the database. */
 export const MAX_MESSAGES = 5000;
@@ -26,13 +26,18 @@ export class InspectorStore {
   private readonly _messages = signal<MessageRecord[]>([]);
   private readonly _filter = signal<MessageFilterState>(NO_FILTER);
   private readonly _selected = signal<number[]>([]);
+  private readonly _outputChecks = signal<ReadonlyMap<number, ResponseCheck>>(new Map());
   private live: Promise<() => void> | null = null;
+  /** Ids whose check was asked for; a recorded message always gets the same answer. */
+  private readonly checked = new Set<number>();
 
   /** `sessionId:jsonrpcId` -> request method, for responses that do not carry one. */
   private readonly methods = new Map<string, string>();
 
   readonly messages = this._messages.asReadonly();
   readonly filter = this._filter.asReadonly();
+  /** The `outputSchema` checks of the messages that were shown, by message id. */
+  readonly outputChecks = this._outputChecks.asReadonly();
   /** Ids selected in the list, at most two (the last two clicked). */
   readonly selectedIds = this._selected.asReadonly();
   readonly selected = computed(() => {
@@ -51,6 +56,19 @@ export class InspectorStore {
 
   requestMethod(message: MessageRecord): string | undefined {
     return message.method ?? this.methods.get(this.key(message.sessionId, message.jsonrpcId));
+  }
+
+  /** Checks a message that is shown, once. A check that failed is asked for again next time. */
+  async checkOutput(message: MessageRecord): Promise<void> {
+    if (this.checked.has(message.id)) return;
+    if (!mayBeToolResult(message)) return;
+    this.checked.add(message.id);
+    try {
+      const check = await this.ipc.messageOutputCheck(message.id);
+      this._outputChecks.update((checks) => new Map(checks).set(message.id, check));
+    } catch {
+      this.checked.delete(message.id);
+    }
   }
 
   async load(): Promise<void> {
