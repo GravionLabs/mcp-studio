@@ -93,7 +93,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `collection_export`, `collection_import`                                                    | Portable collection files                   |
 | Command | `history_list`, `history_clear`                                                             | Request history                             |
 | Command | `messages_query`, `message_output_check`                                                    | Inspector                                   |
-| Command | `session_list`, `session_export_preview`, `session_export`                                  | Export of a recorded session                |
+| Command | `session_list`, `session_export_preview`, `session_export`, `session_export_rules`          | Export of a recorded session                |
 | Command | `proxy_info`, `proxy_set_environment`                                                       | Proxy mode                                  |
 | Event   | `mcp://status`                                                                              | Connection state per server                 |
 | Event   | `mcp://message`                                                                             | Each recorded JSON-RPC message              |

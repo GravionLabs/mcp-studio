@@ -346,6 +346,7 @@ export function createDemoBackend(): DemoBackend {
     message_output_check: () => ({ status: "notChecked" }),
     session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
     session_list: (a) => sessionsOf(a["serverId"]),
+    session_export_rules: () => ({ patterns: [], paths: [] }),
     session_export_preview: (a) => {
       const messages = MESSAGES.filter((m) => m.sessionId === text(a, "sessionId"));
       return {
@@ -353,6 +354,9 @@ export function createDemoBackend(): DemoBackend {
         messages: messages.length,
         lastMessageId: messages.at(-1)?.id ?? 0,
         open: false,
+        patterns: [],
+        paths: [],
+        sample: null,
       };
     },
     spans_query: (a) => querySpans(a["filter"] as SpanFilter),

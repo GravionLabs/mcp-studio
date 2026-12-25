@@ -3,6 +3,9 @@ import type {
   MessageRecord,
   ResponseCheck,
   SessionSummary,
+  MaskingRules,
+  RuleCheck,
+  SessionExportPreview,
 } from "../../core/bindings";
 import { describeOutputCheck, type OutputCheckSummary } from "../results/result.model";
 
@@ -188,6 +191,35 @@ export function maskedLines(masked: MaskedCounts): string[] {
   return kinds
     .filter(([count]) => count > 0)
     .map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
+}
+
+/** A pattern or path of the export dialog with what the preview says about it. */
+export interface RuleRow {
+  value: string;
+  /** Empty without a preview, for an empty field and for a rule that cannot be used. */
+  hits: string;
+  error: string;
+}
+
+export function ruleRows(values: string[], checks: RuleCheck[] | undefined): RuleRow[] {
+  return values.map((value, index) => {
+    const check = value ? checks?.[index] : undefined;
+    const error = check?.error ?? "";
+    const hits = check && !error ? `${check.hits} ${check.hits === 1 ? "hit" : "hits"}` : "";
+    return { value, hits, error };
+  });
+}
+
+/** What the export dialog shows of the own rules, and whether they allow the export. */
+export function describeRules(rules: MaskingRules, preview: SessionExportPreview | null) {
+  const patterns = ruleRows(rules.patterns, preview?.patterns);
+  const paths = ruleRows(rules.paths, preview?.paths);
+  return {
+    patterns,
+    paths,
+    sample: preview?.sample ?? "",
+    blocked: [...patterns, ...paths].some((row) => row.error !== ""),
+  };
 }
 
 /** The proposed name of the file of a session, without the extension. */
