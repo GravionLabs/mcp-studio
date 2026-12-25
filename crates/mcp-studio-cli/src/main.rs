@@ -1,4 +1,5 @@
 mod common;
+mod compare;
 mod processes;
 mod report;
 mod run;
@@ -21,6 +22,7 @@ struct Cli {
 enum Command {
     Run(run::RunArgs),
     Test(test::TestArgs),
+    Compare(compare::CompareArgs),
 }
 
 fn main() -> ExitCode {
@@ -29,5 +31,6 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Run(args) => run::main(args),
         Command::Test(args) => test::main(args),
+        Command::Compare(args) => compare::main(args),
     }
 }

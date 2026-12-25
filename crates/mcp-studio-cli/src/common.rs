@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    future::Future,
     io::Write,
     path::Path,
     process::ExitCode,
@@ -225,6 +226,24 @@ impl EventSink for Unattended {
     }
 }
 
+/// Runs `work` and meanwhile keeps noting what the servers started. Looking for that can take
+/// seconds on a busy machine, so it has a thread of its own: done in turns with `work`, it held
+/// `work` up until its database gave up.
+pub async fn noting<T>(descendants: &Arc<Descendants>, work: impl Future<Output = T>) -> T {
+    let watching = async {
+        loop {
+            let descendants = descendants.clone();
+            // A failed look is made up for by the next one.
+            let _ = tokio::task::spawn_blocking(move || descendants.note()).await;
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+    };
+    tokio::select! {
+        result = work => result,
+        result = watching => result,
+    }
+}
+
 /// The session tools, noting the processes a server starts while it connects.
 pub struct Watched {
     pub tools: SessionTools,
@@ -237,15 +256,7 @@ impl ToolRunner for Watched {
     async fn list_tools(&self, server: &str) -> Result<Vec<ToolInfo>, String> {
         // A connection that times out ends the server at once; what it started can only be found
         // before that.
-        let listing = self.tools.list_tools(server);
-        tokio::pin!(listing);
-        let mut ticks = tokio::time::interval(Duration::from_millis(250));
-        let listed = loop {
-            tokio::select! {
-                listed = &mut listing => break listed,
-                _ = ticks.tick() => self.descendants.note(),
-            }
-        };
+        let listed = noting(&self.descendants, self.tools.list_tools(server)).await;
         self.descendants.note();
         listed.map_err(|error| {
             let refused = ["401", "Auth", "Entra"]

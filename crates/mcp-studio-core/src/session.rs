@@ -32,7 +32,7 @@ use rmcp::{
     },
     service::{
         MaybeSendFuture, NotificationContext, Peer, PeerRequestOptions, QuitReason, RequestContext,
-        RunningService, RunningServiceCancellationToken,
+        RunningService, RunningServiceCancellationToken, ServiceError,
     },
     transport::{
         streamable_http_client::{StreamableHttpClient, StreamableHttpClientTransportConfig},
@@ -781,7 +781,7 @@ impl SessionManager {
 
     fn connected_session(&self, server_id: &str) -> DbResult<Arc<LiveSession>> {
         self.session(server_id)
-            .ok_or_else(|| DbError::Connection("the server is not connected".into()))
+            .ok_or_else(|| DbError::ConnectionLost("the server is not connected".into()))
     }
 
     pub fn logs(&self, server_id: &str) -> Vec<LogEvent> {
@@ -1362,7 +1362,7 @@ impl SessionManager {
                     PeerRequestOptions::no_options(),
                 )
                 .await
-                .map_err(|e| DbError::Connection(e.to_string()))?;
+                .map_err(call_error)?;
 
             let token = token_text(&handle.progress_token);
             self.progress
@@ -1390,7 +1390,7 @@ impl SessionManager {
                     .await;
                 return Ok(None);
             };
-            match response.map_err(|e| DbError::Connection(e.to_string()))? {
+            match response.map_err(call_error)? {
                 ServerResult::InputRequiredResult(asked) => {
                     // No request is in flight here, so there is nothing to tell the server.
                     let retry = tokio::select! {
@@ -1523,6 +1523,17 @@ mod erased_json {
 /// The reply to `tools/call` as a tool result; `None` when it is something else. A reply without
 /// `content` decodes as one of the other variants. rmcp recovers it only in its own `call_tool`,
 /// which we do not use, because progress and cancellation need the request handle.
+/// The error of a request. A request that was not sent or not answered because the transport
+/// failed says so, however early or late the session itself notices.
+fn call_error(error: ServiceError) -> DbError {
+    match error {
+        ServiceError::TransportClosed | ServiceError::TransportSend(_) => {
+            DbError::ConnectionLost(error.to_string())
+        }
+        _ => DbError::Connection(error.to_string()),
+    }
+}
+
 fn tool_result(reply: ServerResult) -> Option<CallToolResult> {
     let (result_type, meta) = match reply {
         ServerResult::CallToolResult(result) => return Some(result),

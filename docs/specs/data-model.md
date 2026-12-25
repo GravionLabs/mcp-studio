@@ -102,6 +102,10 @@ The **Baseline** tab of a connected server saves such a file and compares the se
 does not remember the path. Before a call runs, for saving or comparing, the user confirms the list;
 a tool without `readOnlyHint: true` is marked and not selected at first.
 
+`mcp-studio-cli compare <baseline file>` does the same without the app, for CI, and `--write` renews
+the file. It runs the calls only with `--allow-tools`, without an environment, so a call with a
+`{{variable}}` cannot run there; see the README ("Compare a server with a baseline in CI").
+
 ## Migrations
 
 | Migration                       | Adds                                          |
