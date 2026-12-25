@@ -56,7 +56,7 @@ use crate::{
     proxy::ProxyInfo,
     registry::{ServerDefinition, ServerInput, TransportKind},
     session::{SessionState, ToolCallRequest, ToolCallResult},
-    session_file::{MaskedCounts, SessionExportPreview, SessionSummary},
+    session_file::{MaskedCounts, MaskingRules, RuleCheck, SessionExportPreview, SessionSummary},
     storage::StorageInfo,
     test_suites::{Expectation, TestCase, TestCaseInput, TestSuite, TestSuiteInput},
     tokens::{CountingStatus, TokenSource},
@@ -92,6 +92,8 @@ pub fn ipc_types() -> Types {
         .register::<SessionState>()
         .register::<SessionSummary>()
         .register::<MaskedCounts>()
+        .register::<MaskingRules>()
+        .register::<RuleCheck>()
         .register::<SessionExportPreview>()
         .register::<CompletionTarget>()
         .register::<Completions>()

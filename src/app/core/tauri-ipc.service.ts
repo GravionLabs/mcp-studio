@@ -71,6 +71,7 @@ import type {
   Completions,
   MaskedCounts,
   SessionExportPreview,
+  MaskingRules,
   SessionSummary,
   SessionState,
   SamplingSuggestion,
@@ -460,13 +461,23 @@ export class TauriIpcService {
     return this.call("session_list", { serverId });
   }
 
-  /** What exporting a session would mask. Writes nothing. */
-  sessionExportPreview(sessionId: string): Promise<SessionExportPreview> {
-    return this.call("session_export_preview", { sessionId });
+  /** The patterns and paths of the last export. */
+  sessionExportRules(): Promise<MaskingRules> {
+    return this.call("session_export_rules");
   }
 
-  sessionExport(sessionId: string, lastMessageId: number, path: string): Promise<MaskedCounts> {
-    return this.call("session_export", { sessionId, lastMessageId, path });
+  /** What exporting a session would mask. Writes nothing. */
+  sessionExportPreview(sessionId: string, rules: MaskingRules): Promise<SessionExportPreview> {
+    return this.call("session_export_preview", { sessionId, rules });
+  }
+
+  sessionExport(
+    sessionId: string,
+    lastMessageId: number,
+    path: string,
+    rules: MaskingRules,
+  ): Promise<MaskedCounts> {
+    return this.call("session_export", { sessionId, lastMessageId, path, rules });
   }
 
   sessionUsage(sessionId: string, model: string | null): Promise<SessionUsage> {

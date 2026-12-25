@@ -569,6 +569,17 @@ export type MaskedCounts = {
 	namedValues: number,
 };
 
+/**  What the user wants masked besides the secrets. An empty entry is no rule. */
+export type MaskingRules = {
+	/**  Regular expressions of the crate `regex`; what they match is masked. */
+	patterns: string[],
+	/**
+	 *  JSON pointers into the arguments of a request or the result of a response, with `*` for
+	 *  every key or index of one level.
+	 */
+	paths: string[],
+};
+
 export type Message = {
 	role: Role,
 	content: ContentBlock[],
@@ -803,6 +814,14 @@ export type RouteResult = {
 	secretsMoved: number,
 };
 
+/**  What one pattern or path of [`MaskingRules`] does. */
+export type RuleCheck = {
+	/**  The places of the file it masks. */
+	hits: number,
+	/**  Why it cannot be used. */
+	error: string | null,
+};
+
 /**  Progress of a run, for the UI. */
 export type RunEvent = { type: "run_started"; runId: string; flowName: string } | { type: "step_started"; runId: string; stepId: string; kind: string } | { type: "step_finished"; runId: string; stepId: string; status: StepStatus; error: string | null } | 
 /**  A piece of the answer of an LLM step, as the model writes it. */
@@ -938,6 +957,15 @@ export type SessionExportPreview = {
 	lastMessageId: number,
 	/**  The session is still being recorded. */
 	open: boolean,
+	/**  One per pattern of the rules, in their order. */
+	patterns: RuleCheck[],
+	/**  One per path of the rules, in their order. */
+	paths: RuleCheck[],
+	/**
+	 *  One message as it would be written, masked, and cut off when long: the first one a rule
+	 *  hits, else the first with arguments or a result.
+	 */
+	sample: string | null,
 };
 
 /**  What was set up in a live session. It ends with the session: a new connection starts clean. */

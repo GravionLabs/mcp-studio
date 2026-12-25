@@ -53,6 +53,13 @@ versioned migrations. Secrets are stored only as keyring references.
   escaped there. A secret that cannot be read stops the export; a keyring reference with
   `{{variables}}` in its name is resolved with every environment, and stops it when none of them
   gives a stored secret. The file is written to a temporary file and then renamed.
+- The user can add own masking to that export: regular expressions of the crate `regex` (compiled
+  size limited to 1 MiB) and JSON pointers with `*` for every key or index of one level. Both apply
+  to the arguments of a request and the result of a response; a pattern also to numbers and keys
+  there and to the server name and info and the client info of the file, a path also to the server
+  info as `/serverInfo/…`. They are applied after the masking of secrets, which cannot be switched
+  off. A rule that cannot be used stops the export. The rules of the last export are stored in the
+  `settings` table under `session_export_masking`, never in the file.
 
 ## Baseline files
 

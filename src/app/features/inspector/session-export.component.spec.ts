@@ -2,10 +2,10 @@ import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, settle, textOf } from "../../../testing/screen";
+import { button, settle, textOf, type } from "../../../testing/screen";
 import { FileDialogService } from "../../core/file-dialog.service";
 import { ServersStore } from "../servers/servers.store";
-import { SessionExport } from "./session-export";
+import { PREVIEW_DELAY_MS, SessionExport } from "./session-export";
 
 const session = (id: string, startedAt: number, endedAt: number | null) => ({
   id,
@@ -16,12 +16,16 @@ const session = (id: string, startedAt: number, endedAt: number | null) => ({
 });
 
 const answers: CannedAnswers = {
+  sessionExportRules: { patterns: [], paths: [] },
   sessionList: [session("new", 5000, null), session("old", 1000, 2000)],
   sessionExportPreview: {
     masked: { secrets: 2, headers: 1, bearerTokens: 0, namedValues: 0 },
     messages: 3,
     lastMessageId: 9,
     open: true,
+    patterns: [],
+    paths: [],
+    sample: null,
   },
   sessionExport: { secrets: 2, headers: 1, bearerTokens: 0, namedValues: 0 },
 };
@@ -86,7 +90,9 @@ describe("SessionExport", () => {
 
     await press("Save file…");
 
-    expect(written()).toEqual([{ command: "sessionExport", args: ["new", 9, "/tmp/s.json"] }]);
+    expect(written()).toEqual([
+      { command: "sessionExport", args: ["new", 9, "/tmp/s.json", { patterns: [], paths: [] }] },
+    ]);
     expect(closed()).toBe(1);
   });
 
@@ -135,6 +141,9 @@ describe("SessionExport", () => {
       messages: 1,
       lastMessageId: 1,
       open: false,
+      patterns: [],
+      paths: [],
+      sample: null,
     });
 
     await choose(0);
@@ -159,5 +168,96 @@ describe("SessionExport", () => {
     await press("Cancel");
 
     expect(written()).toEqual([]);
+  });
+
+  const pause = () => new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS + 50));
+  const input = (page: HTMLElement, label: string) =>
+    page.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
+  const saveDisabled = (page: HTMLElement) =>
+    (button(page, "Save file…") as HTMLButtonElement).disabled;
+  const withRules = (error: string | null): CannedAnswers => ({
+    ...answers,
+    sessionExportRules: { patterns: ["acme"], paths: ["/a"] },
+    sessionExportPreview: (_, rules) => ({
+      masked: { secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 },
+      messages: 3,
+      lastMessageId: 9,
+      open: false,
+      patterns: rules.patterns.map((value) => ({ hits: value.length, error })),
+      paths: rules.paths.map(() => ({ hits: 1, error: null })),
+      sample: `{"who": "masked for ${rules.patterns.join()}"}`,
+    }),
+  });
+
+  it("starts with the rules of the last export and writes with them", async () => {
+    const { page, choose, press, written } = await open("/tmp/s.json", withRules(null));
+    expect(input(page, "Pattern 1").value).toBe("acme");
+    expect(input(page, "Path 1").value).toBe("/a");
+
+    await choose(0);
+
+    expect(textOf(page)).toContain("4 hits");
+    expect(textOf(page)).toContain("1 hit");
+    expect(textOf(page)).toContain("masked for acme");
+
+    await press("Save file…");
+
+    expect(written()[0]?.args[3]).toEqual({ patterns: ["acme"], paths: ["/a"] });
+  });
+
+  it("makes the preview again after a change and blocks the export until then", async () => {
+    const { page, choose, press, ipc } = await open("/tmp/s.json", withRules(null));
+    await choose(0);
+    await press("Add pattern");
+
+    type(input(page, "Pattern 2"), "host");
+    await Promise.resolve();
+    expect(saveDisabled(page)).toBe(true);
+
+    await pause();
+    await choose(0);
+
+    expect(saveDisabled(page)).toBe(false);
+    const previews = ipc.calls.filter((call) => call.command === "sessionExportPreview");
+    expect(previews.at(-1)?.args[1]).toEqual({ patterns: ["acme", "host"], paths: ["/a"] });
+    expect(textOf(page)).toContain("masked for acme,host");
+  });
+
+  it("removes a rule", async () => {
+    const { page, choose, press, written } = await open("/tmp/s.json", withRules(null));
+    await choose(0);
+
+    page.querySelector<HTMLButtonElement>('button[aria-label="Remove path 1"]')?.click();
+    await pause();
+    await choose(0);
+    await press("Save file…");
+
+    expect(written()[0]?.args[3]).toEqual({ patterns: ["acme"], paths: [] });
+  });
+
+  it("shows an invalid pattern at its field and does not export", async () => {
+    const { page, choose } = await open("/tmp/s.json", withRules("unclosed group"));
+
+    await choose(0);
+
+    const fieldset = input(page, "Pattern 1").closest("fieldset")!;
+    expect(textOf(fieldset)).toContain("unclosed group");
+    expect(input(page, "Pattern 1").getAttribute("aria-invalid")).toBe("true");
+    expect(saveDisabled(page)).toBe(true);
+  });
+
+  it("previews nothing when the remembered rules cannot be loaded", async () => {
+    const { page, choose, ipc } = await open("/tmp/s.json", {
+      ...answers,
+      sessionExportRules: () => {
+        throw new Error("the settings cannot be read");
+      },
+    });
+
+    await choose(0);
+
+    expect(saveDisabled(page)).toBe(true);
+    expect(textOf(page)).toContain("the settings cannot be read");
+    expect(ipc.calls.map((call) => call.command)).not.toContain("sessionExportPreview");
   });
 });
