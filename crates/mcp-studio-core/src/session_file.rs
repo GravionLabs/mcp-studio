@@ -345,6 +345,19 @@ impl Said {
     }
 }
 
+/// Masks `values` as an exported session is masked. Fails when a secret of the server cannot be
+/// read, because a value could then hold it.
+pub(crate) async fn mask_values(
+    db: &Db,
+    store: &dyn SecretStore,
+    server: &ServerDefinition,
+    values: &mut [Value],
+) -> DbResult<()> {
+    let mut masker = Masker::new(known_secrets(db, store, server).await?);
+    values.iter_mut().for_each(|value| masker.mask(value));
+    Ok(())
+}
+
 /// The values of all secrets the server uses now. Fails when one cannot be read, because the file
 /// could then hold it.
 async fn known_secrets(

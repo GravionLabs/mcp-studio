@@ -7,6 +7,10 @@
 //! A change is judged by the set of values a schema accepts. The client writes the arguments, so for
 //! an input schema a smaller set breaks it. The client reads the result, so for an output schema a
 //! larger set breaks it. What the rules do not understand is [`Impact::Unknown`], never compatible.
+//!
+//! A baseline can also hold calls with their responses, see [`calls`].
+
+pub mod calls;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -25,6 +29,7 @@ use crate::{
     model::JsonValue,
     tokens::TokenSource,
 };
+use calls::{BaselineCall, CallRunner, ConfirmedCalls, ResponseValues};
 
 pub const FORMAT: &str = "mcp-studio-baseline";
 pub const VERSION: u32 = 1;
@@ -48,6 +53,31 @@ pub struct Baseline {
     pub resources: Vec<ResourceInfo>,
     pub resource_templates: Vec<ResourceTemplateInfo>,
     pub prompts: Vec<PromptInfo>,
+    /// Left out of the file when there are none, as are the paths below; see [`FileContent`].
+    #[serde(default)]
+    pub calls: Vec<BaselineCall>,
+    /// JSON pointers that are not compared in the response of any call.
+    #[serde(default)]
+    pub ignore: Vec<String>,
+}
+
+/// A [`Baseline`] as it is written to its file: what it does not hold is left out, so that a
+/// baseline without calls has the bytes it had before there were calls.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileContent<'a> {
+    format: &'a str,
+    version: u32,
+    server: &'a BaselineServer,
+    protocol_version: &'a str,
+    tools: &'a [ToolInfo],
+    resources: &'a [ResourceInfo],
+    resource_templates: &'a [ResourceTemplateInfo],
+    prompts: &'a [PromptInfo],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    calls: &'a [BaselineCall],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    ignore: &'a [String],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -66,6 +96,7 @@ pub enum ChangeSubject {
     Resource,
     ResourceTemplate,
     Prompt,
+    Call,
 }
 
 /// Whether a change breaks clients.
@@ -83,13 +114,17 @@ pub enum Impact {
 pub struct Change {
     pub kind: ChangeKind,
     pub subject: ChangeSubject,
-    /// Name of the tool or prompt, URI of the resource, URI template of the template.
+    /// Name of the tool or prompt, URI of the resource, URI template of the template, name of the
+    /// call.
     pub name: String,
     /// Where in the definition, for example `inputSchema.properties.query.type`. Empty for the
-    /// definition as a whole.
+    /// definition as a whole. For a call, a JSON pointer into the response, where `*` stands for
+    /// the elements of a list.
     pub path: String,
     pub impact: Impact,
     pub message: String,
+    /// The two sides of a change in the response of a call.
+    pub values: Option<ResponseValues>,
 }
 
 /// The tokens of one tool definition; `None` where the tool does not exist.
@@ -119,6 +154,8 @@ pub struct BaselineComparison {
     pub before: Baseline,
     pub after: Baseline,
     pub comparison: Comparison,
+    /// Names of the calls of the baseline that were not run.
+    pub calls_not_run: Vec<String>,
 }
 
 impl BaselineComparison {
@@ -129,7 +166,22 @@ impl BaselineComparison {
             before,
             after,
             comparison,
+            calls_not_run: vec![],
         }
+    }
+
+    /// Compares the definitions of the connected server with `before`, and runs the confirmed calls.
+    pub async fn run(
+        runner: &CallRunner<'_>,
+        before: Baseline,
+        confirmed: Option<&ConfirmedCalls>,
+    ) -> DbResult<Self> {
+        let after = Baseline::capture(&runner.sessions.peer(runner.server_id)?).await?;
+        let (changes, not_run) = runner.compare(&before, confirmed).await?;
+        let mut result = Self::new(before, after);
+        result.comparison.changes.extend(changes);
+        result.calls_not_run = not_run;
+        Ok(result)
     }
 }
 
@@ -153,6 +205,8 @@ impl Baseline {
             resources,
             resource_templates,
             prompts,
+            calls: vec![],
+            ignore: vec![],
         }
         .normalized()
     }
@@ -184,12 +238,42 @@ impl Baseline {
             (t.name.clone(), t.uri_template.clone())
         });
         sort_by_key_then_content(&mut self.prompts, |p| (p.name.clone(), String::new()));
+        for call in &mut self.calls {
+            call.arguments = JsonValue(sort_keys(&call.arguments.0));
+            call.response = JsonValue(sort_keys(&call.response.0));
+        }
+        sort_by_key_then_content(&mut self.calls, |c| (c.tool.clone(), c.name.clone()));
         self
     }
 
     /// The text of the baseline file.
     pub fn to_file_text(&self) -> DbResult<String> {
-        let text = serde_json::to_string_pretty(self)
+        // Destructured, so that a new field cannot be forgotten here.
+        let Self {
+            format,
+            version,
+            server,
+            protocol_version,
+            tools,
+            resources,
+            resource_templates,
+            prompts,
+            calls,
+            ignore,
+        } = self;
+        let content = FileContent {
+            format,
+            version: *version,
+            server,
+            protocol_version,
+            tools,
+            resources,
+            resource_templates,
+            prompts,
+            calls,
+            ignore,
+        };
+        let text = serde_json::to_string_pretty(&content)
             .map_err(|e| DbError::Invalid(format!("cannot write the baseline: {e}")))?;
         Ok(text + "\n")
     }
@@ -211,6 +295,10 @@ impl Baseline {
             )));
         }
         let baseline: Self = serde_json::from_value(value).map_err(invalid)?;
+        calls::check_pointers(&baseline.ignore)?;
+        for call in &baseline.calls {
+            calls::check_pointers(&call.ignore)?;
+        }
         Ok(baseline.normalized())
     }
 
@@ -372,6 +460,7 @@ impl Changes {
             path: path.into(),
             impact,
             message: message.into(),
+            values: None,
         });
     }
 
@@ -1052,6 +1141,35 @@ mod tests {
         let error = baseline(vec![]).write(&path).unwrap_err().to_string();
         assert!(error.contains("cannot write the baseline"), "{error}");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn a_baseline_without_calls_keeps_its_bytes() {
+        // As written before baselines could hold calls.
+        let text = r#"{
+  "format": "mcp-studio-baseline",
+  "version": 1,
+  "server": {
+    "name": "srv",
+    "version": "1.0.0"
+  },
+  "protocolVersion": "2025-11-25",
+  "tools": [],
+  "resources": [],
+  "resourceTemplates": [],
+  "prompts": []
+}
+"#;
+        assert_eq!(Baseline::parse(text).unwrap().to_file_text().unwrap(), text);
+        assert_eq!(baseline(vec![]).to_file_text().unwrap(), text);
+    }
+
+    #[test]
+    fn a_wrong_path_to_ignore_refuses_the_file() {
+        let mut saved = baseline(vec![]);
+        saved.ignore = vec!["content".into()];
+        let error = Baseline::parse(&saved.to_file_text().unwrap()).unwrap_err();
+        assert!(error.to_string().contains("\"content\""), "{error}");
     }
 
     #[test]

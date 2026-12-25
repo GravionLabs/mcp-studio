@@ -97,7 +97,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   choose **Seen**.
 - **Baseline**: **Save baseline…** on the page of a connected server writes its tool, resource and
   prompt definitions to a file you can commit. **Compare with baseline…** lists what differs as
-  breaking, unknown or compatible, with a diff per change and the difference in tokens.
+  breaking, unknown or compatible, with a diff per change and the difference in tokens. A baseline
+  can also hold calls from your collections with their masked responses: after you confirmed the
+  list, they run again and the responses are compared by structure, or by exact values.
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
   `required` fields, overlapping tools, oversized definitions, and results with structured content
   but no declared output schema, as seen in your call history (offline, no model needed).

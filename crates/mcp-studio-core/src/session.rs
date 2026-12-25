@@ -1224,6 +1224,16 @@ impl SessionManager {
         &self.history
     }
 
+    /// Masks values of a server that are written to a file a user can share.
+    pub(crate) async fn mask_for_file(
+        &self,
+        server_id: &str,
+        values: &mut [serde_json::Value],
+    ) -> DbResult<()> {
+        let server = self.registry.get(server_id).await?;
+        crate::session_file::mask_values(&self.db, self.secrets.as_ref(), &server, values).await
+    }
+
     fn redact_json(&self, server_id: &str, value: &serde_json::Value) -> serde_json::Value {
         let text = value.to_string();
         let redacted = self.logger.redact(server_id, &text);

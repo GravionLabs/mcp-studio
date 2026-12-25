@@ -1,5 +1,8 @@
 use mcp_studio_core::{
-    baseline::{Baseline, BaselineComparison},
+    baseline::{
+        calls::{self, CallOffer, CallPlan, CallRunner, ConfirmedCalls, SaveCall, SaveReport},
+        Baseline, BaselineComparison,
+    },
     client_formats::{self, ClientSource},
     client_import::{self, ConfigSource, ImportCandidate, ImportSummary},
     client_requests::{self, ClientAnswer, ClientRequest, SamplingSuggestion},
@@ -1179,28 +1182,79 @@ pub async fn prompts_list(
     Ok(explorer::list_prompts(&state.sessions.peer(&id)?).await?)
 }
 
-/// Writes the definitions of a connected server to a baseline file.
+/// The saved requests that can become calls of a baseline of the server.
+#[tauri::command]
+pub async fn baseline_call_offers(
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<Vec<CallOffer>> {
+    let runner = call_runner(&state, &id, None);
+    Ok(runner.offers(&state.collections).await?)
+}
+
+/// Writes the definitions of a connected server to a baseline file, after running the selected
+/// requests for their responses.
 #[tauri::command]
 pub async fn baseline_save(
     state: State<'_, AppState>,
     id: String,
     path: String,
-) -> CommandResult<()> {
-    let baseline = Baseline::capture(&state.sessions.peer(&id)?).await?;
-    Ok(baseline.write(path.as_ref())?)
+    calls: Vec<SaveCall>,
+    ignore: Vec<String>,
+    environment_id: Option<String>,
+) -> CommandResult<SaveReport> {
+    let runner = call_runner(&state, &id, environment_id.as_deref());
+    let baseline = runner.baseline(&state.collections, &calls, ignore).await?;
+    baseline.write(path.as_ref())?;
+    Ok(SaveReport {
+        calls: baseline.calls.len() as u32,
+        failed: baseline.calls.iter().filter(|c| c.failed).count() as u32,
+    })
 }
 
-/// Compares a connected server with the baseline file at `path`. A refused file is reported before
-/// the server is asked for anything.
+/// The calls of the baseline file at `path`, for the user to confirm.
+#[tauri::command]
+pub async fn baseline_calls(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<CallPlan> {
+    let before = Baseline::read(path.as_ref())?;
+    let tools = if before.calls.is_empty() {
+        vec![]
+    } else {
+        state.sessions.list_tools(&id).await?
+    };
+    Ok(calls::plan(&before, &tools)?)
+}
+
+/// Compares a connected server with the baseline file at `path`; of its calls, only the confirmed
+/// ones run. A refused file is reported before the server is asked for anything.
 #[tauri::command]
 pub async fn baseline_compare(
     state: State<'_, AppState>,
     id: String,
     path: String,
+    confirmed: Option<ConfirmedCalls>,
+    environment_id: Option<String>,
 ) -> CommandResult<BaselineComparison> {
     let before = Baseline::read(path.as_ref())?;
-    let after = Baseline::capture(&state.sessions.peer(&id)?).await?;
-    Ok(BaselineComparison::new(before, after))
+    let runner = call_runner(&state, &id, environment_id.as_deref());
+    Ok(BaselineComparison::run(&runner, before, confirmed.as_ref()).await?)
+}
+
+fn call_runner<'a>(
+    state: &'a AppState,
+    server_id: &'a str,
+    environment_id: Option<&'a str>,
+) -> CallRunner<'a> {
+    CallRunner {
+        sessions: &state.sessions,
+        environments: &state.environments,
+        server_id,
+        environment_id,
+        timeout: calls::CALL_TIMEOUT,
+    }
 }
 
 #[tauri::command]

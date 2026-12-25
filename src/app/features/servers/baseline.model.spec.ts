@@ -1,14 +1,28 @@
 import { Injector } from "@angular/core";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
-import type { Baseline, BaselineComparison, Change, ToolInfo } from "../../core/bindings";
+import type {
+  Baseline,
+  BaselineComparison,
+  CallOffer,
+  CallPlan,
+  Change,
+  ToolInfo,
+} from "../../core/bindings";
 import { IpcError } from "../../core/ipc-error";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import {
   BASELINE_DIALOG_TITLE,
   baselineView,
-  compareBaseline,
+  compareConfirmed,
+  confirmedCalls,
+  offerRows,
+  planRows,
+  pointers,
   saveBaseline,
+  saveCalls,
+  startCompare,
+  startSave,
 } from "./baseline.model";
 
 const tool = (name: string, description: string, properties: object): ToolInfo => ({
@@ -39,6 +53,7 @@ const change = (parts: Partial<Change>): Change => ({
   path: "",
   impact: "compatible",
   message: "changed",
+  values: null,
   ...parts,
 });
 
@@ -59,6 +74,7 @@ function result(
       tokenSource: "estimate",
       ...comparison,
     },
+    callsNotRun: [],
   };
 }
 
@@ -204,8 +220,78 @@ describe("baselineView", () => {
   });
 });
 
+const offer = (requestId: string, readOnly: boolean): CallOffer => ({
+  requestId,
+  name: `call ${requestId}`,
+  tool: "search",
+  arguments: { q: "{{city}}" },
+  readOnly,
+});
+
+const plan = (...readOnly: boolean[]): CallPlan => ({
+  revision: "r1",
+  calls: readOnly.map((r, index) => ({
+    index,
+    name: `call ${index}`,
+    tool: "search",
+    arguments: {},
+    readOnly: r,
+  })),
+});
+
+describe("the list of calls", () => {
+  it("marks a tool that is not read-only and does not select it at first", () => {
+    for (const rows of [
+      offerRows([offer("a", true), offer("b", false)]),
+      planRows(plan(true, false)),
+    ]) {
+      expect(rows.map((r) => [r.marked, r.selected])).toEqual([
+        [false, true],
+        [true, false],
+      ]);
+    }
+    expect(offerRows([offer("a", true)])[0]!.arguments).toBe('{"q":"{{city}}"}');
+  });
+
+  it("saves and confirms only the selected calls", () => {
+    const rows = offerRows([offer("a", true), offer("b", false)]);
+    rows[0] = { ...rows[0]!, exact: true, ignore: " /at \n\n/content/*/a b\n" };
+    expect(saveCalls(rows)).toEqual([
+      { requestId: "a", exact: true, ignore: ["/at", "/content/*/a b"] },
+    ]);
+    expect(confirmedCalls("r1", planRows(plan(false, true, true)))).toEqual({
+      revision: "r1",
+      indices: [1, 2],
+    });
+    expect(pointers("")).toEqual([]);
+  });
+
+  it("shows a change of a response with its two sides, and the calls that were not run", () => {
+    const changed = (kind: Change["kind"], path: string) =>
+      change({
+        subject: "call",
+        name: "c",
+        kind,
+        path,
+        values: { before: kind === "added" ? null : 1, after: kind === "removed" ? null : "x" },
+      });
+    const compared = {
+      ...result({}, {}, [changed("removed", "/a"), changed("added", "/b"), changed("changed", "")]),
+      callsNotRun: ["other"],
+    };
+    expect(rowsOf(compared)).toEqual([
+      [["/a", "1", ""]],
+      [["/b", "", "x"]],
+      [["response", "1", "x"]],
+    ]);
+    expect(baselineView(compared).groups[0]!.changes[0]!.target).toBe("Call c");
+    expect(baselineView(compared).callsNotRun).toEqual(["other"]);
+  });
+});
+
 describe("saving and comparing", () => {
   const server = { id: "s1", name: "My Server" };
+  const nothing = { calls: [], ignore: [] };
 
   function setup(path: string | null, answers: Parameters<typeof fakeIpc>[0] = {}) {
     const ipc = fakeIpc(answers);
@@ -225,44 +311,95 @@ describe("saving and comparing", () => {
     return { ipc, asked, toasts, services };
   }
 
-  it("saves to the picked file, suggesting a name", async () => {
-    const { ipc, asked, toasts, services } = setup("/tmp/b.json", { baselineSave: undefined });
-    await saveBaseline(services, server);
+  it("saves at once, suggesting a name, when the server has no saved requests", async () => {
+    const { ipc, asked, toasts, services } = setup("/tmp/b.json", {
+      baselineCallOffers: [],
+      baselineSave: { calls: 0, failed: 0 },
+    });
+    expect(await startSave(services, server, "env")).toBeNull();
     expect(asked).toEqual([["my-server.baseline.json"]]);
-    expect(ipc.calls).toEqual([{ command: "baselineSave", args: ["s1", "/tmp/b.json"] }]);
+    expect(ipc.calls.at(-1)).toEqual({
+      command: "baselineSave",
+      args: ["s1", "/tmp/b.json", [], [], "env"],
+    });
     expect(toasts).toEqual([["Saved the baseline of My Server"]]);
+  });
+
+  it("asks first when there are saved requests, and says which calls failed", async () => {
+    const { ipc, toasts, services } = setup("/tmp/b.json", {
+      baselineCallOffers: [offer("a", true)],
+      baselineSave: { calls: 2, failed: 1 },
+    });
+    expect(await startSave(services, server, null)).toMatchObject({ mode: "save", serverId: "s1" });
+    expect(ipc.calls.map((c) => c.command)).toEqual(["baselineCallOffers"]);
+    expect(await saveBaseline(services, server, nothing, null)).toBe(true);
+    expect(toasts).toEqual([
+      ["Saved the baseline of My Server, 1 of its calls failed and are stored as failing"],
+    ]);
   });
 
   it("does nothing when a dialog is cancelled", async () => {
     const { ipc, toasts, services } = setup(null);
-    await saveBaseline(services, server);
-    expect(await compareBaseline(services, "s1")).toBeNull();
+    expect(await saveBaseline(services, server, nothing, null)).toBe(false);
+    expect(await startCompare(services, "s1", null)).toBeNull();
     expect(ipc.calls).toEqual([]);
     expect(toasts).toEqual([]);
   });
 
   it("reports a baseline that could not be saved", async () => {
     const { toasts, services } = setup("/tmp/b.json");
-    await saveBaseline(services, server);
-    expect(toasts).toEqual([["Could not save the baseline", expect.any(Error)]]);
+    expect(await saveBaseline(services, server, nothing, null)).toBe(false);
+    expect(await startSave(services, server, null)).toBeNull();
+    expect(toasts).toEqual([
+      ["Could not save the baseline", expect.any(Error)],
+      ["Could not save the baseline", expect.any(Error)],
+    ]);
   });
 
-  it("compares the server with the picked file", async () => {
+  it("compares a file without calls at once", async () => {
     const { ipc, asked, services } = setup("/tmp/b.json", {
+      baselineCalls: plan(),
       baselineCompare: result({}, {}, []),
     });
-    expect(await compareBaseline(services, "s1")).toMatchObject({ view: { groups: [] } });
+    expect(await startCompare(services, "s1", null)).toMatchObject({ view: { groups: [] } });
     expect(asked).toEqual([[["json"], BASELINE_DIALOG_TITLE]]);
-    expect(ipc.calls).toEqual([{ command: "baselineCompare", args: ["s1", "/tmp/b.json"] }]);
+    expect(ipc.calls.at(-1)).toEqual({
+      command: "baselineCompare",
+      args: ["s1", "/tmp/b.json", null, null],
+    });
   });
 
-  it("gives the message of the core for a refused file", async () => {
-    const message = "not a baseline file: expected value at line 1 column 1";
-    const { services } = setup("/tmp/b.json", {
-      baselineCompare: () => {
-        throw new IpcError("baseline_compare", message);
-      },
+  it("runs no call before the list is confirmed", async () => {
+    const { ipc, services } = setup("/tmp/b.json", {
+      baselineCalls: plan(true, false),
+      baselineCompare: result({}, {}, []),
     });
-    expect(await compareBaseline(services, "s1")).toEqual({ error: message });
+    const pending = await startCompare(services, "s1", "env");
+    expect(ipc.calls.map((c) => c.command)).toEqual(["baselineCalls"]);
+    if (!pending || !("mode" in pending) || pending.mode !== "compare") throw new Error("no list");
+    expect(await compareConfirmed(services, pending, "env")).toMatchObject({ view: {} });
+    expect(ipc.calls.at(-1)).toEqual({
+      command: "baselineCompare",
+      args: ["s1", "/tmp/b.json", { revision: "r1", indices: [0] }, "env"],
+    });
+  });
+
+  it("gives the message of the core for a refused file or run", async () => {
+    const message = "not a baseline file: expected value at line 1 column 1";
+    const refuse = () => {
+      throw new IpcError("baseline_compare", message);
+    };
+    const { services } = setup("/tmp/b.json", { baselineCalls: refuse, baselineCompare: refuse });
+    expect(await startCompare(services, "s1", null)).toEqual({ error: message });
+    const pending = {
+      serverId: "s1",
+      mode: "compare",
+      path: "/tmp/b.json",
+      revision: "r1",
+      rows: [],
+    } as const;
+    expect(await compareConfirmed(services, { ...pending, rows: [] }, null)).toEqual({
+      error: message,
+    });
   });
 });

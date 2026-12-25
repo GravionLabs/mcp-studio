@@ -16,6 +16,27 @@ export type Baseline = {
 	resources: ResourceInfo[],
 	resourceTemplates: ResourceTemplateInfo[],
 	prompts: PromptInfo[],
+	/**  Left out of the file when there are none, as are the paths below; see [`FileContent`]. */
+	calls?: BaselineCall[],
+	/**  JSON pointers that are not compared in the response of any call. */
+	ignore?: string[],
+};
+
+/**  One call of a baseline with the response it had when the baseline was saved. */
+export type BaselineCall = {
+	/**  The name of the saved request the call was taken from. */
+	name: string,
+	tool: string,
+	/**  As saved: `{{variables}}` are not resolved. */
+	arguments: unknown,
+	/**  Compare values, not only the structure. */
+	exact?: boolean,
+	/**  JSON pointers into the response that are not compared; `*` stands for one level. */
+	ignore?: string[],
+	/**  The tool reported an error, or the server refused the call. */
+	failed?: boolean,
+	/**  The masked `CallToolResult`; null when the server refused the call. */
+	response: unknown,
 };
 
 /**  A comparison together with both sides, so that a view can show what differs. */
@@ -23,11 +44,29 @@ export type BaselineComparison = {
 	before: Baseline,
 	after: Baseline,
 	comparison: Comparison,
+	/**  Names of the calls of the baseline that were not run. */
+	callsNotRun: string[],
 };
 
 export type BaselineServer = {
 	name: string,
 	version: string,
+};
+
+/**  A saved request that can become a call of a baseline. */
+export type CallOffer = {
+	requestId: string,
+	name: string,
+	tool: string,
+	arguments: unknown,
+	/**  The server says the tool has `readOnlyHint: true`. */
+	readOnly: boolean,
+};
+
+export type CallPlan = {
+	/**  Identifies the content of the file, so that only the calls the user saw are run. */
+	revision: string,
+	calls: PlannedCall[],
 };
 
 /**  The outcome of one case for one variant. */
@@ -50,20 +89,26 @@ export type CaseResult = {
 export type Change = {
 	kind: ChangeKind,
 	subject: ChangeSubject,
-	/**  Name of the tool or prompt, URI of the resource, URI template of the template. */
+	/**
+	 *  Name of the tool or prompt, URI of the resource, URI template of the template, name of the
+	 *  call.
+	 */
 	name: string,
 	/**
 	 *  Where in the definition, for example `inputSchema.properties.query.type`. Empty for the
-	 *  definition as a whole.
+	 *  definition as a whole. For a call, a JSON pointer into the response, where `*` stands for
+	 *  the elements of a list.
 	 */
 	path: string,
 	impact: Impact,
 	message: string,
+	/**  The two sides of a change in the response of a call. */
+	values: ResponseValues | null,
 };
 
 export type ChangeKind = "added" | "removed" | "changed";
 
-export type ChangeSubject = "server" | "tool" | "resource" | "resourceTemplate" | "prompt";
+export type ChangeSubject = "server" | "tool" | "resource" | "resourceTemplate" | "prompt" | "call";
 
 /**  What the user decided. */
 export type ClientAnswer = 
@@ -218,6 +263,12 @@ export type ConfirmRequest = {
 	server: string,
 	tool: string,
 	arguments: unknown,
+};
+
+/**  The calls of a [`CallPlan`] the user confirmed. */
+export type ConfirmedCalls = {
+	revision: string,
+	indices: number[],
 };
 
 /**  Connection state of one server. */
@@ -589,6 +640,15 @@ export type OutputViolation = {
 	message: string,
 };
 
+/**  A call of a baseline file, for the user to confirm before it runs. */
+export type PlannedCall = {
+	index: number,
+	name: string,
+	tool: string,
+	arguments: unknown,
+	readOnly: boolean,
+};
+
 /**  Price of one model, in `currency` per million tokens. */
 export type Price = {
 	model: string,
@@ -709,6 +769,12 @@ export type ResponseCheck =
 /**  No recorded `tools/list` before the call names the tool. */
 { status: "unknownSchema" } | { status: "valid" } | { status: "violations"; violations: OutputViolation[] };
 
+/**  The two sides of a change in a response; missing where the field does not exist. */
+export type ResponseValues = {
+	before: unknown | null,
+	after: unknown | null,
+};
+
 /**  How long history is kept. */
 export type RetentionPolicy = {
 	maxAgeDays?: number,
@@ -760,6 +826,19 @@ export type RunSummary = {
 export type SamplingSuggestion = {
 	text: string,
 	model: string,
+};
+
+/**  A request the user selected to save with a baseline. */
+export type SaveCall = {
+	requestId: string,
+	exact: boolean,
+	ignore: string[],
+};
+
+export type SaveReport = {
+	calls: number,
+	/**  Calls that failed and are stored as failing. */
+	failed: number,
 };
 
 export type SavedRequest = {

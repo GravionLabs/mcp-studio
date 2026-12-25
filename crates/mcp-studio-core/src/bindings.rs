@@ -8,6 +8,10 @@ use specta_typescript::Typescript;
 
 use crate::{
     baseline::{
+        calls::{
+            BaselineCall, CallOffer, CallPlan, ConfirmedCalls, PlannedCall, ResponseValues,
+            SaveCall, SaveReport,
+        },
         Baseline, BaselineComparison, BaselineServer, Change, ChangeKind, ChangeSubject,
         Comparison, Impact, ToolTokens,
     },
@@ -195,6 +199,14 @@ pub fn ipc_types() -> Types {
         .register::<TestSuiteInput>()
         .register::<BaselineServer>()
         .register::<Baseline>()
+        .register::<BaselineCall>()
+        .register::<CallOffer>()
+        .register::<CallPlan>()
+        .register::<PlannedCall>()
+        .register::<ConfirmedCalls>()
+        .register::<SaveCall>()
+        .register::<SaveReport>()
+        .register::<ResponseValues>()
         .register::<ChangeKind>()
         .register::<ChangeSubject>()
         .register::<Impact>()

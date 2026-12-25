@@ -12,16 +12,22 @@ use std::{
 };
 
 use mcp_studio_core::{
-    baseline::{compare, Baseline},
+    baseline::{
+        calls::{self, CallRunner, ConfirmedCalls, SaveCall},
+        compare, Baseline, BaselineComparison,
+    },
+    collections::{Collections, SavedRequestInput},
     db::Db,
     environments::{EnvironmentInput, Environments},
     events::{CollectingSink, ConnectionState},
+    model::JsonValue,
     output_check::OutputCheck,
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
     session::SessionManager,
     tool_definitions::ToolChangeKind,
 };
+use serde_json::json;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 struct Harness {
@@ -172,6 +178,170 @@ async fn the_baseline_of_an_unchanged_server_is_the_same_file_again() {
     let comparison = compare(&Baseline::read(&path).unwrap(), &second);
     assert_eq!(comparison.changes, []);
     assert_eq!(comparison.tokens_before, comparison.tokens_after);
+}
+
+#[tokio::test]
+async fn the_calls_of_a_baseline_are_saved_and_run_again() {
+    let h = harness().await;
+    let server = h
+        .registry
+        .create(stdio_server(&server_command(), &[]))
+        .await
+        .unwrap();
+    h.secrets.set("tok", "sk-topsecret").unwrap();
+    let environment = h
+        .environments
+        .create(EnvironmentInput {
+            name: "test".into(),
+            variables: BTreeMap::from([("word".into(), "keyring:tok".into())]),
+        })
+        .await
+        .unwrap();
+    let collections = Collections::new(h.db.clone());
+    let folder = collections.create_collection(None, "calls").await.unwrap();
+    let save = async |name: &str, tool: &str, arguments: serde_json::Value| {
+        collections
+            .save_request(SavedRequestInput {
+                collection_id: folder.id.clone(),
+                server_id: server.id.clone(),
+                method: "tools/call".into(),
+                name: name.into(),
+                tool_name: Some(tool.into()),
+                arguments: JsonValue(arguments),
+                notes: String::new(),
+            })
+            .await
+            .unwrap()
+            .id
+    };
+    let echo = save("says", "echo", json!({"message": "{{word}}"})).await;
+    let slow = save("waits", "sleep", json!({"ms": 60_000})).await;
+    let literal = save("leaks", "echo", json!({"message": "sk-topsecret"})).await;
+    let broken = save("breaks", "fail", json!({})).await;
+    // Not a tool call, so it is not offered.
+    collections
+        .save_request(SavedRequestInput {
+            collection_id: folder.id.clone(),
+            server_id: server.id.clone(),
+            method: "resources/read".into(),
+            name: "reads".into(),
+            tool_name: None,
+            arguments: JsonValue(json!({})),
+            notes: String::new(),
+        })
+        .await
+        .unwrap();
+
+    h.manager.connect(&server.id, None).await.expect("connect");
+    let mut runner = CallRunner {
+        sessions: &h.manager,
+        environments: &h.environments,
+        server_id: &server.id,
+        environment_id: Some(&environment.id),
+        timeout: Duration::from_secs(20),
+    };
+    let offers = runner.offers(&collections).await.unwrap();
+    assert_eq!(offers.len(), 4);
+    // The reference server marks none of these tools as read-only.
+    assert!(offers.iter().all(|o| !o.read_only), "{offers:?}");
+
+    let pick = |id: &str| SaveCall {
+        request_id: id.into(),
+        exact: true,
+        ignore: vec![],
+    };
+    let error = runner
+        .baseline(&collections, &[pick(&literal)], vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("\"leaks\" hold a secret"), "{error}");
+
+    // Without the environment the variable is unknown: an error, not a failing call.
+    runner.environment_id = None;
+    let error = runner
+        .baseline(&collections, &[pick(&echo)], vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("word"), "{error}");
+    runner.environment_id = Some(&environment.id);
+
+    let failing = runner
+        .baseline(&collections, &[pick(&broken)], vec![])
+        .await
+        .unwrap();
+    assert!(failing.calls[0].failed);
+    let tools = h.manager.list_tools(&server.id).await.unwrap();
+    let confirm = |baseline: &Baseline| ConfirmedCalls {
+        revision: calls::plan(baseline, &tools).unwrap().revision,
+        indices: vec![0],
+    };
+    let confirmed = confirm(&failing);
+    let result = BaselineComparison::run(&runner, failing, Some(&confirmed))
+        .await
+        .unwrap();
+    assert_eq!(result.comparison.changes, []);
+
+    let saved = runner
+        .baseline(&collections, &[pick(&echo)], vec![])
+        .await
+        .unwrap();
+    let text = saved.to_file_text().unwrap();
+    assert!(text.contains("{{word}}"), "{text}");
+    assert!(!text.contains("sk-topsecret"), "{text}");
+    assert_eq!(saved.calls[0].tool, "echo");
+    assert_eq!(
+        saved.calls[0].response.0["content"][0]["text"],
+        mcp_studio_core::secrets::MASK
+    );
+    let saved = Baseline::parse(&text).unwrap();
+
+    // Nothing runs without a confirmation.
+    let result = BaselineComparison::run(&runner, saved.clone(), None)
+        .await
+        .unwrap();
+    assert_eq!(result.calls_not_run, ["says"]);
+    assert_eq!(result.comparison.changes, []);
+
+    let confirmed = confirm(&saved);
+    let result = BaselineComparison::run(&runner, saved.clone(), Some(&confirmed))
+        .await
+        .unwrap();
+    assert_eq!(result.calls_not_run, Vec::<String>::new());
+    assert_eq!(result.comparison.changes, []);
+
+    let mut other = saved.clone();
+    other.calls[0].response.0["content"][0]["text"] = json!("before");
+    let error = BaselineComparison::run(&runner, other.clone(), Some(&confirmed))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("changed since"), "{error}");
+    let confirmed = confirm(&other);
+    let result = BaselineComparison::run(&runner, other, Some(&confirmed))
+        .await
+        .unwrap();
+    assert_eq!(result.comparison.changes.len(), 1);
+    assert_eq!(result.comparison.changes[0].path, "/content/0/text");
+
+    // A call that takes too long fails: no baseline, or a breaking change.
+    runner.timeout = Duration::from_millis(300);
+    let error = runner
+        .baseline(&collections, &[pick(&slow)], vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("\"waits\" took longer"), "{error}");
+    let mut late = saved;
+    late.calls[0].tool = "sleep".into();
+    late.calls[0].arguments = JsonValue(json!({"ms": 60_000}));
+    let confirmed = confirm(&late);
+    let result = BaselineComparison::run(&runner, late, Some(&confirmed))
+        .await
+        .unwrap();
+    assert_eq!(result.comparison.changes[0].message, "the call fails now");
+    h.manager.disconnect(&server.id).await.unwrap();
 }
 
 #[tokio::test]

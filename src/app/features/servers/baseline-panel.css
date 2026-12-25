@@ -41,3 +41,30 @@ td {
 .text {
   white-space: pre-wrap;
 }
+
+.calls ul {
+  list-style: none;
+  padding: 0;
+}
+
+.calls li {
+  padding: 4px 0;
+  border-top: 1px solid var(--border);
+  word-break: break-word;
+}
+
+.calls .options {
+  display: flex;
+  gap: 12px;
+  margin-left: 24px;
+}
+
+.calls textarea {
+  display: block;
+  min-width: 240px;
+}
+
+.marked {
+  margin-left: 8px;
+  color: var(--warn);
+}
