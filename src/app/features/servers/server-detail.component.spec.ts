@@ -12,6 +12,7 @@ import {
 import { fakeIpc } from "../../../testing/fake-ipc";
 import { button, settle, textOf } from "../../../testing/screen";
 import { ConnectionStatusService } from "../../core/connection-status.service";
+import { DefinitionChangesStore } from "./definition-changes.store";
 import { ServerDetail } from "./server-detail";
 import { ServersStore } from "./servers.store";
 
@@ -66,6 +67,53 @@ describe("ServerDetail", () => {
     button(page, "Disconnect").click();
     await settle(fixture);
     expect(ipc.calls).toContainEqual({ command: "serverDisconnect", args: [WEATHER] });
+    expect(ipc.unanswered).toEqual([]);
+  });
+
+  it("shows changed definitions as text until they are marked as seen", async () => {
+    const changes = {
+      serverId: WEATHER,
+      shown: '{"forecast":"new"}',
+      tools: [
+        {
+          name: "forecast",
+          kind: "changed" as const,
+          before: { description: "Forecast" },
+          after: { description: "<img src=x> Forecast" },
+        },
+      ],
+    };
+    let pending = [changes];
+    const ipc = fakeIpc({
+      serverList: SERVERS,
+      serverLogs: [],
+      toolDefinitionChanges: () => pending,
+      toolDefinitionsSeen: () => {
+        pending = [];
+      },
+    });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
+    await TestBed.inject(ServersStore).load();
+    await TestBed.inject(DefinitionChangesStore).start();
+
+    const fixture = TestBed.createComponent(ServerDetail);
+    fixture.componentRef.setInput("id", WEATHER);
+    const page = fixture.nativeElement as HTMLElement;
+    await settle(fixture);
+
+    const notice = page.querySelector(".definitions")!;
+    expect(textOf(notice)).toContain("Definitions changed");
+    expect(textOf(notice)).toContain("forecast — changed");
+    expect(textOf(notice)).toContain("<img src=x> Forecast");
+    expect(notice.querySelector("img")).toBeNull();
+
+    button(page, "Seen").click();
+    await settle(fixture);
+    expect(ipc.calls).toContainEqual({
+      command: "toolDefinitionsSeen",
+      args: [WEATHER, changes.shown],
+    });
+    expect(page.querySelector(".definitions")).toBeNull();
     expect(ipc.unanswered).toEqual([]);
   });
 });

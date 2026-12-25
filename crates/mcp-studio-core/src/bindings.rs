@@ -25,7 +25,7 @@ use crate::{
     events::ProgressEvent,
     events::{
         ConnectionState, ListChangedEvent, ListKind, LogEvent, LogSource, MessageRecord,
-        ResourceUpdatedEvent, StatusEvent,
+        ResourceUpdatedEvent, StatusEvent, ToolDefinitionsEvent,
     },
     explorer::{
         CompletionTarget, Completions, PromptArgumentInfo, PromptInfo, ResourceInfo,
@@ -55,6 +55,7 @@ use crate::{
     storage::StorageInfo,
     test_suites::{Expectation, TestCase, TestCaseInput, TestSuite, TestSuiteInput},
     tokens::{CountingStatus, TokenSource},
+    tool_definitions::{DefinitionChanges, ToolChange, ToolChangeKind},
     trace::{Span, SpanFilter, SpanKind, SpanStatus},
     update::UpdateInfo,
     workspace::{MissingSecret, TableChanges, WorkspaceChanges},
@@ -78,6 +79,10 @@ pub fn ipc_types() -> Types {
         .register::<ListKind>()
         .register::<ListChangedEvent>()
         .register::<ResourceUpdatedEvent>()
+        .register::<ToolDefinitionsEvent>()
+        .register::<DefinitionChanges>()
+        .register::<ToolChange>()
+        .register::<ToolChangeKind>()
         .register::<SessionState>()
         .register::<SessionSummary>()
         .register::<MaskedCounts>()

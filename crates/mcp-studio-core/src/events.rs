@@ -111,6 +111,14 @@ pub struct ResourceUpdatedEvent {
     pub uri: String,
 }
 
+/// `mcp://tool-definitions`: the changed tool definitions of a server, that the user has not seen,
+/// are different now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolDefinitionsEvent {
+    pub server_id: String,
+}
+
 /// `mcp://progress`: progress of a running tool call.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +136,7 @@ pub trait EventSink: Send + Sync + 'static {
     fn message(&self, event: MessageRecord);
     fn log(&self, event: LogEvent);
     fn list_changed(&self, event: ListChangedEvent);
+    fn tool_definitions(&self, event: ToolDefinitionsEvent);
     fn progress(&self, event: ProgressEvent);
     fn resource_updated(&self, event: ResourceUpdatedEvent);
     /// A server asks the user something (sampling, elicitation).
@@ -144,6 +153,7 @@ impl EventSink for NullSink {
     fn message(&self, _: MessageRecord) {}
     fn log(&self, _: LogEvent) {}
     fn list_changed(&self, _: ListChangedEvent) {}
+    fn tool_definitions(&self, _: ToolDefinitionsEvent) {}
     fn progress(&self, _: ProgressEvent) {}
     fn resource_updated(&self, _: ResourceUpdatedEvent) {}
     fn client_request(&self, _: ClientRequest) {}
@@ -157,6 +167,7 @@ pub struct CollectingSink {
     pub messages: std::sync::Mutex<Vec<MessageRecord>>,
     pub logs: std::sync::Mutex<Vec<LogEvent>>,
     pub list_changes: std::sync::Mutex<Vec<ListChangedEvent>>,
+    pub definition_changes: std::sync::Mutex<Vec<ToolDefinitionsEvent>>,
     pub progress: std::sync::Mutex<Vec<ProgressEvent>>,
     pub resource_updates: std::sync::Mutex<Vec<ResourceUpdatedEvent>>,
     pub client_requests: std::sync::Mutex<Vec<ClientRequest>>,
@@ -175,6 +186,9 @@ impl EventSink for CollectingSink {
     }
     fn list_changed(&self, event: ListChangedEvent) {
         self.list_changes.lock().unwrap().push(event);
+    }
+    fn tool_definitions(&self, event: ToolDefinitionsEvent) {
+        self.definition_changes.lock().unwrap().push(event);
     }
     fn progress(&self, event: ProgressEvent) {
         self.progress.lock().unwrap().push(event);

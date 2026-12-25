@@ -1,8 +1,10 @@
 //! `mcp-studio-testserver` (stdio), `--http <port>` (Streamable HTTP at /mcp), or `--oauth <port>`
 //! (OAuth-protected HTTP server with its own tiny authorization server). `--legacy`, in each of these
 //! modes, leaves out `server/discover`, like a server from before 2026-07-28. `--suspicious`, over
-//! stdio and HTTP, adds one tool per pattern of the security rules of the lint.
+//! stdio and HTTP, adds one tool per pattern of the security rules of the lint. `--tools <file>`, over
+//! stdio, lets a file change the listed tools.
 
+use anyhow::Context;
 use mcp_studio_testserver::TestServer;
 use rmcp::{
     transport::{
@@ -50,7 +52,13 @@ async fn main() -> anyhow::Result<()> {
         println!("listening on http://{}/mcp", listener.local_addr()?);
         axum::serve(listener, router).await?;
     } else {
-        TestServer::with_legacy(legacy)
+        let mut server = TestServer::with_legacy(legacy);
+        if let Some(pos) = args.iter().position(|a| a == "--tools") {
+            let file = args.get(pos + 1).context("--tools needs a file")?;
+            server = server.with_tool_changes(file.into());
+        }
+        // After `with_tool_changes`, which starts from a new tool router.
+        server
             .with_suspicious(suspicious)
             .serve(stdio())
             .await?

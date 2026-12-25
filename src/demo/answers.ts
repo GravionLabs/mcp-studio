@@ -183,6 +183,7 @@ export function createDemoBackend(): DemoBackend {
     update_check: () => null,
     demo_server_path: () => "/opt/mcp-studio/mcp-studio-testserver",
     server_list: () => SERVERS,
+    tool_definition_changes: () => [],
     server_get: (a) => serverById(text(a, "id")),
     environment_list: () => ENVIRONMENTS,
     collections_tree: () => COLLECTIONS,
