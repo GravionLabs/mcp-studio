@@ -130,7 +130,8 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
   integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
   `sample`, `elicit` and `roots` tools return an `InputRequiredResult` to a 2026-07-28 client and send
-  a server request to an older one; `--legacy` makes it refuse `server/discover`.
+  a server request to an older one; `--legacy` makes it refuse `server/discover`; `--suspicious` adds
+  tools whose definitions the security rules of the lint report, one per pattern.
 
 ## Angular frontend
 

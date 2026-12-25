@@ -62,10 +62,10 @@ fn cell(text: &str) -> String {
 
 /// Markdown of a definition with every `<` that could open an HTML tag escaped. Code spans that
 /// open and close on one line stay as they are; where that cannot be told for sure, every `<` is
-/// escaped.
+/// escaped. A `|` can end a code span in a table, so no span is trusted in a text that has one.
 fn as_text(text: &str) -> String {
     let all = || text.replace('<', "&lt;");
-    if text.contains("\\`") {
+    if text.contains("\\`") || text.contains('|') {
         return all();
     }
     let mut out = String::new();
@@ -101,13 +101,9 @@ fn closing_ticks(text: &str, length: usize) -> Option<usize> {
     None
 }
 
-/// Definition text in a table cell. A `|` can end a code span there, so no span is trusted then.
+/// Definition text in a table cell.
 fn definition_cell(text: &str) -> String {
-    if text.contains('|') {
-        cell(&text.replace('<', "&lt;"))
-    } else {
-        cell(&as_text(text))
-    }
+    cell(&as_text(text))
 }
 
 /// A type in a table cell. One such as `array<string>` is written as code, so that it stays readable.
@@ -909,5 +905,18 @@ mod tests {
         assert_eq!(as_text("x `\n` <img> `"), "x `\n` &lt;img> `");
         assert_eq!(as_text("x `\r<div>`"), "x `\r&lt;div>`");
         assert_eq!(as_text("\\` <img> `"), "\\` &lt;img> `");
+    }
+
+    #[test]
+    fn a_table_in_a_description_cannot_break_a_code_span_open() {
+        let t = tool(
+            "add",
+            "Adds numbers.\n\n| a | b |\n| --- | --- |\n| `x | <img src=x title=y> ` |",
+            json!({ "type": "object" }),
+        );
+        let md = render_docs(&input(&[t], &[]));
+        let text = md.split("### Security").next().unwrap();
+        assert!(!text.contains("<img"), "{md}");
+        assert!(text.contains("| `x | &lt;img src=x title=y> ` |"), "{md}");
     }
 }
