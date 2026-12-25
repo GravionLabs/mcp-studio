@@ -22,6 +22,9 @@ pub enum DbError {
     Invalid(String),
     #[error("{0}")]
     Connection(String),
+    /// There is no connection, or it was lost before the server answered.
+    #[error("{0}")]
+    ConnectionLost(String),
 }
 
 pub type DbResult<T> = Result<T, DbError>;

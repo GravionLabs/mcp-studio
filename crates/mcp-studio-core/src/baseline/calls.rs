@@ -202,8 +202,6 @@ impl CallRunner<'_> {
             call.failed = answer.failed;
             call.response = JsonValue(answer.response);
         }
-        // A call that ended with a lost connection says nothing about the tool.
-        self.sessions.peer(self.server_id)?;
         Ok(calls)
     }
 
@@ -227,8 +225,6 @@ impl CallRunner<'_> {
             compare_call(&stored, &answer, &before.ignore, &mut changes);
             results.push((call.tool.clone(), changes));
         }
-        // As in `record`: a lost connection is not a failing tool.
-        self.sessions.peer(self.server_id)?;
         Ok(results)
     }
 
@@ -329,7 +325,8 @@ impl CallRunner<'_> {
         Ok(())
     }
 
-    /// One call; `None` when it took longer than the timeout.
+    /// One call; `None` when it took longer than the timeout. A lost connection says nothing
+    /// about the tool, so it is an error and not an answer.
     async fn run(&self, call: &BaselineCall) -> DbResult<Option<Answer>> {
         // Fails here when an earlier call cost the connection.
         self.sessions.peer(self.server_id).map_err(|error| {
@@ -358,6 +355,7 @@ impl CallRunner<'_> {
                 return Ok(None);
             }
         };
+        let lost = matches!(outcome, Err(DbError::ConnectionLost(_)));
         let (failed, response, error) = match outcome {
             Ok(done) if done.cancelled => return Ok(None),
             Ok(done) => (done.is_error, done.result.0, None),
@@ -368,6 +366,13 @@ impl CallRunner<'_> {
             .mask_for_file(self.server_id, &mut masked)
             .await?;
         let [response, error] = masked;
+        if lost {
+            return Err(DbError::ConnectionLost(format!(
+                "the connection was lost in the call \"{}\": {}",
+                call.name,
+                error.as_str().unwrap_or_default()
+            )));
+        }
         Ok(Some(Answer {
             failed,
             response: sort_keys(&response),

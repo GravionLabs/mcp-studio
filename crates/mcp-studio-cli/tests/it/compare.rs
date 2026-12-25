@@ -349,10 +349,7 @@ fn a_model_key_a_server_answers_with_is_neither_written_nor_printed() {
 
 /// A shell passes the requests on to the reference server and ends it at the first tool call.
 #[cfg(unix)]
-#[test]
-fn a_server_that_dies_during_a_call_exits_2() {
-    let servers = written();
-    edit(&servers, |b| b["calls"] = json!([echo_call("hello")]));
+fn die_at_the_first_tool_call(servers: &Servers) {
     std::fs::write(
         servers.file(),
         json!({ "mcpServers": { "test": {
@@ -367,11 +364,34 @@ fn a_server_that_dies_during_a_call_exits_2() {
         .to_string(),
     )
     .unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_that_dies_during_a_call_exits_2() {
+    let servers = written();
+    edit(&servers, |b| b["calls"] = json!([echo_call("hello")]));
+    die_at_the_first_tool_call(&servers);
 
     let (code, stdout, stderr) = compare(&servers, &["--allow-tools"]);
 
     assert_eq!(code, Some(2), "{stdout}{stderr}");
     assert_eq!(stdout, "");
+    servers.assert_no_server_left();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_that_dies_while_the_baseline_is_written_exits_2_and_keeps_the_file() {
+    let servers = written();
+    edit(&servers, |b| b["calls"] = json!([echo_call("hello")]));
+    die_at_the_first_tool_call(&servers);
+    let before = read(&servers);
+
+    let (code, stdout, stderr) = compare(&servers, &["--write", "--allow-tools"]);
+
+    assert_eq!(code, Some(2), "{stdout}{stderr}");
+    assert_eq!(read(&servers), before);
     servers.assert_no_server_left();
 }
 
