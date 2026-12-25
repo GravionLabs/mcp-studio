@@ -17,10 +17,12 @@ import { JsonView } from "../../ui/json-view/json-view";
 import { VirtualList } from "../../ui/virtual-list/virtual-list";
 import { ServersStore } from "../servers/servers.store";
 import {
+  describeResponseCheck,
   formatBytes,
   formatClock,
   formatTokens,
   labelFor,
+  outputMark,
   prettyPayload,
   tokenSourceHint,
 } from "./inspector.model";
@@ -62,6 +64,8 @@ export class InspectorPanel implements OnInit {
   /** Totals of the selected message's session. */
   protected readonly usage = signal<SessionUsage | null>(null);
   protected readonly follow = signal(true);
+  /** The messages that have a row in the list. */
+  protected readonly shown = signal<readonly MessageRecord[]>([]);
   protected readonly compareOpen = signal(false);
   protected readonly exportOpen = signal(false);
   /** The server the export dialog starts with: the filtered one, else the selected message's. */
@@ -86,9 +90,21 @@ export class InspectorPanel implements OnInit {
     const message = this.store.selected();
     return message ? { message, text: prettyPayload(message.payload) } : null;
   });
+  protected readonly detailCheck = computed(() => {
+    const message = this.store.selected();
+    return message ? describeResponseCheck(this.store.outputChecks().get(message.id)) : null;
+  });
 
   constructor() {
     void this.prices.load().catch(() => undefined);
+    // Only messages that are shown are checked: the rows of the list and the selected one.
+    effect(() => {
+      const selected = this.store.selected();
+      const shown = this.shown();
+      for (const message of selected ? [...shown, selected] : shown) {
+        void this.store.checkOutput(message);
+      }
+    });
     effect(() => {
       const selected = this.store.selected();
       const model = this.prices.activeModel();
@@ -120,6 +136,10 @@ export class InspectorPanel implements OnInit {
   protected tokenHint = tokenSourceHint;
   protected formatCost = formatCost;
   protected readonly counting = signal(false);
+
+  protected mark(message: MessageRecord): string | null {
+    return outputMark(this.store.outputChecks().get(message.id));
+  }
 
   /** Replaces the estimate with the provider's exact count. Sends the content to Anthropic. */
   protected async countExactly(message: MessageRecord): Promise<void> {

@@ -55,17 +55,36 @@ pub fn check(schema: Option<&Value>, result: &CallToolResult) -> OutputCheck {
     if result.is_error == Some(true) {
         return OutputCheck::NotChecked;
     }
-    let validator = match jsonschema::options()
-        .with_retriever(NoRetrieval)
-        .build(schema)
-    {
-        Ok(validator) => validator,
-        Err(error) => {
-            return one_violation(format!(
-                "the output schema of the tool cannot be used: {error}"
-            ))
+    CompiledSchema::new(schema).check(result)
+}
+
+/// An `outputSchema` that was compiled once, to check any number of results against it.
+pub struct CompiledSchema(Result<jsonschema::Validator, String>);
+
+impl CompiledSchema {
+    /// A schema that cannot be used is not an error here; every check reports it as a finding.
+    pub fn new(schema: &Value) -> Self {
+        Self(
+            jsonschema::options()
+                .with_retriever(NoRetrieval)
+                .build(schema)
+                .map_err(|error| format!("the output schema of the tool cannot be used: {error}")),
+        )
+    }
+
+    /// Checks `structuredContent` of `result`; a result that reports an error is not checked.
+    pub fn check(&self, result: &CallToolResult) -> OutputCheck {
+        if result.is_error == Some(true) {
+            return OutputCheck::NotChecked;
         }
-    };
+        match &self.0 {
+            Ok(validator) => violations_of(validator, result),
+            Err(message) => one_violation(message.clone()),
+        }
+    }
+}
+
+fn violations_of(validator: &jsonschema::Validator, result: &CallToolResult) -> OutputCheck {
     let Some(content) = &result.structured_content else {
         return one_violation(
             "the tool declares an output schema, but the result has no structuredContent".into(),

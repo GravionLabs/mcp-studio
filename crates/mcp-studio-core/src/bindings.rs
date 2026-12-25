@@ -42,7 +42,7 @@ use crate::{
         Completion, CompletionRequest, ContentBlock, Message, ProviderSettings, ProviderStatus,
         ProviderTestResult, Role, StopReason, StreamEvent, ToolDefinition, Usage,
     },
-    message_store::{MessageFilter, RetentionPolicy},
+    message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
@@ -76,6 +76,7 @@ pub fn ipc_types() -> Types {
         .register::<LogSource>()
         .register::<LogEvent>()
         .register::<MessageFilter>()
+        .register::<ResponseCheck>()
         .register::<ListKind>()
         .register::<ListChangedEvent>()
         .register::<ResourceUpdatedEvent>()
