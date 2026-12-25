@@ -45,8 +45,12 @@ versioned migrations. Secrets are stored only as keyring references.
   secrets the server uses (keyring references of the server and of the environments, the OAuth
   sign-in, values written under a secret name), `Authorization`, `Cookie` and API key headers,
   bearer tokens, and values under keys named like a secret, also in JSON inside a string and as
-  `"<name>": <value>` in running text. Headers count in every shape, also as `[name, value]` lists. A secret
-  that cannot be read stops the export. The file is written to a temporary file and then renamed.
+  `"<name>": <value>` in running text. Headers count as fields, as `Name: value` lines, as
+  `{"name", "value"}` (or `values`) pairs, and in lists of any length as the item after a header
+  name. In running text, pairs and lists are only found in a complete JSON object or list that is not
+  escaped there. A secret that cannot be read stops the export; a keyring reference with
+  `{{variables}}` in its name is resolved with every environment, and stops it when none of them
+  gives a stored secret. The file is written to a temporary file and then renamed.
 
 ## Baseline files
 

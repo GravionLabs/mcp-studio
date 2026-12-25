@@ -6,7 +6,7 @@
 //! Masking works on the parsed messages, so a secret is found however it was escaped. See
 //! [`MaskedCounts`] for what is masked.
 
-use std::{io::Write, path::Path};
+use std::{borrow::Cow, collections::BTreeMap, io::Write, path::Path};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -16,7 +16,7 @@ use crate::{
     db::{new_id, now_ms, Db, DbError, DbResult},
     environments::Environments,
     oauth::credential_key,
-    placeholders::placeholders_in,
+    placeholders::{placeholders_in, resolve_str},
     registry::{Registry, ServerDefinition},
     secrets::{reference_name, Redactor, SecretStore, MASK},
 };
@@ -27,6 +27,10 @@ const VERSION: u32 = 1;
 const CLIENT_INFO_META: &str = "io.modelcontextprotocol/clientInfo";
 const SERVER_INFO_META: &str = "io.modelcontextprotocol/serverInfo";
 const PROTOCOL_VERSION_META: &str = "io.modelcontextprotocol/protocolVersion";
+
+/// Stands for [`MASK`] while the running text around an already masked value is searched, so that
+/// the value is not counted twice.
+const MASKED: &str = "\u{e000}masked\u{e000}";
 
 /// A recorded session of a server, as offered for export.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -207,7 +211,7 @@ async fn document(
     let last_message_id = rows.last().map_or(0, |row| row.0);
     for (id, direction, ts, bytes, tokens, token_source, payload) in rows {
         // Keeping the text instead would leave the values under secret keys in it.
-        let mut payload: Value = serde_json::from_str(&payload).map_err(|e| {
+        let mut payload: Value = parse_masked(&payload).map_err(|e| {
             DbError::Invalid(format!(
                 "message {id} cannot be read, nothing exported: {e}"
             ))
@@ -255,6 +259,56 @@ async fn document(
         last_message_id,
         open,
     })
+}
+
+/// Parses JSON in which secrets may have been masked as text: the recorder replaces a numeric secret
+/// with a bare mask, which is not JSON until it is quoted.
+fn parse_masked(text: &str) -> serde_json::Result<Value> {
+    serde_json::from_str(text).or_else(|error| match quote_bare_masks(text) {
+        Cow::Owned(repaired) => serde_json::from_str(&repaired),
+        Cow::Borrowed(_) => Err(error),
+    })
+}
+
+/// Quotes every number that is masked in part or as a whole. Only looks between brackets, so that
+/// a quotation mark in the prose around a document does not count.
+fn quote_bare_masks(text: &str) -> Cow<'_, str> {
+    if !text.contains(MASK) {
+        return Cow::Borrowed(text);
+    }
+    let delimiter = |c: char| c.is_whitespace() || "{}[]:,\"".contains(c);
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut end, mut depth) = (0, 0, 0_usize);
+    let (mut in_string, mut escaped) = (false, false);
+    for (at, c) in text.char_indices() {
+        if in_string {
+            // A string of JSON ends on its line.
+            in_string = c != '\n' && (escaped || c != '"');
+            escaped = !escaped && c == '\\';
+            continue;
+        }
+        match c {
+            '{' | '[' => depth += 1,
+            '}' | ']' => depth = depth.saturating_sub(1),
+            '"' => in_string = depth > 0,
+            c if depth > 0 && at >= end && !delimiter(c) => {
+                end = text[at..].find(delimiter).map_or(text.len(), |n| at + n);
+                if text[at..end].contains(MASK) {
+                    out.push_str(&text[copied..at]);
+                    out.push('"');
+                    out.push_str(MASK);
+                    out.push('"');
+                    copied = end;
+                }
+            }
+            _ => {}
+        }
+    }
+    if copied == 0 {
+        return Cow::Borrowed(text);
+    }
+    out.push_str(&text[copied..]);
+    Cow::Owned(out)
 }
 
 /// What the messages of a session say about its two ends. A proxy recording does not store all of
@@ -306,6 +360,12 @@ async fn known_secrets(
             ))
         })
     };
+    let missing = |secret: &str| {
+        DbError::NotFound(match store.missing_hint(secret) {
+            Some(hint) => format!("secret \"{secret}\" is not set, nothing exported: {hint}"),
+            None => format!("secret \"{secret}\" is missing from the keyring, nothing exported"),
+        })
+    };
     let mut values = Vec::new();
     // A value written into a definition under a name like a secret is one too.
     let literal = |name: &str, value: &str, values: &mut Vec<String>| {
@@ -317,29 +377,53 @@ async fn known_secrets(
         }
     };
 
-    for (name, value) in input.env.iter().chain(&input.headers) {
-        match reference_name(value) {
-            Some(secret) => values.push(read(secret)?.ok_or_else(|| {
-                DbError::NotFound(match store.missing_hint(secret) {
-                    Some(hint) => {
-                        format!("secret \"{secret}\" is not set, nothing exported: {hint}")
-                    }
-                    None => {
-                        format!("secret \"{secret}\" is missing from the keyring, nothing exported")
-                    }
-                })
-            })?),
-            None => literal(name, value, &mut values),
-        }
-    }
     // Which environment a session was opened with is not recorded, so all of them count. A secret
     // that is not set in one of them has no value to mask.
+    let mut environments = Vec::new();
     for environment in Environments::new(db.clone()).list().await? {
-        for (name, value) in &environment.input.variables {
+        let mut variables = BTreeMap::new();
+        for (name, value) in environment.input.variables {
+            match reference_name(&value) {
+                Some(secret) => {
+                    if let Some(secret) = read(secret)? {
+                        values.push(secret.clone());
+                        variables.insert(name, secret);
+                    }
+                }
+                None => {
+                    literal(&name, &value, &mut values);
+                    variables.insert(name, value);
+                }
+            }
+        }
+        environments.push(variables);
+    }
+    for (name, value) in input.env.iter().chain(&input.headers) {
+        if placeholders_in(value).is_empty() {
             match reference_name(value) {
-                Some(secret) => values.extend(read(secret)?),
+                Some(secret) => values.push(read(secret)?.ok_or_else(|| missing(secret))?),
                 None => literal(name, value, &mut values),
             }
+            continue;
+        }
+        // As when connecting: the variables first, then the reference they make up.
+        let (mut found, mut unset) = (false, None);
+        for variables in &environments {
+            let Ok(resolved) = resolve_str(value, variables) else {
+                continue;
+            };
+            if let Some(secret) = reference_name(&resolved) {
+                match read(secret)? {
+                    Some(secret) => {
+                        values.push(secret);
+                        found = true;
+                    }
+                    None => unset = Some(secret.to_owned()),
+                }
+            }
+        }
+        if let Some(secret) = reference_name(value).filter(|_| !found) {
+            return Err(missing(unset.as_deref().unwrap_or(secret)));
         }
     }
     if input.oauth {
@@ -461,18 +545,19 @@ impl Masker {
                     *value = MASK.into();
                 }
             }
+            // Headers as `[name, value, …]`, also as one such pair per header.
             Value::Array(items) => {
-                // Headers as `[name, value, …]`, also as one such pair per header.
-                let paired = items.len() % 2 == 0;
                 let mut after_header = false;
-                for (index, item) in items.iter_mut().enumerate() {
-                    if paired && index % 2 == 1 && after_header && holds_something(item) {
+                for item in items {
+                    let header = item.as_str().is_some_and(is_header);
+                    if after_header && holds_something(item) {
                         self.counts.headers += 1;
                         *item = MASK.into();
-                        continue;
+                    } else {
+                        self.walk(item, in_schema);
                     }
-                    after_header = item.as_str().is_some_and(is_header);
-                    self.walk(item, in_schema);
+                    // Judged before masking: in a list of names, the next item is still a value.
+                    after_header = header;
                 }
             }
             Value::Object(map) => self.object(map, in_schema),
@@ -481,18 +566,10 @@ impl Masker {
     }
 
     fn object(&mut self, map: &mut Map<String, Value>, in_schema: bool) {
-        // `{"name": "Authorization", "value": "..."}`, or `values` with a list of them.
-        let names: Vec<String> = ["name", "key", "header"]
-            .iter()
-            .filter_map(|field| Some(map.get(*field)?.as_str()?.to_owned()))
-            .collect();
+        let names = header_names(map);
         let entries = std::mem::take(map);
         for (mut key, mut value) in entries {
-            let schema = in_schema
-                || matches!(
-                    key.as_str(),
-                    "inputSchema" | "outputSchema" | "requestedSchema"
-                );
+            let schema = in_schema || is_schema(&key);
             let paired = || {
                 matches!(key.as_str(), "value" | "values")
                     .then(|| names.iter().find_map(|name| kind_of(name, &value)))
@@ -504,10 +581,7 @@ impl Masker {
                     self.walk(&mut value, true);
                 }
                 Some(kind) => {
-                    match kind {
-                        Kind::Header => self.counts.headers += 1,
-                        Kind::Named => self.counts.named_values += 1,
-                    }
+                    self.count(kind);
                     value = MASK.into();
                 }
                 None => self.walk(&mut value, schema),
@@ -543,7 +617,7 @@ impl Masker {
         let redacted = self.known.redact(text);
         // JSON inside a string, such as the text of a tool result.
         if redacted.trim_start().starts_with(['{', '[']) {
-            if let Ok(mut inner) = serde_json::from_str::<Value>(&redacted) {
+            if let Ok(mut inner) = parse_masked(&redacted) {
                 let before = inner.clone();
                 self.walk(&mut inner, in_schema);
                 *text = if inner == before {
@@ -554,7 +628,8 @@ impl Masker {
                 return;
             }
         }
-        let (redacted, headers) = mask_header_lines(&redacted);
+        let shaped = self.embedded(&redacted, in_schema).unwrap_or(redacted);
+        let (redacted, headers) = mask_header_lines(&shaped);
         let (redacted, named) = mask_named_values(&redacted);
         let (redacted, bearer) = mask_bearer_tokens(&redacted);
         // Every other mask in the text stands for a known secret, masked now or when recorded.
@@ -563,8 +638,104 @@ impl Masker {
         self.counts.named_values += named;
         self.counts.bearer_tokens += bearer;
         self.counts.secrets += all.saturating_sub(headers + named + bearer);
-        *text = redacted;
+        *text = redacted.replace(MASKED, MASK);
     }
+
+    /// Masks the header shapes in the JSON documents that stand in running text, which the passes
+    /// over the text do not see: lists, `name` and `value` pairs, and header values that are not
+    /// text. What is masked is left as [`MASKED`]. `None` when there is nothing of this kind.
+    fn embedded(&mut self, text: &str, in_schema: bool) -> Option<String> {
+        let source = quote_bare_masks(text);
+        let mut out = String::new();
+        let (mut copied, mut end) = (0, 0);
+        for (at, _) in source.match_indices(['{', '[']) {
+            if at < end {
+                continue;
+            }
+            let mut documents = serde_json::Deserializer::from_str(&source[at..]).into_iter();
+            let Some(Ok(mut document)) = documents.next() else {
+                continue;
+            };
+            end = at + documents.byte_offset();
+            if self.shapes(&mut document, in_schema) {
+                out.push_str(&source[copied..at]);
+                out.push_str(&document.to_string().replace(MASK, MASKED));
+                copied = end;
+            }
+        }
+        (copied > 0).then(|| out + &source[copied..])
+    }
+
+    /// The part of [`Self::walk`] that needs the structure of a document. Returns whether anything
+    /// was masked.
+    fn shapes(&mut self, value: &mut Value, in_schema: bool) -> bool {
+        let mut changed = false;
+        match value {
+            Value::String(text) => {
+                if let Some(masked) = self.embedded(text, in_schema) {
+                    *text = masked.replace(MASKED, MASK);
+                    changed = true;
+                }
+            }
+            Value::Array(items) => {
+                let mut after_header = false;
+                for item in items {
+                    let header = item.as_str().is_some_and(is_header);
+                    if after_header && holds_something(item) && *item != MASK {
+                        self.counts.headers += 1;
+                        *item = MASK.into();
+                        changed = true;
+                    } else {
+                        changed |= self.shapes(item, in_schema);
+                    }
+                    after_header = header;
+                }
+            }
+            Value::Object(map) => {
+                let names = header_names(map);
+                for (key, value) in map {
+                    let schema = in_schema || is_schema(key);
+                    let paired = matches!(key.as_str(), "value" | "values")
+                        .then(|| names.iter().find_map(|name| kind_of(name, value)))
+                        .flatten();
+                    // A header in a text value is left to the passes over the text.
+                    let listed = (value.is_array() || value.is_object() && !in_schema)
+                        && is_header(key)
+                        && holds_something(value);
+                    let kind = paired.or(listed.then_some(Kind::Header));
+                    match kind {
+                        Some(kind) if *value != MASK => {
+                            self.count(kind);
+                            *value = MASK.into();
+                            changed = true;
+                        }
+                        _ => changed |= self.shapes(value, schema),
+                    }
+                }
+            }
+            Value::Number(_) | Value::Null | Value::Bool(_) => {}
+        }
+        changed
+    }
+
+    fn count(&mut self, kind: Kind) {
+        match kind {
+            Kind::Header => self.counts.headers += 1,
+            Kind::Named => self.counts.named_values += 1,
+        }
+    }
+}
+
+/// The names of `{"name": "Authorization", "value": "..."}`, or `values` with a list of them.
+fn header_names(map: &Map<String, Value>) -> Vec<String> {
+    ["name", "key", "header"]
+        .iter()
+        .filter_map(|field| Some(map.get(*field)?.as_str()?.to_owned()))
+        .collect()
+}
+
+fn is_schema(key: &str) -> bool {
+    matches!(key, "inputSchema" | "outputSchema" | "requestedSchema")
 }
 
 fn holds_something(value: &Value) -> bool {
@@ -674,7 +845,7 @@ fn mask_header_lines(text: &str) -> (String, u32) {
                 })
         }
         .unwrap_or_else(|| line_length(&text[from..]));
-        if length == 0 {
+        if length == 0 || &text[from..from + length] == MASKED {
             continue;
         }
         out.push_str(&text[copied..from]);
@@ -739,7 +910,7 @@ fn mask_named_values(text: &str) -> (String, u32) {
             }
             (length, MASK.to_owned())
         };
-        if length == 0 || &text[from..from + length] == MASK {
+        if length == 0 || [MASK, MASKED].contains(&&text[from..from + length]) {
             continue;
         }
         out.push_str(&text[copied..from]);
@@ -804,10 +975,13 @@ mod tests {
     use super::*;
     use crate::{
         environments::EnvironmentInput,
+        events::NullSink,
+        message_store::MessageWriter,
+        recording::{Direction, RecordedMessage},
         registry::{ServerInput, TransportKind},
         secrets::MemoryStore,
     };
-    use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     struct Fixture {
         db: Db,
@@ -1284,6 +1458,135 @@ mod tests {
             })
         );
         assert_eq!(masked.headers, 4);
+    }
+
+    #[tokio::test]
+    async fn headers_in_json_inside_running_text_are_masked() {
+        for (text, expected) in [
+            (
+                r#"Result: {"name": "Authorization", "value": "Basic LEAK"}"#,
+                r#"Result: {"name":"Authorization","value":"[M]"}"#,
+            ),
+            (
+                r#"Result: {"rawHeaders": ["Cookie", "sid=LEAK"]} done"#,
+                r#"Result: {"rawHeaders":["Cookie","[M]"]} done"#,
+            ),
+            (
+                r#"say "[x]: [["Authorization", "Basic LEAK"]]"#,
+                r#"say "[x]: [["Authorization","[M]"]]"#,
+            ),
+            (
+                "Result: {\n  \"Set-Cookie\": [\n    \"sid=LEAK\"\n  ]\n}",
+                r#"Result: {"Set-Cookie":"[M]"}"#,
+            ),
+            (
+                r#"a {"body": "b [\"Cookie\", \"sid=LEAK\"]"}"#,
+                r#"a {"body":"b [\"Cookie\",\"[M]\"]"}"#,
+            ),
+        ] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert_eq!(message["text"], expected.replace("[M]", MASK), "{text}");
+            assert_eq!(
+                masked,
+                MaskedCounts {
+                    headers: 1,
+                    ..MaskedCounts::default()
+                },
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_item_after_a_header_name_is_masked_in_a_list_of_any_length() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "odd": ["GET", "Authorization", "Basic LEAK"],
+                "names": ["Authorization", "Cookie", "sid=LEAK"],
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "odd": ["GET", "Authorization", MASK],
+                "names": ["Authorization", MASK, MASK],
+            })
+        );
+        assert_eq!(masked.headers, 3);
+    }
+
+    #[tokio::test]
+    async fn a_numeric_secret_masked_when_recorded_does_not_stop_the_export() {
+        let mut input = input();
+        input.env = BTreeMap::from([("PIN".into(), "keyring:number".into())]);
+        let f = fixture_with(input).await;
+        f.store.set("number", "90817263").unwrap();
+        let writer = MessageWriter::spawn(
+            f.db.clone(),
+            "sess".into(),
+            f.server_id.clone(),
+            Redactor::new(["90817263".to_owned()]),
+            Arc::new(NullSink),
+        );
+        writer.recorder().record(RecordedMessage {
+            direction: Direction::Out,
+            bytes: 0,
+            ts: 1500,
+            payload: json!({
+                "pin": 90817263,
+                "longer": [-1908172634.5, "\"90817263", 1],
+                "text": "Result: {\"pin\": 90817263, \"name\": \"Cookie\", \"value\": \"LEAK\"}",
+                "whole": "{\"pin\": 90817263}",
+            }),
+        });
+        writer.finish().await;
+
+        let (text, _) = f.export().await;
+        let file: Value = serde_json::from_str(&text).unwrap();
+        let message = &file["messages"][0]["message"];
+
+        assert_eq!(message["pin"], MASK);
+        assert_eq!(message["longer"], json!([MASK, format!("\"{MASK}"), 1]));
+        assert_eq!(message["whole"], format!("{{\"pin\": {MASK}}}"));
+        assert!(
+            !text.contains("90817263") && !text.contains("LEAK"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_secret_whose_name_holds_a_variable_is_masked_for_every_environment() {
+        let mut input = input();
+        input.env = BTreeMap::from([("API_KEY".into(), "keyring:{{stage}}-key".into())]);
+        let f = fixture_with(input).await;
+        f.store.set("prod-key", "value-of-prod").unwrap();
+        f.store.set("test-key", "value-of-test").unwrap();
+        for stage in ["prod", "test", "unset"] {
+            Environments::new(f.db.clone())
+                .create(EnvironmentInput {
+                    name: stage.into(),
+                    variables: BTreeMap::from([("stage".into(), stage.into())]),
+                })
+                .await
+                .unwrap();
+        }
+
+        let (message, masked) = f.mask(json!({"text": "value-of-prod value-of-test"})).await;
+
+        assert_eq!(message["text"], format!("{MASK} {MASK}"));
+        assert_eq!(masked.secrets, 2);
+
+        f.store.delete("prod-key").unwrap();
+        f.store.delete("test-key").unwrap();
+        let error = preview(&f.db, &f.store, "sess")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("-key\" is missing"), "{error}");
     }
 
     #[tokio::test]
