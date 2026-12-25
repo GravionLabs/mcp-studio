@@ -226,6 +226,8 @@ pub fn run() {
             commands::resources_list,
             commands::resource_templates_list,
             commands::prompts_list,
+            commands::baseline_save,
+            commands::baseline_compare,
             commands::resource_read,
             commands::prompt_get,
             commands::session_state,

@@ -1,0 +1,83 @@
+<div class="actions">
+  <button type="button" [disabled]="busy()" (click)="save()">Save baseline…</button>
+  <button type="button" [disabled]="busy()" (click)="compare()">Compare with baseline…</button>
+</div>
+
+@if (error(); as message) {
+  <p class="failed" role="alert">{{ message }}</p>
+}
+
+@if (view(); as v) {
+  @if (v.groups.length === 0) {
+    <p role="status">No changes: the server matches the baseline.</p>
+  }
+  @for (group of v.groups; track group.impact) {
+    <section [class]="group.impact" [attr.aria-label]="group.title">
+      <h3>
+        <span aria-hidden="true">{{ group.icon }}</span> {{ group.title }}
+      </h3>
+      @for (change of group.changes; track $index) {
+        <details open>
+          <summary>
+            {{ change.target }} — {{ change.message }}
+            @if (change.path) {
+              <span class="mono muted">{{ change.path }}</span>
+            }
+          </summary>
+          @if (change.rows.length > 0) {
+            <table class="diff">
+              <thead>
+                <tr>
+                  <th>Field</th>
+                  <th>Baseline</th>
+                  <th>Now</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of change.rows; track row.path) {
+                  <tr>
+                    <td class="mono">{{ row.path }}</td>
+                    <td class="text">{{ row.before }}</td>
+                    <td class="text">{{ row.after }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </details>
+      }
+    </section>
+  }
+
+  <section aria-label="Tokens">
+    <h3>Tokens of the tool definitions</h3>
+    <table class="tokens">
+      <thead>
+        <tr>
+          <th>Tool</th>
+          <th>Baseline</th>
+          <th>Now</th>
+          <th>Difference</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of v.tools; track $index) {
+          <tr>
+            <td class="mono">{{ row.name }}</td>
+            <td>{{ row.before }}</td>
+            <td>{{ row.after }}</td>
+            <td>{{ row.delta }}</td>
+          </tr>
+        }
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">{{ v.server.name }}</th>
+          <td>{{ v.server.before }}</td>
+          <td>{{ v.server.after }}</td>
+          <td>{{ v.server.delta }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </section>
+}

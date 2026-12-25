@@ -75,6 +75,9 @@ values breaks clients; for an output schema, accepting more does. A removed prop
 Schema keywords the rules do not understand (`$ref`, `$defs`, `oneOf`, `anyOf`, `pattern`, …) are
 unknown when they change.
 
+The **Baseline** tab of a connected server saves such a file and compares the server with one; it
+does not remember the path.
+
 ## Migrations
 
 | Migration                       | Adds                                          |

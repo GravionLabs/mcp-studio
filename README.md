@@ -95,6 +95,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
 - **Changed definitions**: MCP Studio remembers the tool definitions of each server. When a server
   later lists other ones, it shows **Definitions changed** with the differences per tool until you
   choose **Seen**.
+- **Baseline**: **Save baseline…** on the page of a connected server writes its tool, resource and
+  prompt definitions to a file you can commit. **Compare with baseline…** lists what differs as
+  breaking, unknown or compatible, with a diff per change and the difference in tokens.
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
   `required` fields, overlapping tools, oversized definitions, and results with structured content
   but no declared output schema, as seen in your call history (offline, no model needed).

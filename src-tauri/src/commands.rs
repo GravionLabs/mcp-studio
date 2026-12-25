@@ -1,4 +1,5 @@
 use mcp_studio_core::{
+    baseline::{Baseline, BaselineComparison},
     client_formats::{self, ClientSource},
     client_import::{self, ConfigSource, ImportCandidate, ImportSummary},
     client_requests::{self, ClientAnswer, ClientRequest, SamplingSuggestion},
@@ -1186,6 +1187,30 @@ pub async fn prompts_list(
     id: String,
 ) -> CommandResult<Vec<PromptInfo>> {
     Ok(explorer::list_prompts(&state.sessions.peer(&id)?).await?)
+}
+
+/// Writes the definitions of a connected server to a baseline file.
+#[tauri::command]
+pub async fn baseline_save(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    let baseline = Baseline::capture(&state.sessions.peer(&id)?).await?;
+    Ok(baseline.write(path.as_ref())?)
+}
+
+/// Compares a connected server with the baseline file at `path`. A refused file is reported before
+/// the server is asked for anything.
+#[tauri::command]
+pub async fn baseline_compare(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<BaselineComparison> {
+    let before = Baseline::read(path.as_ref())?;
+    let after = Baseline::capture(&state.sessions.peer(&id)?).await?;
+    Ok(BaselineComparison::new(before, after))
 }
 
 #[tauri::command]

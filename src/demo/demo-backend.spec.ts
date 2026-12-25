@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StatusEvent } from "../app/core/bindings";
 import { FileDialogService } from "../app/core/file-dialog.service";
 import { TauriIpcService } from "../app/core/tauri-ipc.service";
+import { BASELINE_DIALOG_TITLE, baselineView } from "../app/features/servers/baseline.model";
 import { demoProviders } from "./backend-providers";
 import { FLOW_ID, SESSION, WEATHER } from "./data";
 
@@ -204,7 +205,20 @@ describe("demo backend", () => {
     expect(globalThis.__demoFailures).toEqual(["history_delete_all", "toString"]);
   });
 
-  it("treats every file pick as cancelled", async () => {
+  it("saves and compares a baseline with a sample file", async () => {
+    const { ipc, files } = demo();
+    const path = await files.pickSavePath("weather.baseline.json");
+    expect(path).not.toBeNull();
+    expect(await files.pickOpenPath(["json"], BASELINE_DIALOG_TITLE)).toBe(path);
+    await ipc.baselineSave(WEATHER, path!);
+    const view = baselineView(await ipc.baselineCompare(WEATHER, path!));
+    expect(view.groups.map((g) => g.impact)).toEqual(["breaking", "compatible"]);
+    expect(view.groups.flatMap((g) => g.changes).every((c) => c.rows.length > 0)).toBe(true);
+    expect(baselineView(await ipc.baselineCompare("demo-files", path!)).groups).toEqual([]);
+    expect(globalThis.__demoFailures).toBeUndefined();
+  });
+
+  it("treats every other file pick as cancelled", async () => {
     const { files } = demo();
     expect(await files.pickOpenPath()).toBeNull();
     expect(await files.pickSavePath("flow.json")).toBeNull();

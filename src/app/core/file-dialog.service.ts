@@ -13,9 +13,10 @@ export class FileDialogService {
   }
 
   /** Asks for a file to open (JSON unless another extension is given); null when cancelled. */
-  async pickOpenPath(extensions: string[] = ["json"]): Promise<string | null> {
+  async pickOpenPath(extensions: string[] = ["json"], title?: string): Promise<string | null> {
     const { open } = await import("@tauri-apps/plugin-dialog");
     const selected = await open({
+      title,
       multiple: false,
       directory: false,
       filters: [{ name: extensions.join(", ").toUpperCase(), extensions }],
