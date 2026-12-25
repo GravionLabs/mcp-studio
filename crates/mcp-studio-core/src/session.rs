@@ -1279,19 +1279,28 @@ impl SessionManager {
         .await;
     }
 
+    /// The variables of an environment with their secrets, which are masked for the server from
+    /// now on. Fails when a secret is not in the keyring.
+    pub(crate) async fn variables(
+        &self,
+        server_id: &str,
+        environment_id: Option<&str>,
+    ) -> DbResult<BTreeMap<String, String>> {
+        let Some(id) = environment_id else {
+            return Ok(BTreeMap::new());
+        };
+        let env = self.environments.get(id).await?;
+        let (values, secrets) = resolve_values(self.secrets.as_ref(), &env.input.variables)?;
+        self.logger.add_secrets(server_id, secrets);
+        Ok(values)
+    }
+
     async fn call_tool_inner(&self, request: &ToolCallRequest) -> DbResult<ToolCallResult> {
         let request = request.clone();
         let session = self.connected_session(&request.server_id)?;
-        let variables = match request.environment_id.as_deref() {
-            Some(id) => {
-                let env = self.environments.get(id).await?;
-                let (values, secrets) =
-                    resolve_values(self.secrets.as_ref(), &env.input.variables)?;
-                self.logger.add_secrets(&request.server_id, secrets);
-                values
-            }
-            None => BTreeMap::new(),
-        };
+        let variables = self
+            .variables(&request.server_id, request.environment_id.as_deref())
+            .await?;
         let arguments = match resolve_json(&request.arguments.0, &variables)? {
             serde_json::Value::Null => None,
             serde_json::Value::Object(map) => Some(map),

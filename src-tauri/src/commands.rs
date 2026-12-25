@@ -1260,7 +1260,6 @@ fn call_runner<'a>(
 ) -> CallRunner<'a> {
     CallRunner {
         sessions: &state.sessions,
-        environments: &state.environments,
         server_id,
         environment_id,
         timeout: calls::CALL_TIMEOUT,

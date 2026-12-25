@@ -18,7 +18,6 @@ use super::{sort_keys, Baseline, Change, ChangeKind, ChangeSubject, Impact};
 use crate::{
     collections::{Collections, SavedRequest},
     db::{new_id, DbError, DbResult},
-    environments::Environments,
     explorer::ToolInfo,
     model::JsonValue,
     placeholders::{placeholders_in, resolve_json},
@@ -125,7 +124,6 @@ pub(super) struct Answer {
 /// Runs the calls of one baseline for a connected server.
 pub struct CallRunner<'a> {
     pub sessions: &'a SessionManager,
-    pub environments: &'a Environments,
     pub server_id: &'a str,
     pub environment_id: Option<&'a str>,
     pub timeout: Duration,
@@ -254,12 +252,17 @@ impl CallRunner<'_> {
         Ok((changes, not_run))
     }
 
-    /// A variable the environment lacks is a mistake of the setup, not a failing tool.
+    /// A variable the environment lacks, or a secret missing from the keyring, is a mistake of
+    /// the setup, not a failing tool.
     async fn check_variables(&self, calls: &[BaselineCall]) -> DbResult<()> {
-        let variables = match self.environment_id {
-            Some(id) => self.environments.get(id).await?.input.variables,
-            None => BTreeMap::new(),
-        };
+        // Without calls nothing needs the environment.
+        if calls.is_empty() {
+            return Ok(());
+        }
+        let variables = self
+            .sessions
+            .variables(self.server_id, self.environment_id)
+            .await?;
         for call in calls {
             resolve_json(&call.arguments.0, &variables)?;
         }

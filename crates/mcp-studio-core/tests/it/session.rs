@@ -235,7 +235,6 @@ async fn the_calls_of_a_baseline_are_saved_and_run_again() {
     h.manager.connect(&server.id, None).await.expect("connect");
     let mut runner = CallRunner {
         sessions: &h.manager,
-        environments: &h.environments,
         server_id: &server.id,
         environment_id: Some(&environment.id),
         timeout: Duration::from_secs(20),
@@ -267,12 +266,41 @@ async fn the_calls_of_a_baseline_are_saved_and_run_again() {
     assert!(error.contains("word"), "{error}");
     runner.environment_id = Some(&environment.id);
 
+    // The same for a secret that is not set on this machine, when saving and when comparing.
+    let complete = runner
+        .baseline(&collections, &[pick(&echo)], vec![])
+        .await
+        .unwrap();
+    let tools = h.manager.list_tools(&server.id).await.unwrap();
+    let confirmed = ConfirmedCalls {
+        revision: calls::plan(&complete, &tools).unwrap().revision,
+        indices: vec![0],
+    };
+    h.secrets.delete("tok").unwrap();
+    let missing = "secret \"tok\" is missing";
+    let error = runner
+        .baseline(&collections, &[pick(&echo)], vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(missing), "{error}");
+    let error = BaselineComparison::run(&runner, complete.clone(), Some(&confirmed))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(missing), "{error}");
+    // Without a call to run, the environment is not needed.
+    runner.baseline(&collections, &[], vec![]).await.unwrap();
+    BaselineComparison::run(&runner, complete, None)
+        .await
+        .unwrap();
+    h.secrets.set("tok", "sk-topsecret").unwrap();
+
     let failing = runner
         .baseline(&collections, &[pick(&broken)], vec![])
         .await
         .unwrap();
     assert!(failing.calls[0].failed);
-    let tools = h.manager.list_tools(&server.id).await.unwrap();
     let confirm = |baseline: &Baseline| ConfirmedCalls {
         revision: calls::plan(baseline, &tools).unwrap().revision,
         indices: vec![0],
