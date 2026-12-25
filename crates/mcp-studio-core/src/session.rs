@@ -918,29 +918,27 @@ impl SessionManager {
                         .map_err(|e| DbError::Connection(e.to_string()))
                 })
                 .collect::<DbResult<Vec<_>>>()?;
-            // A transaction must not be dropped half way when the session closes.
-            let definitions = self.definitions.clone();
-            let id = server_id.clone();
-            tokio::spawn(async move {
-                definitions
-                    .record(&id, &tool_definitions::normalize(tools))
-                    .await
-            })
-            .await
-            .map_err(|e| DbError::Connection(e.to_string()))?
+            // Detached: the session may close, and drop this read, while it is being stored.
+            let sink = self.sink.clone();
+            let event = ToolDefinitionsEvent {
+                server_id: server_id.clone(),
+            };
+            self.definitions
+                .record_detached(
+                    server_id.clone(),
+                    tool_definitions::normalize(tools),
+                    move || sink.tool_definitions(event),
+                )
+                .await
         }
         .await;
-        match stored {
-            Ok(true) => self.sink.tool_definitions(ToolDefinitionsEvent {
-                server_id: server_id.clone(),
-            }),
-            Ok(false) => {}
-            Err(error) => self.logger.log(
+        if let Err(error) = stored {
+            self.logger.log(
                 server_id,
                 LogSource::Studio,
                 "warning",
                 &format!("could not check the tool definitions: {error}"),
-            ),
+            );
         }
     }
 

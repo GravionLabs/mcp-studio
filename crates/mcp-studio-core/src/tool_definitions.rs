@@ -164,6 +164,11 @@ async fn store_read(
     Ok(())
 }
 
+/// Takes the write lock of the database at the start. A transaction that reads first and writes later
+/// fails with "database is locked", whatever the busy timeout, when another connection wrote in
+/// between.
+const WRITE: &str = "BEGIN IMMEDIATE";
+
 /// Stores the tool definitions. Clones share one lock, so writes never interleave.
 #[derive(Clone)]
 pub struct ToolDefinitions {
@@ -183,7 +188,7 @@ impl ToolDefinitions {
     /// different now.
     pub async fn record(&self, server_id: &str, latest: &Definitions) -> DbResult<bool> {
         let _writing = self.writing.lock().await;
-        let mut tx = self.db.pool().begin().await?;
+        let mut tx = self.db.pool().begin_with(WRITE).await?;
         let stored: Option<String> =
             sqlx::query_scalar("SELECT pending FROM tool_definition_reads WHERE server_id = ?")
                 .bind(server_id)
@@ -208,12 +213,32 @@ impl ToolDefinitions {
         Ok(before != pending)
     }
 
+    /// [`Self::record`] in a task of its own: dropping the returned future neither leaves the
+    /// transaction half way nor loses `on_change`, which runs after the commit if the pending changes
+    /// are different now.
+    pub async fn record_detached(
+        &self,
+        server_id: String,
+        latest: Definitions,
+        on_change: impl FnOnce() + Send + 'static,
+    ) -> DbResult<()> {
+        let store = self.clone();
+        tokio::spawn(async move {
+            if store.record(&server_id, &latest).await? {
+                on_change();
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|e| DbError::Connection(e.to_string()))?
+    }
+
     /// Marks the definitions of `shown` (see [`DefinitionChanges::shown`]) as seen. What the server
     /// said since they were shown stays pending.
     pub async fn mark_seen(&self, server_id: &str, shown: &str) -> DbResult<()> {
         let shown: Pending = from_json(shown)?;
         let _writing = self.writing.lock().await;
-        let mut tx = self.db.pool().begin().await?;
+        let mut tx = self.db.pool().begin_with(WRITE).await?;
         let (latest_text, pending): (String, String) =
             sqlx::query_as("SELECT latest, pending FROM tool_definition_reads WHERE server_id = ?")
                 .bind(server_id)
@@ -277,6 +302,11 @@ impl ToolDefinitions {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        sync::atomic::{AtomicBool, Ordering},
+        time::Duration,
+    };
+
     use serde_json::json;
 
     use super::*;
@@ -453,6 +483,53 @@ mod tests {
         let mut conn = store.db.pool().acquire().await.unwrap();
         let seen = seen_of(&mut conn, "s").await.unwrap();
         assert!(seen == first || seen == second, "{seen:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_writer_on_another_connection_does_not_fail_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("studio.sqlite")).await.unwrap();
+        add_server(&db, "s").await;
+        let store = ToolDefinitions::new(db.clone());
+        store.record("s", &tools(&[("a", "0")])).await.unwrap();
+
+        let done = Arc::new(AtomicBool::new(false));
+        let writer = tokio::spawn({
+            let (db, done) = (db.clone(), done.clone());
+            async move {
+                while !done.load(Ordering::Relaxed) {
+                    sqlx::query("UPDATE servers SET updated_at = updated_at + 1")
+                        .execute(db.pool())
+                        .await
+                        .unwrap();
+                }
+            }
+        });
+        for round in 1..=300 {
+            let read = tools(&[("a", &round.to_string())]);
+            store.record("s", &read).await.unwrap();
+            store.mark_seen("s", &shown(&store).await).await.unwrap();
+        }
+        done.store(true, Ordering::Relaxed);
+        writer.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_dropped_read_still_reports_its_change() {
+        let (_db, store) = setup().await;
+        store.record("s", &tools(&[("a", "1")])).await.unwrap();
+        let (report, reported) = tokio::sync::oneshot::channel();
+
+        let writing = store.writing.lock().await;
+        let read = store.record_detached("s".into(), tools(&[("a", "2")]), || {
+            report.send(()).unwrap();
+        });
+        // Polled once, then dropped, as when the session closes while the read is being stored.
+        assert!(tokio::time::timeout(Duration::ZERO, read).await.is_err());
+        drop(writing);
+
+        reported.await.unwrap();
+        assert_eq!(kinds(&store).await, [("a".into(), ToolChangeKind::Changed)]);
     }
 
     #[tokio::test]
