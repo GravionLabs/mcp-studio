@@ -9,6 +9,8 @@ license.workspace = true
 tokio-util = "0.7"
 http = "1"
 keyring = "4"
+# Without default features it resolves no `$ref` over the network or from a file.
+jsonschema = { version = "0.66", default-features = false }
 rmcp = { version = "3.12", features = ["client", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "auth"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

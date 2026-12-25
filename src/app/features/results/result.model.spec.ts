@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseContent, parseToolResult, prettyJson } from "./result.model";
+import { describeOutputCheck, parseContent, parseToolResult, prettyJson } from "./result.model";
 
 describe("parseContent", () => {
   it("detects JSON inside text content", () => {
@@ -79,6 +79,42 @@ describe("parseToolResult", () => {
   it("tolerates malformed results", () => {
     expect(parseToolResult(null)).toEqual({ blocks: [], structured: undefined, isError: false });
     expect(parseToolResult({ content: "nope" }).blocks).toEqual([]);
+  });
+});
+
+describe("describeOutputCheck", () => {
+  it("says nothing about a result that was not checked", () => {
+    expect(describeOutputCheck({ status: "notChecked" })).toBeNull();
+  });
+
+  it("says that a result is valid", () => {
+    expect(describeOutputCheck({ status: "valid" })).toEqual({
+      valid: true,
+      text: "Output schema: valid",
+      violations: [],
+    });
+  });
+
+  it("lists each violation with its path, naming the whole value", () => {
+    const described = describeOutputCheck({
+      status: "violations",
+      violations: [
+        { pointer: "/items/0", message: "wrong type" },
+        { pointer: "", message: "missing" },
+      ],
+    });
+    expect(described).toEqual({
+      valid: false,
+      text: "Output schema: 2 violations",
+      violations: [
+        { path: "/items/0", message: "wrong type" },
+        { path: "(whole value)", message: "missing" },
+      ],
+    });
+    expect(
+      describeOutputCheck({ status: "violations", violations: [{ pointer: "", message: "m" }] })
+        ?.text,
+    ).toBe("Output schema: 1 violation");
   });
 });
 

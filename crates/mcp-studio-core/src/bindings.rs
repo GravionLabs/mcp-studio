@@ -43,6 +43,7 @@ use crate::{
     metering::{ContextCost, SessionUsage, ToolCost},
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
+    output_check::{OutputCheck, OutputViolation},
     prices::{Cost, Price},
     proxy::ProxyInfo,
     registry::{ServerDefinition, ServerInput, TransportKind},
@@ -90,6 +91,8 @@ pub fn ipc_types() -> Types {
         .register::<ProgressEvent>()
         .register::<ToolCallRequest>()
         .register::<ToolCallResult>()
+        .register::<OutputCheck>()
+        .register::<OutputViolation>()
         .register::<CollectionNode>()
         .register::<SavedRequestInput>()
         .register::<SavedRequest>()

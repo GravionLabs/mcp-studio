@@ -77,7 +77,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   templates), and prompts of a connected server; lists refresh when the server announces changes.
 - **Test**: call tools with a form generated from the JSON Schema (or raw JSON in an editor), with
   validation, progress, and cancellation. Read resources and get prompts. Results are rendered by
-  content type (text, JSON, images, audio, resources, structured content).
+  content type (text, JSON, images, audio, resources, structured content). The result of a tool with
+  an `outputSchema` is checked against it: the result says "valid" or lists each violation.
 - **Inspect**: a live, filterable timeline of every JSON-RPC message with durations, sizes, estimated
   token counts for tool definitions, arguments, and results, a JSON
   detail view, and a structural diff between two messages.

@@ -498,6 +498,18 @@ export type MissingSecret = {
 	usedBy: string[],
 };
 
+/**  The outcome of checking a tool result against the `outputSchema` of the tool. */
+export type OutputCheck = 
+/**  The tool declares no schema, reported an error, or the call was cancelled. */
+{ status: "notChecked" } | { status: "valid" } | { status: "violations"; violations: OutputViolation[] };
+
+/**  One way the result breaks the schema, or why the schema cannot be used. */
+export type OutputViolation = {
+	/**  JSON pointer into `structuredContent`; empty for the whole value. */
+	pointer: string,
+	message: string,
+};
+
 /**  Price of one model, in `currency` per million tokens. */
 export type Price = {
 	model: string,
@@ -948,6 +960,8 @@ export type ToolCallResult = {
 	isError: boolean,
 	cancelled: boolean,
 	durationMs: number,
+	/**  `structuredContent` checked against the `outputSchema` of the tool. */
+	outputCheck: OutputCheck,
 };
 
 export type ToolCost = {

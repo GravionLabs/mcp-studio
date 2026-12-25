@@ -126,7 +126,7 @@
           @if (showRaw()) {
             <app-json-view [value]="r.result" />
           } @else {
-            <app-result-view [result]="parsed" />
+            <app-result-view [result]="parsed" [outputCheck]="r.outputCheck" />
           }
         }
       </div>
