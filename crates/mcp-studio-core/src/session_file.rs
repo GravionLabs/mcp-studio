@@ -951,6 +951,11 @@ fn quoted_length(
     None
 }
 
+/// Whether a quote that `next` follows ends the text around a header.
+fn ends_quoted(next: Option<char>) -> bool {
+    next.is_none_or(|c| c.is_whitespace() || "}],)\\".contains(c))
+}
+
 /// The list or object `text` starts with, and its length. `None` when it is cut off or escaped, so
 /// that its end is not known.
 fn nested_value(text: &str) -> Option<(Value, usize)> {
@@ -963,12 +968,84 @@ fn line_length(text: &str) -> usize {
     text.find(['\r', '\n']).unwrap_or(text.len())
 }
 
+/// How many characters after a backslash belong to its escape when they are letters or digits, so
+/// that they are not taken for the start of a word: `n` in `\nCookie`, `u000a` in `\u000aCookie`.
+fn escape_length(after: &str) -> usize {
+    match after.as_bytes() {
+        [b'n' | b'r' | b't' | b'b' | b'f', ..] => 1,
+        [b'u', hex @ ..] if hex.len() >= 4 && hex[..4].iter().all(u8::is_ascii_hexdigit) => 5,
+        _ => 0,
+    }
+}
+
+/// Whether a word can start at the end of `head`: after a letter or a digit only when that belongs
+/// to an escape.
+fn at_word_start(head: &str) -> bool {
+    let before = head.trim_end_matches(|c: char| c.is_ascii_alphanumeric());
+    let word = &head[before.len()..];
+    word.is_empty() || before.ends_with('\\') && escape_length(word) == word.len()
+}
+
+/// Whether the last quote in `text[from..]` that is escaped with `depth` backslashes opens a string
+/// which goes on to the end of `text`. `None` when there is no quote that tells.
+fn string_is_open(text: &str, from: usize, depth: usize) -> Option<bool> {
+    for (at, c) in text[from..].char_indices().rev() {
+        if c == '\r' || c == '\n' {
+            return Some(false);
+        }
+        if c != '"' {
+            continue;
+        }
+        let head = &text[..from + at];
+        let before = head.trim_end_matches('\\');
+        let backslashes = head.len() - before.len();
+        if backslashes < depth {
+            return Some(false);
+        }
+        if backslashes % (2 * depth + 2) == depth {
+            return Some(
+                before
+                    .chars()
+                    .next_back()
+                    .is_none_or(|c| c.is_whitespace() || ":,[{(=\"".contains(c)),
+            );
+        }
+    }
+    None
+}
+
+/// Where the first line break that is escaped with `depth` backslashes stands after `from`, on the
+/// same line of the text itself.
+fn escaped_line_length(text: &str, from: usize, depth: usize) -> Option<usize> {
+    let mut backslashes = 0;
+    for (at, c) in text[from..].char_indices() {
+        if c == '\r' || c == '\n' {
+            break;
+        }
+        if backslashes % (2 * depth) == depth {
+            let rest = &text.as_bytes()[from + at..];
+            let unit = rest.get(..5).unwrap_or_default();
+            if matches!(c, 'n' | 'r')
+                || unit.eq_ignore_ascii_case(b"u000a")
+                || unit.eq_ignore_ascii_case(b"u000d")
+            {
+                return Some(at - depth);
+            }
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    None
+}
+
 /// Masks what follows `Authorization:`, `Cookie:` or an API key header in running text. Where it
 /// is not clear that the value ends earlier, the rest of the line is masked, and the rest of the text
 /// for a list or an object.
 fn mask_header_lines(text: &str) -> (String, u32) {
     let mut out = String::with_capacity(text.len());
     let (mut copied, mut count) = (0, 0);
+    // Up to where the text was searched for the string around a header, and the depth of the one
+    // that is open there.
+    let (mut searched, mut open) = (0, None);
     for (colon, _) in text.match_indices(':') {
         if colon < copied {
             continue;
@@ -980,6 +1057,15 @@ fn mask_header_lines(text: &str) -> (String, u32) {
             .map_or(0, |at| {
                 at + before[at..].chars().next().map_or(1, char::len_utf8)
             });
+        // In JSON that is escaped here, the header can follow an escaped line break or tab.
+        let unescaped = before[..start].trim_end_matches('\\');
+        let backslashes = start - unescaped.len();
+        let escape = if backslashes > 0 {
+            escape_length(&before[start..])
+        } else {
+            0
+        };
+        let start = start + escape;
         // `"Authorization": "…"` is a field of a document; its value ends with its own quote.
         let field = head[before.len()..].contains(['"', '\'']);
         let name = &before[start..];
@@ -1009,6 +1095,19 @@ fn mask_header_lines(text: &str) -> (String, u32) {
         let length = if let Some(own) = own {
             from += own.0 + 1;
             quoted_length(text, from, own, |_| true)
+        } else if escape > 0 && !field {
+            // The string around the header is escaped once less than what stands in it.
+            let depth = backslashes - 1;
+            let inside = string_is_open(&text[..start], searched, depth)
+                .unwrap_or_else(|| open == Some(depth));
+            (searched, open) = (start, inside.then_some(depth));
+            inside
+                .then(|| {
+                    let string = quoted_length(text, from, (depth, '"'), ends_quoted);
+                    let line = escaped_line_length(text, from, backslashes);
+                    string.into_iter().chain(line).min()
+                })
+                .flatten()
         } else {
             // A quote around the whole header, as in `-H "Cookie: …"`, ends the value.
             let outer = before[..start].chars().next_back();
@@ -1017,9 +1116,7 @@ fn mask_header_lines(text: &str) -> (String, u32) {
                 .and_then(|quote| {
                     let escapes = &before[..start - 1];
                     let depth = escapes.len() - escapes.trim_end_matches('\\').len();
-                    quoted_length(text, from, (depth, quote), |next| {
-                        next.is_none_or(|c| c.is_whitespace() || "}],)\\".contains(c))
-                    })
+                    quoted_length(text, from, (depth, quote), ends_quoted)
                 })
         }
         .unwrap_or_else(|| line_length(&text[from..]));
@@ -1116,7 +1213,7 @@ fn mask_bearer_tokens(text: &str) -> (String, u32) {
     let mut out = String::with_capacity(text.len());
     let (mut copied, mut count) = (0, 0);
     for (at, _) in lower.match_indices(SCHEME) {
-        if at < copied || lower[..at].ends_with(|c: char| c.is_ascii_alphanumeric()) {
+        if at < copied || !at_word_start(&lower[..at]) {
             continue;
         }
         let rest = &text[at + SCHEME.len()..];
@@ -1813,6 +1910,107 @@ mod tests {
             })
         );
         assert_eq!((masked.secrets, masked.headers), (2, 1));
+    }
+
+    #[tokio::test]
+    async fn headers_and_bearer_tokens_after_an_escape_are_masked_in_running_text() {
+        let raw = "GET /\r\nAuthorization: Basic LEAK\r\nCookie: a=\"LEAK\"; b=LEAK\r\nAccept: */*";
+        let once = json!({ "raw": raw, "status": 200 }).to_string();
+        let twice = json!({ "body": once }).to_string();
+        let thrice = json!({ "log": twice }).to_string();
+        let masked_raw = raw
+            .replace("Basic LEAK", MASK)
+            .replace("a=\"LEAK\"; b=LEAK", MASK);
+        let masked_once = json!({ "raw": masked_raw, "status": 200 }).to_string();
+        let masked_twice = json!({ "body": masked_once }).to_string();
+        let masked_thrice = json!({ "log": masked_twice }).to_string();
+        for (text, expected, headers, bearer_tokens) in [
+            (once.clone(), masked_once.clone(), 2, 0),
+            (twice, masked_twice, 2, 0),
+            (thrice, masked_thrice, 2, 0),
+            // Two documents on one line, the second one cut off.
+            (
+                format!(r#"{once} {{"raw":"x\nCookie: LEAK\ny"#),
+                format!(r#"{masked_once} {{"raw":"x\nCookie: [M]\ny"#),
+                3,
+                0,
+            ),
+            (
+                r#"{"raw":"a\nCookie: LEAK"}"#.into(),
+                r#"{"raw":"a\nCookie: [M]"}"#.into(),
+                1,
+                0,
+            ),
+            (
+                r#"{"raw":"\tCookie: LEAK"}"#.into(),
+                r#"{"raw":"\tCookie: [M]"}"#.into(),
+                1,
+                0,
+            ),
+            (
+                r#"{"raw":"a\u000D\u000aCookie: LEAK\u000d\u000Ab"}"#.into(),
+                r#"{"raw":"a\u000D\u000aCookie: [M]\u000d\u000Ab"}"#.into(),
+                1,
+                0,
+            ),
+            // Not in a string that is known to end: the rest of the line.
+            (
+                r"a\nCookie: LEAK\nLEAK".into(),
+                r"a\nCookie: [M]".into(),
+                1,
+                0,
+            ),
+            // Without a value.
+            (
+                r#"{"raw":"a\nCookie:\r\nb"}"#.into(),
+                r#"{"raw":"a\nCookie:\r\nb"}"#.into(),
+                0,
+                0,
+            ),
+            (
+                r#"{"raw":"use\nBearer LEAK"}"#.into(),
+                r#"{"raw":"use\nBearer [M]"}"#.into(),
+                0,
+                1,
+            ),
+            (
+                r#"{"raw":"use\r\nBearer LEAK\r\n\tbearer LEAK"}"#.into(),
+                r#"{"raw":"use\r\nBearer [M]\r\n\tbearer [M]"}"#.into(),
+                0,
+                2,
+            ),
+            (
+                r#"{"raw":"{\"x\":\"a\\nBearer LEAK\\u000aBearer LEAK\"}"}"#.into(),
+                r#"{"raw":"{\"x\":\"a\\nBearer [M]\\u000aBearer [M]\"}"}"#.into(),
+                0,
+                2,
+            ),
+            // Not a word of its own.
+            (
+                r#"{"raw":"a\nforbearer of"}"#.into(),
+                r#"{"raw":"a\nforbearer of"}"#.into(),
+                0,
+                0,
+            ),
+        ] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"t": format!("Request: {text}")})).await;
+
+            assert_eq!(
+                message["t"],
+                format!("Request: {}", expected.replace("[M]", MASK)),
+                "{text}"
+            );
+            assert_eq!(
+                masked,
+                MaskedCounts {
+                    headers,
+                    bearer_tokens,
+                    ..MaskedCounts::default()
+                },
+                "{text}"
+            );
+        }
     }
 
     #[test]
