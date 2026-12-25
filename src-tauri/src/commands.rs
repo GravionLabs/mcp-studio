@@ -832,10 +832,15 @@ pub async fn variants_run(
 }
 
 /// Checks tool definitions for vague descriptions, missing `required` fields, overlapping tools and
-/// oversized definitions. Pure computation on the given tools; nothing is sent anywhere.
+/// oversized definitions, and the recorded history of the server for results without a declared
+/// output schema. Nothing is sent anywhere.
 #[tauri::command]
-pub fn tools_lint(tools: Vec<ToolInfo>) -> LintReport {
-    lint::lint_tools(&tools)
+pub async fn tools_lint(
+    state: State<'_, AppState>,
+    server_id: String,
+    tools: Vec<ToolInfo>,
+) -> CommandResult<LintReport> {
+    Ok(lint::lint_server(state.sessions.history(), &server_id, &tools).await?)
 }
 
 #[tauri::command]

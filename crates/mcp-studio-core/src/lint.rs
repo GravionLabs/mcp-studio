@@ -3,7 +3,7 @@
 //! Models choose tools by reading their names, descriptions, and parameters, so a vague or bloated
 //! definition costs accuracy and context. These checks are heuristics: they point at definitions
 //! worth a second look and never claim that something is wrong for certain. They run offline and
-//! need no model.
+//! need no model. [`lint_server`] also looks at the recorded calls of a server.
 
 use std::collections::BTreeSet;
 
@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
-use crate::{explorer::ToolInfo, tokens::estimate_value};
+use crate::{db::DbResult, explorer::ToolInfo, history::History, tokens::estimate_value};
 
 /// A description with fewer words than this says too little to choose by.
 pub const MIN_DESCRIPTION_WORDS: usize = 4;
@@ -35,6 +35,7 @@ pub enum LintRule {
     OverlappingTools,
     OversizedDefinition,
     OversizedServer,
+    UndeclaredOutput,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
@@ -343,7 +344,44 @@ fn check_overlap(tools: &[ToolInfo], out: &mut Vec<LintFinding>) {
     }
 }
 
-/// Checks the tools of one server.
+/// The server first, then tool by tool, the most severe finding of a tool first.
+fn sort(findings: &mut [LintFinding]) {
+    findings.sort_by(|a, b| {
+        a.tool
+            .cmp(&b.tool)
+            .then(b.severity.cmp(&a.severity))
+            .then(a.rule.cmp(&b.rule))
+            .then(a.related.cmp(&b.related))
+    });
+}
+
+/// [`lint_tools`], plus what the history of the server shows about its tools: one that returned
+/// `structuredContent` but declares no `outputSchema`.
+pub async fn lint_server(
+    history: &History,
+    server_id: &str,
+    tools: &[ToolInfo],
+) -> DbResult<LintReport> {
+    let structured = history.tools_with_structured_content(server_id).await?;
+    let mut report = lint_tools(tools);
+    report.findings.extend(
+        tools
+            .iter()
+            .filter(|t| t.output_schema.is_none() && structured.contains(&t.name))
+            .map(|t| {
+                finding(
+                    Some(&t.name),
+                    LintRule::UndeclaredOutput,
+                    Severity::Info,
+                    "returns structuredContent but declares no outputSchema; a declared schema lets clients validate the result and know its fields before the first call",
+                )
+            }),
+    );
+    sort(&mut report.findings);
+    Ok(report)
+}
+
+/// Checks the definitions of the tools of one server.
 pub fn lint_tools(tools: &[ToolInfo]) -> LintReport {
     let mut findings = Vec::new();
     let mut total = 0u32;
@@ -375,14 +413,7 @@ pub fn lint_tools(tools: &[ToolInfo]) -> LintReport {
             ),
         ));
     }
-    // The server first, then tool by tool, the most severe finding of a tool first.
-    findings.sort_by(|a, b| {
-        a.tool
-            .cmp(&b.tool)
-            .then(b.severity.cmp(&a.severity))
-            .then(a.rule.cmp(&b.rule))
-            .then(a.related.cmp(&b.related))
-    });
+    sort(&mut findings);
     LintReport {
         findings,
         tools_checked: u32::try_from(tools.len()).unwrap_or(u32::MAX),
@@ -393,7 +424,7 @@ pub fn lint_tools(tools: &[ToolInfo]) -> LintReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::JsonValue;
+    use crate::{db::Db, history::NewEntry, model::JsonValue};
 
     fn tool(name: &str, description: Option<&str>, schema: Value) -> ToolInfo {
         ToolInfo {
@@ -665,6 +696,138 @@ mod tests {
             .collect();
         assert!(a.windows(2).all(|w| w[0] >= w[1]), "{a:?}");
         assert_eq!(order.last().unwrap().0, Some("z"));
+    }
+
+    async fn history(servers: &[&str]) -> History {
+        let db = Db::open_in_memory().await.unwrap();
+        for id in servers {
+            sqlx::query("INSERT INTO servers (id, name, transport, command, created_at, updated_at) VALUES (?, ?, 'stdio', 'x', 0, 0)")
+                .bind(id).bind(id).execute(db.pool()).await.unwrap();
+        }
+        History::new(db)
+    }
+
+    /// A successful `tools/call` with a structured result.
+    fn call(server: &str, target: &str) -> NewEntry {
+        NewEntry {
+            server_id: server.into(),
+            method: "tools/call".into(),
+            target: target.into(),
+            arguments: json!({}),
+            is_error: false,
+            cancelled: false,
+            duration_ms: Some(1),
+            result: Some(json!({ "content": [], "structuredContent": { "n": 1 } })),
+            error: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn reports_structured_content_without_an_output_schema() {
+        let history = history(&["s1"]).await;
+        // Called twice, reported once.
+        for target in ["list_issues", "list_issues", "declared", "gone"] {
+            history.record(call("s1", target)).await.unwrap();
+        }
+        let mut declared = good_tool("declared");
+        declared.description =
+            Some("Creates a pull request from a branch with a title and a description".into());
+        declared.output_schema = Some(JsonValue(json!({ "type": "object" })));
+        let tools = [good_tool("list_issues"), declared];
+
+        let report = lint_server(&history, "s1", &tools).await.unwrap();
+
+        assert_eq!(
+            rules(&report),
+            [(Some("list_issues"), LintRule::UndeclaredOutput)]
+        );
+        assert_eq!(report.findings[0].severity, Severity::Info);
+        assert!(report.findings[0].message.contains("outputSchema"));
+        assert!(report.findings[0].message.contains("clients validate"));
+        assert_eq!(report.tools_checked, 2);
+        // Without a history the finding does not exist.
+        assert_eq!(lint_tools(&tools).findings, vec![]);
+    }
+
+    #[tokio::test]
+    async fn only_successful_tool_calls_of_the_server_count() {
+        let history = history(&["s1", "s2"]).await;
+        let failed = NewEntry {
+            is_error: true,
+            ..call("s1", "failed")
+        };
+        let cancelled = NewEntry {
+            cancelled: true,
+            ..call("s1", "cancelled")
+        };
+        let prompt = NewEntry {
+            method: "prompts/get".into(),
+            ..call("s1", "prompt")
+        };
+        let text_only = NewEntry {
+            result: Some(json!({ "content": [{ "type": "text", "text": "structuredContent" }] })),
+            ..call("s1", "text_only")
+        };
+        let null = NewEntry {
+            result: Some(json!({ "structuredContent": null })),
+            ..call("s1", "null")
+        };
+        let no_result = NewEntry {
+            result: None,
+            ..call("s1", "no_result")
+        };
+        let other_server = call("s2", "other_server");
+        let entries = [
+            failed,
+            cancelled,
+            prompt,
+            text_only,
+            null,
+            no_result,
+            other_server,
+        ];
+        let tools: Vec<ToolInfo> = entries.iter().map(|e| good_tool(&e.target)).collect();
+        for entry in entries {
+            history.record(entry).await.unwrap();
+        }
+
+        let report = lint_server(&history, "s1", &tools).await.unwrap();
+
+        assert!(report
+            .findings
+            .iter()
+            .all(|f| f.rule != LintRule::UndeclaredOutput));
+    }
+
+    #[tokio::test]
+    async fn a_server_without_history_has_only_the_findings_of_its_definitions() {
+        let history = history(&["s1"]).await;
+        let tools = [tool("a", None, good_schema())];
+        assert_eq!(
+            lint_server(&history, "s1", &tools).await.unwrap(),
+            lint_tools(&tools)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_history_finding_is_ordered_with_the_others() {
+        let history = history(&["s1"]).await;
+        history.record(call("s1", "a")).await.unwrap();
+        let tools = [
+            tool("z", None, good_schema()),
+            tool("a", None, good_schema()),
+        ];
+
+        let report = lint_server(&history, "s1", &tools).await.unwrap();
+
+        assert_eq!(
+            rules(&report),
+            [
+                (Some("a"), LintRule::MissingDescription),
+                (Some("a"), LintRule::UndeclaredOutput),
+                (Some("z"), LintRule::MissingDescription),
+            ]
+        );
     }
 
     #[test]

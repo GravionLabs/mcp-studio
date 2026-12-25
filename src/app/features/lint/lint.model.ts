@@ -41,6 +41,7 @@ const RULE_TITLES: Record<LintRule, string> = {
   overlappingTools: "Overlapping tools",
   oversizedDefinition: "Oversized definition",
   oversizedServer: "Oversized server",
+  undeclaredOutput: "Undeclared output",
 };
 
 export const ruleTitle = (rule: LintRule): string => RULE_TITLES[rule];

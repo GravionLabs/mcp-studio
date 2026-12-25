@@ -12,7 +12,10 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ExplorerStore } from "../explorer/explorer.store";
 import { groupByTool, ruleTitle, summarize } from "./lint.model";
 
-/** How good the tool definitions of a connected server are for a model that has to choose among them. */
+/**
+ * How good the tool definitions of a connected server are for a model that has to choose among them,
+ * and which results its history shows to lack a declared schema.
+ */
 @Component({
   selector: "app-tool-lint",
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,11 +41,15 @@ export class ToolLint {
   protected ruleTitle = ruleTitle;
 
   constructor() {
-    effect(() => {
-      const tools = this.explorer.snapshot(this.serverId()).tools;
-      this.ipc.toolsLint(tools).then(
-        (report) => this.report.set(report),
-        () => this.report.set(null),
+    effect((onCleanup) => {
+      const serverId = this.serverId();
+      const tools = this.explorer.snapshot(serverId).tools;
+      // The answer of an earlier run may arrive after the one of a later run.
+      let stale = false;
+      onCleanup(() => (stale = true));
+      this.ipc.toolsLint(serverId, tools).then(
+        (report) => !stale && this.report.set(report),
+        () => !stale && this.report.set(null),
       );
     });
   }
