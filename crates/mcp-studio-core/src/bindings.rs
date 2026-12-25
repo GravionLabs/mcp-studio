@@ -7,6 +7,9 @@ use specta::Types;
 use specta_typescript::Typescript;
 
 use crate::{
+    baseline::{
+        Baseline, BaselineServer, Change, ChangeKind, ChangeSubject, Comparison, Impact, ToolTokens,
+    },
     client_formats::{ClientFormat, ClientSource},
     client_import::{ConfigSource, ImportCandidate, ImportSummary},
     client_requests::{
@@ -179,6 +182,14 @@ pub fn ipc_types() -> Types {
         .register::<TestCaseInput>()
         .register::<TestSuite>()
         .register::<TestSuiteInput>()
+        .register::<BaselineServer>()
+        .register::<Baseline>()
+        .register::<ChangeKind>()
+        .register::<ChangeSubject>()
+        .register::<Impact>()
+        .register::<Change>()
+        .register::<ToolTokens>()
+        .register::<Comparison>()
 }
 
 /// Renders the TypeScript bindings file.
