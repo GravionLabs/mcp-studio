@@ -124,6 +124,12 @@ are wrapped by hand in `TauriIpcService`, one method per command.
   2026-07-28 sends only `server/discover`, each once and without a fallback, and the error names the
   version. A server that answers `initialize` with another version still connects; the explorer
   shows both.
+- **Input requests** (`session/input_rounds.rs`): a 2026-07-28 server may answer `tools/call`,
+  `prompts/get` or `resources/read` with an input request. Each request goes to the handler that
+  answers the same request of an older server (dialog, roots), one after the other, then the call is
+  sent again with the answers, at most 10 times. A declined or cancelled dialog, a cancelled tool call
+  and the end of the session end the call. Every round is a recorded request and response; the history
+  has one entry for the call.
 - **OAuth** (`oauth.rs`): browser sign-in through `rmcp`'s `AuthorizationManager` (discovery, dynamic client
   registration, PKCE) with a loopback redirect listener; credentials are one keyring entry per server
   (`oauth/<server id>`) and refresh automatically.
@@ -141,7 +147,9 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
   integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
   `sample`, `elicit` and `roots` tools return an `InputRequiredResult` to a 2026-07-28 client and send
-  a server request to an older one; `--legacy` makes it refuse `server/discover`; `--suspicious` adds
+  a server request to an older one (`insist`, the prompt `interview` and the resources `test://wait`,
+  `test://url` and `test://insist` exercise the input requests above); `--legacy` makes it refuse
+  `server/discover`; `--suspicious` adds
   tools whose definitions the security rules of the lint report, one per pattern. Over stdio,
   `--tools <file>` lets a test change the listed tools.
 
