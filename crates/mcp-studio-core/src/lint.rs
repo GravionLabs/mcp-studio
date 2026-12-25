@@ -3,7 +3,8 @@
 //! Models choose tools by reading their names, descriptions, and parameters, so a vague or bloated
 //! definition costs accuracy and context. These checks are heuristics: they point at definitions
 //! worth a second look and never claim that something is wrong for certain. They run offline and
-//! need no model. [`lint_server`] also looks at the recorded calls of a server.
+//! need no model. [`lint_server`] also looks at the recorded calls of a server and at the stored tool
+//! definitions of the other servers.
 //!
 //! Four of the rules are about security ([`LintRule::is_security`]): text that reads like an order to
 //! the model, text a person cannot see, and a tool that writes or deletes by its name while its hints
@@ -15,7 +16,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use specta::Type;
 
-use crate::{db::DbResult, explorer::ToolInfo, history::History, tokens::estimate_value};
+use crate::{
+    db::DbResult, explorer::ToolInfo, history::History, tokens::estimate_value,
+    tool_definitions::ToolDefinitions,
+};
 
 mod hints;
 mod security;
@@ -47,6 +51,7 @@ pub enum LintRule {
     ContradictoryHint,
     MissingHint,
     UndeclaredOutput,
+    NameCollision,
 }
 
 impl LintRule {
@@ -368,6 +373,53 @@ fn check_overlap(tools: &[ToolInfo], out: &mut Vec<LintFinding>) {
     }
 }
 
+/// A name without what two of them may differ in and still be taken for each other: case, `-`, `_`.
+fn collision_key(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '-' | '_'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// One finding per tool whose name another server offers too. `others` holds the name of each other
+/// server and the names of its tools.
+fn check_collisions(
+    tools: &[ToolInfo],
+    others: &[(String, Vec<String>)],
+    out: &mut Vec<LintFinding>,
+) {
+    let names: BTreeSet<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+    for name in names {
+        let key = collision_key(name);
+        let servers: Vec<String> = others
+            .iter()
+            .filter_map(|(server, offered)| {
+                let same: Vec<&str> = offered
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|other| collision_key(other) == key)
+                    .collect();
+                match same[..] {
+                    [] => None,
+                    [only] if only == name => Some(server.clone()),
+                    _ => Some(format!("{server} (as {})", same.join(", "))),
+                }
+            })
+            .collect();
+        if !servers.is_empty() {
+            out.push(finding(
+                Some(name),
+                LintRule::NameCollision,
+                Severity::Warning,
+                format!(
+                    "a tool of this name is also offered by: {}; a client that has both may call the wrong one",
+                    servers.join(", ")
+                ),
+            ));
+        }
+    }
+}
+
 /// The server first, then tool by tool, the most severe finding of a tool first.
 fn sort(findings: &mut [LintFinding]) {
     findings.sort_by(|a, b| {
@@ -379,15 +431,19 @@ fn sort(findings: &mut [LintFinding]) {
     });
 }
 
-/// [`lint_tools`], plus what the history of the server shows about its tools: one that returned
-/// `structuredContent` but declares no `outputSchema`.
+/// [`lint_tools`], plus what is known beyond the definitions: a tool that the history of the server
+/// shows to have returned `structuredContent` but that declares no `outputSchema`, and a tool whose
+/// name another server offers too, by its stored definitions.
 pub async fn lint_server(
     history: &History,
+    definitions: &ToolDefinitions,
     server_id: &str,
     tools: &[ToolInfo],
 ) -> DbResult<LintReport> {
     let structured = history.tools_with_structured_content(server_id).await?;
+    let others = definitions.offered_by_others(server_id).await?;
     let mut report = lint_tools(tools);
+    check_collisions(tools, &others, &mut report.findings);
     report.findings.extend(
         tools
             .iter()
@@ -450,7 +506,13 @@ pub fn lint_tools(tools: &[ToolInfo]) -> LintReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{db::Db, history::NewEntry, model::JsonValue};
+    use crate::{
+        db::Db,
+        docs_gen::{render_docs, DocsInput},
+        history::NewEntry,
+        model::JsonValue,
+        tool_definitions,
+    };
 
     fn tool(name: &str, description: Option<&str>, schema: Value) -> ToolInfo {
         ToolInfo {
@@ -724,13 +786,17 @@ mod tests {
         assert_eq!(order.last().unwrap().0, Some("z"));
     }
 
-    async fn history(servers: &[&str]) -> History {
+    async fn add_server(db: &Db, id: &str) {
+        sqlx::query("INSERT INTO servers (id, name, transport, command, created_at, updated_at) VALUES (?, ?, 'stdio', 'x', 0, 0)")
+            .bind(id).bind(id).execute(db.pool()).await.unwrap();
+    }
+
+    async fn history(servers: &[&str]) -> (History, ToolDefinitions) {
         let db = Db::open_in_memory().await.unwrap();
         for id in servers {
-            sqlx::query("INSERT INTO servers (id, name, transport, command, created_at, updated_at) VALUES (?, ?, 'stdio', 'x', 0, 0)")
-                .bind(id).bind(id).execute(db.pool()).await.unwrap();
+            add_server(&db, id).await;
         }
-        History::new(db)
+        (History::new(db.clone()), ToolDefinitions::new(db))
     }
 
     /// A successful `tools/call` with a structured result.
@@ -750,7 +816,7 @@ mod tests {
 
     #[tokio::test]
     async fn reports_structured_content_without_an_output_schema() {
-        let history = history(&["s1"]).await;
+        let (history, definitions) = history(&["s1"]).await;
         // Called twice, reported once.
         for target in ["list_issues", "list_issues", "declared", "gone"] {
             history.record(call("s1", target)).await.unwrap();
@@ -761,7 +827,9 @@ mod tests {
         declared.output_schema = Some(JsonValue(json!({ "type": "object" })));
         let tools = [good_tool("list_issues"), declared];
 
-        let report = lint_server(&history, "s1", &tools).await.unwrap();
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
 
         assert_eq!(
             rules(&report),
@@ -777,7 +845,7 @@ mod tests {
 
     #[tokio::test]
     async fn only_successful_tool_calls_of_the_server_count() {
-        let history = history(&["s1", "s2"]).await;
+        let (history, definitions) = history(&["s1", "s2"]).await;
         let failed = NewEntry {
             is_error: true,
             ..call("s1", "failed")
@@ -817,7 +885,9 @@ mod tests {
             history.record(entry).await.unwrap();
         }
 
-        let report = lint_server(&history, "s1", &tools).await.unwrap();
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
 
         assert!(report
             .findings
@@ -827,24 +897,28 @@ mod tests {
 
     #[tokio::test]
     async fn a_server_without_history_has_only_the_findings_of_its_definitions() {
-        let history = history(&["s1"]).await;
+        let (history, definitions) = history(&["s1"]).await;
         let tools = [tool("a", None, good_schema())];
         assert_eq!(
-            lint_server(&history, "s1", &tools).await.unwrap(),
+            lint_server(&history, &definitions, "s1", &tools)
+                .await
+                .unwrap(),
             lint_tools(&tools)
         );
     }
 
     #[tokio::test]
     async fn the_history_finding_is_ordered_with_the_others() {
-        let history = history(&["s1"]).await;
+        let (history, definitions) = history(&["s1"]).await;
         history.record(call("s1", "a")).await.unwrap();
         let tools = [
             tool("z", None, good_schema()),
             tool("a", None, good_schema()),
         ];
 
-        let report = lint_server(&history, "s1", &tools).await.unwrap();
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
 
         assert_eq!(
             rules(&report),
@@ -854,6 +928,132 @@ mod tests {
                 (Some("z"), LintRule::MissingDescription),
             ]
         );
+    }
+
+    async fn offer(definitions: &ToolDefinitions, server: &str, names: &[&str]) {
+        let latest = tool_definitions::normalize(names.iter().map(|name| json!({ "name": name })));
+        definitions.record(server, &latest).await.unwrap();
+    }
+
+    fn collisions(report: &LintReport) -> Vec<&LintFinding> {
+        report
+            .findings
+            .iter()
+            .filter(|f| f.rule == LintRule::NameCollision)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn reports_the_other_servers_that_offer_a_tool_of_the_same_name() {
+        // None of the servers is connected: only what was stored counts.
+        let (history, definitions) = history(&["s1", "s3", "s2", "never_read"]).await;
+        offer(&definitions, "s3", &["list_issues"]).await;
+        offer(&definitions, "s2", &["list_issues", "other"]).await;
+        let tools = [good_tool("list_issues"), good_tool("alone")];
+
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
+
+        let found = collisions(&report);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].tool.as_deref(), Some("list_issues"));
+        assert_eq!(found[0].severity, Severity::Warning);
+        assert_eq!(
+            found[0].message,
+            "a tool of this name is also offered by: s2, s3; a client that has both may call the wrong one"
+        );
+        assert!(!LintRule::NameCollision.is_security());
+    }
+
+    #[tokio::test]
+    async fn names_that_differ_in_case_dashes_or_underscores_collide() {
+        let (history, definitions) = history(&["s1", "s2"]).await;
+        offer(
+            &definitions,
+            "s2",
+            &["List-Issues", "listissues", "list_issue", "list.issues"],
+        )
+        .await;
+        // Listed twice, reported once.
+        let tools = [good_tool("list_Issues"), good_tool("list_Issues")];
+
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
+
+        let found = collisions(&report);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(
+            found[0]
+                .message
+                .contains(": s2 (as List-Issues, listissues);"),
+            "{}",
+            found[0].message
+        );
+    }
+
+    #[tokio::test]
+    async fn the_server_itself_and_removed_servers_never_collide() {
+        let db = Db::open_in_memory().await.unwrap();
+        for id in ["s1", "s2"] {
+            add_server(&db, id).await;
+        }
+        let (history, definitions) = (History::new(db.clone()), ToolDefinitions::new(db.clone()));
+        offer(&definitions, "s1", &["list_issues", "List-Issues"]).await;
+        offer(&definitions, "s2", &["list_issues"]).await;
+        let tools = [good_tool("list_issues")];
+
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
+        let found = collisions(&report);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].message.contains(": s2;"), "{}", found[0].message);
+
+        sqlx::query("DELETE FROM servers WHERE id = 's2'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
+        assert_eq!(collisions(&report), Vec::<&LintFinding>::new());
+    }
+
+    #[tokio::test]
+    async fn a_tool_another_server_no_longer_offers_does_not_collide() {
+        let (history, definitions) = history(&["s1", "s2"]).await;
+        offer(&definitions, "s2", &["list_issues"]).await;
+        offer(&definitions, "s2", &["renamed"]).await;
+
+        let report = lint_server(&history, &definitions, "s1", &[good_tool("list_issues")])
+            .await
+            .unwrap();
+
+        assert_eq!(collisions(&report), Vec::<&LintFinding>::new());
+    }
+
+    #[tokio::test]
+    async fn the_generated_docs_do_not_contain_name_collisions() {
+        let (history, definitions) = history(&["s1", "s2"]).await;
+        offer(&definitions, "s2", &["list_issues"]).await;
+        // A vague description, so that the docs have findings of the lint to list.
+        let tools = [tool("list_issues", Some("Gets it"), good_schema())];
+        let report = lint_server(&history, &definitions, "s1", &tools)
+            .await
+            .unwrap();
+        assert_eq!(collisions(&report).len(), 1);
+
+        let docs = render_docs(&DocsInput {
+            server_name: "s1",
+            tools: &tools,
+            history: &[],
+            generated_on: "2026-01-01",
+        });
+
+        assert!(docs.contains("Documentation gaps"), "{docs}");
+        assert!(!docs.contains("also offered by"), "{docs}");
     }
 
     #[test]
