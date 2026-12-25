@@ -3,8 +3,8 @@
 //! The file holds the messages and what they say about the server and the client. It never holds
 //! the definition of the server: no environment values, headers, command line or paths.
 //!
-//! Masking works on the parsed messages, so a secret is found however it was escaped. See
-//! [`MaskedCounts`] for what is masked.
+//! Masking works on the parsed messages. In the text they hold, a secret of the server is also found
+//! where it is escaped as in JSON, once or more. See [`MaskedCounts`] for what is masked.
 
 use std::{borrow::Cow, collections::BTreeMap, io::Write, path::Path};
 
@@ -521,6 +521,9 @@ enum Kind {
     Named,
 }
 
+/// The fields of a schema that hold values of the parameter it describes.
+const SCHEMA_VALUES: [&str; 4] = ["default", "const", "examples", "enum"];
+
 impl Masker {
     fn new(known: Vec<String>) -> Self {
         Self {
@@ -560,38 +563,35 @@ impl Masker {
                     after_header = header;
                 }
             }
-            Value::Object(map) => self.object(map, in_schema),
+            Value::Object(map) => self.object(map, in_schema, None),
             Value::Null | Value::Bool(_) => {}
         }
     }
 
-    fn object(&mut self, map: &mut Map<String, Value>, in_schema: bool) {
+    /// `described`: the map is the schema of a parameter named like a header or a secret.
+    fn object(&mut self, map: &mut Map<String, Value>, in_schema: bool, described: Option<Kind>) {
         let names = header_names(map);
         let entries = std::mem::take(map);
         for (mut key, mut value) in entries {
             let schema = in_schema || is_schema(&key);
-            let paired = || {
-                matches!(key.as_str(), "value" | "values")
-                    .then(|| names.iter().find_map(|name| kind_of(name, &value)))
-                    .flatten()
-            };
-            match kind_of(&key, &value).or_else(paired) {
-                Some(_) if in_schema && value.is_object() => {
-                    self.described(&mut value);
-                    self.walk(&mut value, true);
+            let of_schema = described
+                .filter(|_| SCHEMA_VALUES.contains(&key.as_str()) && holds_something(&value));
+            let kind = of_schema
+                .or_else(|| kind_of(&key, &value))
+                .or_else(|| kind_of_pair(&names, &key, &value));
+            match (kind, &mut value) {
+                (Some(kind), Value::Object(schema)) if in_schema && of_schema.is_none() => {
+                    self.object(schema, true, Some(kind));
                 }
-                Some(kind) => {
+                (Some(kind), value) => {
                     self.count(kind);
-                    value = MASK.into();
+                    *value = MASK.into();
                 }
-                None => self.walk(&mut value, schema),
+                (None, value) => self.walk(value, schema),
             }
             // A secret can be a key too.
-            let redacted = self.known.redact(&key);
-            if redacted != key {
-                self.counts.secrets += 1;
-                key = redacted;
-            }
+            key = redact(&key, self.known.secrets());
+            self.counts.secrets += key.matches(MASK).count() as u32;
             // Two keys can become the same one; neither value is dropped.
             while map.contains_key(&key) {
                 key.push('_');
@@ -600,21 +600,9 @@ impl Masker {
         }
     }
 
-    /// The values a schema gives for a parameter named like a secret.
-    fn described(&mut self, schema: &mut Value) {
-        for field in ["default", "const", "examples", "enum"] {
-            if let Some(value) = schema.get_mut(field) {
-                if holds_something(value) {
-                    self.counts.named_values += 1;
-                    *value = MASK.into();
-                }
-            }
-        }
-    }
-
     fn text(&mut self, text: &mut String, in_schema: bool) {
         // Known secrets first: one may itself be a JSON document.
-        let redacted = self.known.redact(text);
+        let redacted = redact(text, self.known.secrets());
         // JSON inside a string, such as the text of a tool result.
         if redacted.trim_start().starts_with(['{', '[']) {
             if let Ok(mut inner) = parse_masked(&redacted) {
@@ -641,9 +629,10 @@ impl Masker {
         *text = redacted.replace(MASKED, MASK);
     }
 
-    /// Masks the header shapes in the JSON documents that stand in running text, which the passes
-    /// over the text do not see: lists, `name` and `value` pairs, and header values that are not
-    /// text. What is masked is left as [`MASKED`]. `None` when there is nothing of this kind.
+    /// Masks what the passes over the text do not see in the JSON documents that stand in it: lists
+    /// of headers, `name` and `value` pairs, header values that are not text, and secrets that are
+    /// numbers. What is counted here is left as [`MASKED`], a secret as [`MASK`], which
+    /// [`Self::text`] counts. `None` when there is nothing of this kind.
     fn embedded(&mut self, text: &str, in_schema: bool) -> Option<String> {
         let source = quote_bare_masks(text);
         let mut out = String::new();
@@ -659,7 +648,7 @@ impl Masker {
             end = at + documents.byte_offset();
             if self.shapes(&mut document, in_schema) {
                 out.push_str(&source[copied..at]);
-                out.push_str(&document.to_string().replace(MASK, MASKED));
+                out.push_str(&document.to_string());
                 copied = end;
             }
         }
@@ -673,7 +662,7 @@ impl Masker {
         match value {
             Value::String(text) => {
                 if let Some(masked) = self.embedded(text, in_schema) {
-                    *text = masked.replace(MASKED, MASK);
+                    *text = masked;
                     changed = true;
                 }
             }
@@ -681,9 +670,9 @@ impl Masker {
                 let mut after_header = false;
                 for item in items {
                     let header = item.as_str().is_some_and(is_header);
-                    if after_header && holds_something(item) && *item != MASK {
+                    if after_header && holds_something(item) {
                         self.counts.headers += 1;
-                        *item = MASK.into();
+                        *item = MASKED.into();
                         changed = true;
                     } else {
                         changed |= self.shapes(item, in_schema);
@@ -695,25 +684,30 @@ impl Masker {
                 let names = header_names(map);
                 for (key, value) in map {
                     let schema = in_schema || is_schema(key);
-                    let paired = matches!(key.as_str(), "value" | "values")
-                        .then(|| names.iter().find_map(|name| kind_of(name, value)))
-                        .flatten();
+                    let paired = kind_of_pair(&names, key, value);
                     // A header in a text value is left to the passes over the text.
                     let listed = (value.is_array() || value.is_object() && !in_schema)
                         && is_header(key)
                         && holds_something(value);
                     let kind = paired.or(listed.then_some(Kind::Header));
                     match kind {
-                        Some(kind) if *value != MASK => {
+                        Some(kind) => {
                             self.count(kind);
-                            *value = MASK.into();
+                            *value = MASKED.into();
                             changed = true;
                         }
-                        _ => changed |= self.shapes(value, schema),
+                        None => changed |= self.shapes(value, schema),
                     }
                 }
             }
-            Value::Number(_) | Value::Null | Value::Bool(_) => {}
+            // Written in another way than the secret, such as `1.50` for `1.5`.
+            Value::Number(number) => {
+                if self.known.secrets().contains(&number.to_string()) {
+                    *value = MASK.into();
+                    changed = true;
+                }
+            }
+            Value::Null | Value::Bool(_) => {}
         }
         changed
     }
@@ -726,12 +720,24 @@ impl Masker {
     }
 }
 
-/// The names of `{"name": "Authorization", "value": "..."}`, or `values` with a list of them.
+/// The names of `{"name": "Authorization", "value": "..."}`, or `values` with a list of them. .NET
+/// and AWS write the fields as `Name` and `Value`.
 fn header_names(map: &Map<String, Value>) -> Vec<String> {
-    ["name", "key", "header"]
-        .iter()
-        .filter_map(|field| Some(map.get(*field)?.as_str()?.to_owned()))
+    map.iter()
+        .filter(|(field, _)| is_one_of(field, &["name", "key", "header"]))
+        .filter_map(|(_, name)| Some(name.as_str()?.to_owned()))
         .collect()
+}
+
+/// What `value` is when `field` holds the value for one of the `names` next to it.
+fn kind_of_pair(names: &[String], field: &str, value: &Value) -> Option<Kind> {
+    is_one_of(field, &["value", "values"])
+        .then(|| names.iter().find_map(|name| kind_of(name, value)))
+        .flatten()
+}
+
+fn is_one_of(field: &str, names: &[&str]) -> bool {
+    names.iter().any(|name| field.eq_ignore_ascii_case(name))
 }
 
 fn is_schema(key: &str) -> bool {
@@ -765,6 +771,119 @@ fn kind_of(name: &str, value: &Value) -> Option<Kind> {
     } else {
         None
     }
+}
+
+/// A character of a text and the bytes it is written with there.
+struct Written {
+    c: char,
+    start: usize,
+    end: usize,
+}
+
+/// Masks every one of `secrets` in `text`, as it is and escaped as in JSON, once or more. Does not
+/// need the JSON around it to be complete.
+fn redact(text: &str, secrets: &[String]) -> String {
+    /// A text can be made to need one more round for every few of its characters.
+    const ROUNDS: usize = 16;
+
+    let mut found: Vec<(usize, usize)> = Vec::new();
+    for secret in secrets {
+        found.extend(
+            text.match_indices(secret)
+                .map(|(at, _)| (at, at + secret.len())),
+        );
+    }
+    if text.contains('\\') && !secrets.is_empty() {
+        let mut written: Vec<Written> = text
+            .char_indices()
+            .map(|(start, c)| Written {
+                c,
+                start,
+                end: start + c.len_utf8(),
+            })
+            .collect();
+        for _ in 0..ROUNDS {
+            let Some(next) = unescaped(&written) else {
+                break;
+            };
+            written = next;
+            let plain: String = written.iter().map(|w| w.c).collect();
+            // Where each character starts in `plain`.
+            let starts: Vec<usize> = plain.char_indices().map(|(at, _)| at).collect();
+            for secret in secrets {
+                for (at, _) in plain.match_indices(secret) {
+                    let first = starts.partition_point(|start| *start < at);
+                    let after = starts.partition_point(|start| *start < at + secret.len());
+                    found.push((written[first].start, written[after - 1].end));
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+
+    let mut out = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, end) in found {
+        // One secret can hold another one, and is found again in each round.
+        if start >= copied {
+            out.push_str(&text[copied..start]);
+            out.push_str(MASK);
+        }
+        copied = copied.max(end);
+    }
+    out.push_str(&text[copied..]);
+    out
+}
+
+/// Resolves the escapes of a JSON string once; what is not an escape stays. `None` without any.
+fn unescaped(text: &[Written]) -> Option<Vec<Written>> {
+    let unit = |at: usize| -> Option<u32> {
+        let escape = text.get(at..at + 6)?;
+        if escape[0].c != '\\' || escape[1].c != 'u' {
+            return None;
+        }
+        escape[2..]
+            .iter()
+            .try_fold(0, |unit, w| Some(unit * 16 + w.c.to_digit(16)?))
+    };
+    let escape = |at: usize| -> Option<(char, usize)> {
+        if text[at].c != '\\' {
+            return None;
+        }
+        let c = match text.get(at + 1)?.c {
+            c @ ('"' | '\'' | '\\' | '/') => c,
+            'n' => '\n',
+            'r' => '\r',
+            't' => '\t',
+            'b' => '\u{8}',
+            'f' => '\u{c}',
+            'u' => {
+                let first = unit(at)?;
+                if let Some(c) = char::from_u32(first) {
+                    return Some((c, 6));
+                }
+                // Two halves make up a character beyond U+FFFF.
+                let second = unit(at + 6)?;
+                let both = char::decode_utf16([first as u16, second as u16]).next()?;
+                return both.ok().map(|c| (c, 12));
+            }
+            _ => return None,
+        };
+        Some((c, 2))
+    };
+    let mut out = Vec::with_capacity(text.len());
+    let (mut at, mut changed) = (0, false);
+    while at < text.len() {
+        let (c, length) = escape(at).unwrap_or((text[at].c, 1));
+        changed |= length > 1;
+        out.push(Written {
+            c,
+            start: text[at].start,
+            end: text[at + length - 1].end,
+        });
+        at += length;
+    }
+    changed.then_some(out)
 }
 
 /// The quote `text` starts with, and the number of backslashes that escape it: text such as a log
@@ -1435,7 +1554,162 @@ mod tests {
             message["result"]["tools"][0]["inputSchema"]["properties"]["password"],
             json!({"type": "string", "default": MASK})
         );
-        assert_eq!(masked.named_values, 1);
+        assert_eq!(
+            masked,
+            MaskedCounts {
+                named_values: 1,
+                ..MaskedCounts::default()
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn every_value_in_a_schema_is_counted_once_and_by_its_kind() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({"inputSchema": {"properties": {
+                "X-Api-Key": {"enum": ["LEAK"], "description": "not s3cr3t-env-value"},
+                "password": {"default": "LEAK", "examples": ["LEAK"], "const": ""},
+            }}}))
+            .await;
+
+        assert_eq!(
+            message["inputSchema"]["properties"],
+            json!({
+                "X-Api-Key": {"enum": MASK, "description": format!("not {MASK}")},
+                "password": {"default": MASK, "examples": MASK, "const": ""},
+            })
+        );
+        assert_eq!(
+            masked,
+            MaskedCounts {
+                secrets: 1,
+                headers: 1,
+                named_values: 2,
+                bearer_tokens: 0,
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_escaped_secret_is_masked_in_running_text() {
+        let pem = "-----BEGIN\nLEAKKEY\nEND";
+        let quoted = r#"LEAK"a\b\"#;
+        let umlaut = "LEAK-ä-😀/+";
+        let once = |secret: &str| json!({ "x": secret }).to_string();
+        let twice = |secret: &str| json!({ "body": once(secret) }).to_string();
+        for (secret, text, expected) in [
+            (
+                pem,
+                format!("Result: {}", once(pem)),
+                r#"Result: {"x":"[M]"}"#,
+            ),
+            (
+                pem,
+                format!("Result: {}", twice(pem)),
+                r#"Result: {"body":"{\"x\":\"[M]\"}"}"#,
+            ),
+            (
+                pem,
+                format!("Result: {}", json!({ pem: 1 })),
+                r#"Result: {"[M]":1}"#,
+            ),
+            (
+                quoted,
+                format!("Result: {}", once(quoted)),
+                r#"Result: {"x":"[M]"}"#,
+            ),
+            (
+                quoted,
+                format!("Result: {}", twice(quoted)),
+                r#"Result: {"body":"{\"x\":\"[M]\"}"}"#,
+            ),
+            (
+                umlaut,
+                r#"Result: {"x": "LEAK-\u00e4-\uD83D\uDE00\/\u002B"}"#.into(),
+                r#"Result: {"x": "[M]"}"#,
+            ),
+            // Not JSON: cut off, and a stray backslash before it.
+            (
+                pem,
+                r#"C:\dir {"x": "-----BEGIN\nLEAKKEY\nEND and"#.into(),
+                r#"C:\dir {"x": "[M] and"#,
+            ),
+            (
+                "1.5",
+                r#"Result: {"x": 15e-1}"#.into(),
+                r#"Result: {"x":"[M]"}"#,
+            ),
+        ] {
+            let f = fixture().await;
+            f.store.set("env-key", secret).unwrap();
+            let (message, masked) = f.mask(json!({"t": text})).await;
+
+            assert_eq!(message["t"], expected.replace("[M]", MASK), "{text}");
+            assert_eq!(
+                masked,
+                MaskedCounts {
+                    secrets: 1,
+                    ..MaskedCounts::default()
+                },
+                "{text}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_next_to_a_header_in_running_text_is_counted_too() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "t": r#"Result: {"a": "s3cr3t-env-value", "raw": ["Cookie", "sid=LEAK"]}"#,
+                "json": r#"{"s3cr3t-env-value": 1}"#,
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "t": format!(r#"Result: {{"a":"{MASK}","raw":["Cookie","{MASK}"]}}"#),
+                "json": format!(r#"{{"{MASK}": 1}}"#),
+            })
+        );
+        assert_eq!((masked.secrets, masked.headers), (2, 1));
+    }
+
+    #[test]
+    fn text_that_unescapes_without_end_is_read_in_a_few_rounds() {
+        let text = format!("\\{}", "u005c".repeat(200_000));
+
+        assert_eq!(redact(&text, &["LEAK".into()]), text);
+    }
+
+    #[tokio::test]
+    async fn header_pairs_are_masked_however_their_fields_are_capitalized() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "net": {"Name": "Authorization", "Value": "Basic LEAK"},
+                "list": {"KEY": "Cookie", "Values": ["sid=LEAK"]},
+                "text": r#"Result: {"Name": "Authorization", "Value": "Basic LEAK"}"#,
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "net": {"Name": "Authorization", "Value": MASK},
+                "list": {"KEY": "Cookie", "Values": MASK},
+                "text": format!(r#"Result: {{"Name":"Authorization","Value":"{MASK}"}}"#),
+            })
+        );
+        assert_eq!(
+            masked,
+            MaskedCounts {
+                headers: 3,
+                ..MaskedCounts::default()
+            }
+        );
     }
 
     #[tokio::test]
