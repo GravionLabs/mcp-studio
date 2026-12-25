@@ -90,7 +90,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   OpenTelemetry collector (off by default; only names, timing, status, and token estimates leave
   the app).
 - **Tool quality**: every connected server is checked for vague tool descriptions, missing
-  `required` fields, overlapping tools, and oversized definitions (offline, no model needed).
+  `required` fields, overlapping tools, oversized definitions, and results with structured content
+  but no declared output schema, as seen in your call history (offline, no model needed).
 - **Tool documentation**: Markdown docs per server (purpose, parameters, examples from your call
   history, error cases) to copy or save, offline.
 - **Test suites**: per server, inputs with the tool or answer a model should give, export to and

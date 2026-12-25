@@ -409,7 +409,7 @@ export type LintReport = {
 	totalTokens: number,
 };
 
-export type LintRule = "missingDescription" | "vagueDescription" | "undescribedParameter" | "missingRequired" | "unknownRequired" | "overlappingTools" | "oversizedDefinition" | "oversizedServer";
+export type LintRule = "missingDescription" | "vagueDescription" | "undescribedParameter" | "missingRequired" | "unknownRequired" | "overlappingTools" | "oversizedDefinition" | "oversizedServer" | "undeclaredOutput";
 
 /**  `mcp://list-changed`: the server sent `notifications/*\/list_changed`. */
 export type ListChangedEvent = {
