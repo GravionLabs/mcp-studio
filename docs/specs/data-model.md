@@ -44,7 +44,8 @@ versioned migrations. Secrets are stored only as keyring references.
   `tokenSource`, `message`). It holds nothing of the server definition. Masked are the values of the
   secrets the server uses (keyring references of the server and of the environments, the OAuth
   sign-in, values written under a secret name), `Authorization`, `Cookie` and API key headers,
-  bearer tokens, and values under keys named like a secret, also in JSON inside a string. A secret
+  bearer tokens, and values under keys named like a secret, also in JSON inside a string and as
+  `"<name>": <value>` in running text. Headers count in every shape, also as `[name, value]` lists. A secret
   that cannot be read stops the export. The file is written to a temporary file and then renamed.
 
 ## Migrations

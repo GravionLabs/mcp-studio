@@ -309,7 +309,10 @@ async fn known_secrets(
     let mut values = Vec::new();
     // A value written into a definition under a name like a secret is one too.
     let literal = |name: &str, value: &str, values: &mut Vec<String>| {
-        if named_like_secret(name) && value.len() >= 4 && placeholders_in(value).is_empty() {
+        if (is_header(name) || named_like_secret(name))
+            && value.len() >= 4
+            && placeholders_in(value).is_empty()
+        {
             values.push(value.to_owned());
         }
     };
@@ -459,7 +462,16 @@ impl Masker {
                 }
             }
             Value::Array(items) => {
-                for item in items {
+                // Headers as `[name, value, …]`, also as one such pair per header.
+                let paired = items.len() % 2 == 0;
+                let mut after_header = false;
+                for (index, item) in items.iter_mut().enumerate() {
+                    if paired && index % 2 == 1 && after_header && holds_something(item) {
+                        self.counts.headers += 1;
+                        *item = MASK.into();
+                        continue;
+                    }
+                    after_header = item.as_str().is_some_and(is_header);
                     self.walk(item, in_schema);
                 }
             }
@@ -469,11 +481,11 @@ impl Masker {
     }
 
     fn object(&mut self, map: &mut Map<String, Value>, in_schema: bool) {
-        // `{"name": "Authorization", "value": "..."}`.
-        let pair = ["name", "key", "header"]
+        // `{"name": "Authorization", "value": "..."}`, or `values` with a list of them.
+        let names: Vec<String> = ["name", "key", "header"]
             .iter()
-            .filter_map(|field| map.get(*field)?.as_str())
-            .find_map(|name| kind_of(name, map.get("value")?));
+            .filter_map(|field| Some(map.get(*field)?.as_str()?.to_owned()))
+            .collect();
         let entries = std::mem::take(map);
         for (mut key, mut value) in entries {
             let schema = in_schema
@@ -481,7 +493,12 @@ impl Masker {
                     key.as_str(),
                     "inputSchema" | "outputSchema" | "requestedSchema"
                 );
-            match kind_of(&key, &value).or(pair.filter(|_| key == "value")) {
+            let paired = || {
+                matches!(key.as_str(), "value" | "values")
+                    .then(|| names.iter().find_map(|name| kind_of(name, &value)))
+                    .flatten()
+            };
+            match kind_of(&key, &value).or_else(paired) {
                 Some(_) if in_schema && value.is_object() => {
                     self.described(&mut value);
                     self.walk(&mut value, true);
@@ -538,12 +555,14 @@ impl Masker {
             }
         }
         let (redacted, headers) = mask_header_lines(&redacted);
+        let (redacted, named) = mask_named_values(&redacted);
         let (redacted, bearer) = mask_bearer_tokens(&redacted);
         // Every other mask in the text stands for a known secret, masked now or when recorded.
         let all = redacted.matches(MASK).count() as u32;
         self.counts.headers += headers;
+        self.counts.named_values += named;
         self.counts.bearer_tokens += bearer;
-        self.counts.secrets += all.saturating_sub(headers + bearer);
+        self.counts.secrets += all.saturating_sub(headers + named + bearer);
         *text = redacted;
     }
 }
@@ -577,17 +596,54 @@ fn kind_of(name: &str, value: &Value) -> Option<Kind> {
     }
 }
 
-/// Masks what follows `Authorization:`, `Cookie:` or an API key header in running text.
+/// The quote `text` starts with, and the number of backslashes that escape it: text such as a log
+/// line holds JSON that is escaped once or more.
+fn opening_quote(text: &str) -> Option<(usize, char)> {
+    let rest = text.trim_start_matches('\\');
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    Some((text.len() - rest.len(), quote))
+}
+
+/// Where the string that starts at `from` and was opened by `opening` ends on its line: the length
+/// of its content. A quote escaped more deeply than the opening one belongs to the content.
+/// `closes` judges what follows the quote.
+fn quoted_length(
+    text: &str,
+    from: usize,
+    (depth, quote): (usize, char),
+    closes: impl Fn(Option<char>) -> bool,
+) -> Option<usize> {
+    let mut backslashes = 0;
+    for (at, c) in text[from..].char_indices() {
+        if c == '\r' || c == '\n' {
+            break;
+        }
+        if c == quote
+            && backslashes % (2 * depth + 2) == depth
+            && closes(text[from + at + 1..].chars().next())
+        {
+            return Some(at - depth);
+        }
+        backslashes = if c == '\\' { backslashes + 1 } else { 0 };
+    }
+    None
+}
+
+fn line_length(text: &str) -> usize {
+    text.find(['\r', '\n']).unwrap_or(text.len())
+}
+
+/// Masks what follows `Authorization:`, `Cookie:` or an API key header in running text. Where it
+/// is not clear that the value ends earlier, the rest of the line is masked.
 fn mask_header_lines(text: &str) -> (String, u32) {
-    // Lower case of ASCII letters only, so positions are those of `text`.
-    let lower = text.to_ascii_lowercase();
     let mut out = String::with_capacity(text.len());
     let (mut copied, mut count) = (0, 0);
     for (colon, _) in text.match_indices(':') {
         if colon < copied {
             continue;
         }
-        let before = lower[..colon].trim_end_matches(['"', '\'']);
+        let head = text[..colon].trim_end_matches([' ', '\t']);
+        let before = head.trim_end_matches(['"', '\'', '\\']);
         let start = before
             .rfind(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
             .map_or(0, |at| {
@@ -596,23 +652,98 @@ fn mask_header_lines(text: &str) -> (String, u32) {
         if !is_header(&before[start..]) {
             continue;
         }
+        // `"Authorization": "…"` is a field of a document; its value ends with its own quote.
+        let field = head[before.len()..].contains(['"', '\'']);
         let mut from = colon + 1;
         from += text[from..].len() - text[from..].trim_start_matches([' ', '\t']).len();
-        // The value ends with its own quote, with the quote around the whole header, or the line.
-        let quote = |c: Option<char>| c.filter(|c| matches!(c, '"' | '\''));
-        let own = quote(text[from..].chars().next());
-        if own.is_some() {
-            from += 1;
+        let own = opening_quote(&text[from..]).filter(|_| field);
+        let length = if let Some(own) = own {
+            from += own.0 + 1;
+            quoted_length(text, from, own, |_| true)
+        } else {
+            // A quote around the whole header, as in `-H "Cookie: …"`, ends the value.
+            let outer = before[..start].chars().next_back();
+            outer
+                .filter(|c| !field && matches!(c, '"' | '\''))
+                .and_then(|quote| {
+                    let escapes = &before[..start - 1];
+                    let depth = escapes.len() - escapes.trim_end_matches('\\').len();
+                    quoted_length(text, from, (depth, quote), |next| {
+                        next.is_none_or(|c| c.is_whitespace() || "}],)\\".contains(c))
+                    })
+                })
         }
-        let end = own.or_else(|| quote(before[..start].chars().next_back()));
-        let length = text[from..]
-            .find(|c| c == '\r' || c == '\n' || Some(c) == end)
-            .unwrap_or(text.len() - from);
+        .unwrap_or_else(|| line_length(&text[from..]));
         if length == 0 {
             continue;
         }
         out.push_str(&text[copied..from]);
         out.push_str(MASK);
+        copied = from + length;
+        count += 1;
+    }
+    out.push_str(&text[copied..]);
+    (out, count)
+}
+
+/// Masks the value of every `"<name like a secret>": <value>` in running text, such as JSON after
+/// a few words, in a fenced block or one document per line.
+fn mask_named_values(text: &str) -> (String, u32) {
+    let mut out = String::with_capacity(text.len());
+    let (mut copied, mut count) = (0, 0);
+    for (colon, _) in text.match_indices(':') {
+        if colon < copied {
+            continue;
+        }
+        let head = text[..colon].trim_end();
+        let Some(quote) = head.chars().next_back().filter(|c| matches!(c, '"' | '\'')) else {
+            continue;
+        };
+        let head = head[..head.len() - 1].trim_end_matches('\\');
+        let before =
+            head.trim_end_matches(|c: char| c.is_ascii_alphanumeric() || "-_.".contains(c));
+        let name = &head[before.len()..];
+        // Header names are masked by `mask_header_lines`.
+        if !before.ends_with(quote)
+            || is_header(name)
+            || !(named_like_secret(name) || named_like_token_list(name))
+        {
+            continue;
+        }
+        let mut from = text.len() - text[colon + 1..].trim_start().len();
+        let rest = &text[from..];
+        let (length, replacement) = if let Some(own) = opening_quote(rest) {
+            from += own.0 + 1;
+            let length = quoted_length(text, from, own, |_| true)
+                .unwrap_or_else(|| line_length(&text[from..]));
+            (length, MASK.to_owned())
+        } else if rest.starts_with(['{', '[']) {
+            let mut values = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            let length = match values.next() {
+                Some(Ok(value)) if kind_of(name, &value).is_none() => continue,
+                Some(Ok(_)) => values.byte_offset(),
+                // Cut off or escaped, so where it ends is not known.
+                _ => line_length(rest),
+            };
+            (length, format!("\"{MASK}\""))
+        } else {
+            let end = |c: char| c.is_whitespace() || ",}]".contains(c);
+            let length = if rest.starts_with(MASK) {
+                MASK.len()
+            } else {
+                rest.find(end).unwrap_or(rest.len())
+            };
+            // A number under `…Tokens` is a count.
+            if matches!(&rest[..length], "null" | "true" | "false") || !named_like_secret(name) {
+                continue;
+            }
+            (length, MASK.to_owned())
+        };
+        if length == 0 || &text[from..from + length] == MASK {
+            continue;
+        }
+        out.push_str(&text[copied..from]);
+        out.push_str(&replacement);
         copied = from + length;
         count += 1;
     }
@@ -1131,6 +1262,117 @@ mod tests {
             json!({"type": "string", "default": MASK})
         );
         assert_eq!(masked.named_values, 1);
+    }
+
+    #[tokio::test]
+    async fn headers_held_in_arrays_are_masked() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({
+                "rawHeaders": ["Accept", "*/*", "Authorization", "Basic LEAK", "Cookie", "sid=LEAK"],
+                "headers": [["Authorization", "Basic LEAK"], ["Accept", "*/*"]],
+                "list": [{"name": "Authorization", "values": ["Basic LEAK"]}],
+            }))
+            .await;
+
+        assert_eq!(
+            message,
+            json!({
+                "rawHeaders": ["Accept", "*/*", "Authorization", MASK, "Cookie", MASK],
+                "headers": [["Authorization", MASK], ["Accept", "*/*"]],
+                "list": [{"name": "Authorization", "values": MASK}],
+            })
+        );
+        assert_eq!(masked.headers, 4);
+    }
+
+    #[tokio::test]
+    async fn a_header_value_with_quotes_is_masked_to_its_end() {
+        for (text, expected) in [
+            (
+                r#"curl -H "Authorization: Digest username=\"u\", response=\"LEAK\"" http://x"#,
+                r#"curl -H "Authorization: [M]" http://x"#,
+            ),
+            (r#"Set-Cookie: "x"; sid=LEAK"#, "Set-Cookie: [M]"),
+            (r#"-H "Cookie: a="b"; sid=LEAK""#, r#"-H "Cookie: [M]""#),
+            (
+                r#"log: {\"Authorization\": \"Basic LEAK\", \"a\": 1}"#,
+                r#"log: {\"Authorization\": \"[M]\", \"a\": 1}"#,
+            ),
+            (
+                r#"log: {"Cookie" : "a=\"LEAK\"", "a": 1}"#,
+                r#"log: {"Cookie" : "[M]", "a": 1}"#,
+            ),
+        ] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert_eq!(message["text"], expected.replace("[M]", MASK), "{text}");
+            assert_eq!((masked.headers, masked.secrets), (1, 0), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_header_written_into_the_definition_is_a_secret_wherever_it_shows_up() {
+        let mut input = input();
+        input.transport = TransportKind::Http;
+        input.url = Some("http://localhost/mcp".into());
+        input.headers = BTreeMap::from([
+            ("Authorization".into(), "Bearer sk-literal-LEAK".into()),
+            ("Cookie".into(), "sid-LEAK".into()),
+        ]);
+        let f = fixture_with(input).await;
+
+        let (message, masked) = f
+            .mask(json!({"text": "you sent sk-literal-LEAK and sid-LEAK"}))
+            .await;
+
+        assert_eq!(message["text"], format!("you sent {MASK} and {MASK}"));
+        assert_eq!(masked.secrets, 2);
+    }
+
+    #[tokio::test]
+    async fn values_under_secret_names_are_masked_in_running_text() {
+        for (text, expected, count) in [
+            (
+                r#"Result: {"password": "LEAK", "user": "a"}"#,
+                r#"Result: {"password": "[M]", "user": "a"}"#,
+                1,
+            ),
+            (
+                "```json\n{\n  \"apiKey\": \"LEAK\"\n}\n```",
+                "```json\n{\n  \"apiKey\": \"[M]\"\n}\n```",
+                1,
+            ),
+            (
+                "{\"token\":\"LEAK\"}\n{\"token\":1234}",
+                "{\"token\":\"[M]\"}\n{\"token\":[M]}",
+                2,
+            ),
+            (
+                r#"got {"secret": {"a": "LEAK"}} back"#,
+                r#"got {"secret": "[M]"} back"#,
+                1,
+            ),
+            (r#"cut: {"secret": ["LEAK","#, r#"cut: {"secret": "[M]""#, 1),
+            (
+                r#"log {\"password\": \"LE\\\"AK\"}"#,
+                r#"log {\"password\": \"[M]\"}"#,
+                1,
+            ),
+            ("{'password': 'LEAK'} sent", "{'password': '[M]'} sent", 1),
+            (
+                r#"usage {"maxTokens": 100, "progressToken": "p", "password": null}"#,
+                r#"usage {"maxTokens": 100, "progressToken": "p", "password": null}"#,
+                0,
+            ),
+        ] {
+            let f = fixture().await;
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert_eq!(message["text"], expected.replace("[M]", MASK), "{text}");
+            assert_eq!((masked.named_values, masked.secrets), (count, 0), "{text}");
+        }
     }
 
     #[tokio::test]
