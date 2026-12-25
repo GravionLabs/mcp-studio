@@ -13,6 +13,10 @@
   color: var(--ok);
 }
 
+h4 {
+  margin: 12px 0 0;
+}
+
 .group {
   margin-top: 8px;
 

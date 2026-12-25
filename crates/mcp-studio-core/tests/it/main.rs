@@ -10,6 +10,7 @@ mod flow_live;
 mod http_proxy;
 mod http_proxy_auth;
 mod lifecycle;
+mod lint;
 mod oauth;
 mod proxy;
 mod rmcp_spike;

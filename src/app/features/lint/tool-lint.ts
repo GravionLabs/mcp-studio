@@ -10,11 +10,12 @@ import {
 import type { LintReport } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ExplorerStore } from "../explorer/explorer.store";
-import { groupByTool, ruleTitle, summarize } from "./lint.model";
+import { ruleTitle, sections, summarize } from "./lint.model";
 
 /**
  * How good the tool definitions of a connected server are for a model that has to choose among them,
- * and which results its history shows to lack a declared schema.
+ * whether they hold text that may steer the model or hide from a person, and which results its
+ * history shows to lack a declared schema.
  */
 @Component({
   selector: "app-tool-lint",
@@ -29,9 +30,9 @@ export class ToolLint {
   private readonly explorer = inject(ExplorerStore);
 
   protected readonly report = signal<LintReport | null>(null);
-  protected readonly groups = computed(() => {
+  protected readonly sections = computed(() => {
     const report = this.report();
-    return report ? groupByTool(report) : [];
+    return report ? sections(report) : [];
   });
   protected readonly summary = computed(() => {
     const report = this.report();
