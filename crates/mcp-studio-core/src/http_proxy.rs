@@ -10,6 +10,10 @@
 //! loopback host and that do not come from a web page of another site: a page that points its own
 //! domain at 127.0.0.1 (DNS rebinding) would otherwise use the server with the user's credentials.
 //!
+//! The same endpoint serves the mocks of [`crate::mock`] at `/mock/<name>`, with the same checks of
+//! `Host` and `Origin`. A mock takes `POST` only, answers with JSON and assigns no session id;
+//! nothing about these requests is recorded.
+//!
 //! What goes into one recording: a client with a session (`initialize`, `Mcp-Session-Id`) has one per
 //! session. A stateless client (2026-07-28) has neither, so it has one per client info and peer
 //! address. A recording ends on `DELETE` or after 15 minutes without a request.
@@ -40,6 +44,7 @@ use crate::{
     environments::Environments,
     events::EventSink,
     message_store::MessageWriter,
+    mock::{self, Mock},
     oauth::{KeyringCredentialStore, TokenSource},
     recording::{Direction, RecordedMessage, Recorder},
     registry::{Registry, ServerDefinition, TransportKind},
@@ -202,6 +207,7 @@ impl HttpProxy {
         });
         let router = Router::new()
             .route("/mcp/{server}", any(forward))
+            .route("/mock/{name}", any(serve_mock))
             .with_state(inner.clone());
         tokio::spawn(async move {
             let service = router.into_make_service_with_connect_info::<SocketAddr>();
@@ -223,6 +229,20 @@ impl HttpProxy {
             self.port(),
             urlencode(server_name)
         )
+    }
+
+    /// URL a client should use for a mock.
+    pub fn mock_url(&self, name: &str) -> String {
+        format!("http://127.0.0.1:{}/mock/{}", self.port(), urlencode(name))
+    }
+
+    /// All mocks with their address.
+    pub async fn mocks(&self) -> DbResult<Vec<Mock>> {
+        let mut mocks = mock::list(&self.inner.db).await?;
+        for mock in &mut mocks {
+            mock.url = self.mock_url(&mock.name);
+        }
+        Ok(mocks)
     }
 
     /// Replaces the Azure developer tools as the token source for servers that use the Azure login
@@ -362,6 +382,89 @@ async fn forward(
     }
 }
 
+async fn serve_mock(
+    State(inner): State<Arc<Inner>>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Response {
+    if let Err(message) = check_local(request.headers(), request.uri(), inner.port) {
+        return error(StatusCode::FORBIDDEN, message);
+    }
+    match handle_mock(&inner, &name, request).await {
+        Ok(response) => response,
+        Err((status, message)) => error(status, message),
+    }
+}
+
+async fn handle_mock(
+    inner: &Inner,
+    name: &str,
+    request: Request,
+) -> Result<Response, (StatusCode, String)> {
+    let internal = |e: DbError| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
+    let id = mock::find(&inner.db, name)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| {
+            (
+                StatusCode::NOT_FOUND,
+                format!("no mock named \"{name}\" in MCP Studio"),
+            )
+        })?;
+    // There is no stream to open and no session to end.
+    if request.method() != Method::POST {
+        let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "a mock takes POST only");
+        response
+            .headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("POST"));
+        return Ok(response);
+    }
+    let body = read_body(request.into_body()).await?;
+    let json = |status: StatusCode, value: &serde_json::Value| {
+        Response::builder()
+            .status(status)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(value.to_string()))
+            .expect("response")
+    };
+    let Ok(message) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        let value = mock::error_response(&serde_json::Value::Null, -32700, "invalid JSON");
+        return Ok(json(StatusCode::BAD_REQUEST, &value));
+    };
+    let (batch, messages) = match message {
+        serde_json::Value::Array(items) if !items.is_empty() => (true, items),
+        other => (false, vec![other]),
+    };
+    let mut answers = Vec::new();
+    for message in &messages {
+        if let Some(answer) = mock::answer(&inner.db, &id, message)
+            .await
+            .map_err(internal)?
+        {
+            answers.push(answer);
+        }
+    }
+    Ok(match answers.len() {
+        0 => Response::builder()
+            .status(StatusCode::ACCEPTED)
+            .body(Body::empty())
+            .expect("static response"),
+        _ if batch => json(StatusCode::OK, &serde_json::Value::Array(answers)),
+        _ => json(StatusCode::OK, &answers[0]),
+    })
+}
+
+async fn read_body(body: Body) -> Result<Bytes, (StatusCode, String)> {
+    axum::body::to_bytes(body, MAX_BODY_BYTES)
+        .await
+        .map_err(|_| {
+            (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "request body too large".to_owned(),
+            )
+        })
+}
+
 async fn handle(
     inner: &Arc<Inner>,
     key: &str,
@@ -386,14 +489,7 @@ async fn handle(
     let signer = Signer::for_server(inner, &server, &prepared).await?;
 
     let (parts, body) = request.into_parts();
-    let body = axum::body::to_bytes(body, MAX_BODY_BYTES)
-        .await
-        .map_err(|_| {
-            (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "request body too large".to_owned(),
-            )
-        })?;
+    let body = read_body(body).await?;
 
     let messages = json_messages(&body);
     let facts = RequestFacts::read(&parts.headers, &messages, peer);

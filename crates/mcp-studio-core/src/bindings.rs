@@ -49,6 +49,7 @@ use crate::{
     },
     message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
+    mock::{Mock, MockHandshake},
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
     output_check::{OutputCheck, OutputViolation},
@@ -70,6 +71,8 @@ use crate::{
 pub fn ipc_types() -> Types {
     Types::default()
         .register::<AppInfo>()
+        .register::<Mock>()
+        .register::<MockHandshake>()
         .register::<TransportKind>()
         .register::<ServerInput>()
         .register::<ServerDefinition>()

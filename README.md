@@ -130,6 +130,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
 - **Import a session**: **Import session…** opens such a file in the inspector, read-only and marked
   as imported with the names of the file and the server. **Sessions…** lists all sessions and removes
   imported ones. The history retention applies to the imported messages too, by their own times.
+- **Mock a server**: **Create mock…** under **Sessions…** copies the answered requests of a session
+  and serves them at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without the real
+  server. The **Mocks** page lists and removes them (see [Mock a server](#mock-a-server)).
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 
@@ -166,6 +169,25 @@ server that ships with the app (`mcp-studio-testserver`, stdio; `--http <port>` 
 exists (set `MCP_STUDIO_DEMO_SERVER_BIN` to point elsewhere) and otherwise the MCP reference server
 through `npx`. The design is described in
 [Recording, proxy, token metering, and tracing](docs/specs/recording-and-observability.md).
+
+## Mock a server
+
+A mock answers from a recorded session, so a client can be tried without the real server.
+
+1. Record a session, or import one.
+2. In the inspector choose **Sessions…**, then **Create mock…**, and give it a name (unique without
+   regard to case).
+3. Point a client at the address shown on the **Mocks** page, with the Streamable HTTP transport.
+
+The mock keeps its own copy, so it stays when the history retention removes the session. It answers a
+request with the response recorded for the same method and parameters (the order of keys and
+`params._meta` do not count), the first one when it was recorded more than once. `ping` is always
+answered. A method that was not recorded gets the error -32601, other parameters the error -32602.
+This also holds for the handshake: a client that sends `initialize` with another protocol version,
+other capabilities or another name or version of itself than the recorded one gets an error. The
+**Mocks** page says which handshake a mock holds. Secrets are masked in recordings, so a request
+that carries one does not match. Requests the server sent on its own (sampling, progress, list
+changes) are not replayed.
 
 ## Run flows in CI
 

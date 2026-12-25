@@ -6,6 +6,7 @@ import type { CannedAnswers } from "../../../testing/fake-ipc";
 import { button, settle, textOf } from "../../../testing/screen";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
+import { ToastService } from "../../core/toast.service";
 import { InspectorPanel } from "./inspector-panel";
 
 const HOSTILE = '<img src="x" onerror="alert(1)">';
@@ -39,7 +40,12 @@ const row = {
   spanId: null,
 };
 
-async function open(canned: CannedAnswers = {}, confirm = true, path: string | null = null) {
+async function open(
+  canned: CannedAnswers = {},
+  confirm = true,
+  path: string | null = null,
+  name: string | null = "shop",
+) {
   const ipc = fakeIpc({
     messagesQuery: [row],
     serverList: [],
@@ -55,7 +61,13 @@ async function open(canned: CannedAnswers = {}, confirm = true, path: string | n
     providers: [
       provideRouter([]),
       ...ipc.providers,
-      { provide: DialogService, useValue: { confirm: () => Promise.resolve(confirm) } },
+      {
+        provide: DialogService,
+        useValue: {
+          confirm: () => Promise.resolve(confirm),
+          prompt: () => Promise.resolve(name),
+        },
+      },
       { provide: FileDialogService, useValue: { pickOpenPath: () => Promise.resolve(path) } },
     ],
   });
@@ -138,6 +150,77 @@ describe("imported sessions in the inspector", () => {
     await press("Remove");
 
     expect(called("sessionRemove")).toEqual([]);
+  });
+
+  it("makes a mock of every session and says where it is served", async () => {
+    const url = "http://127.0.0.1:38465/mock/shop";
+    const { page, press, called } = await open({
+      mockCreate: { id: "m", name: "shop", url, createdAt: 1, responses: 1, handshakes: [] },
+    });
+    await press("Sessions…");
+
+    const buttons = Array.from(page.querySelectorAll("app-session-list button")).filter(
+      (b) => textOf(b) === "Create mock…",
+    );
+    expect(buttons).toHaveLength(2);
+    await press("Create mock…");
+
+    expect(called("mockCreate")[0]?.args).toEqual(["rec", "shop"]);
+    expect(TestBed.inject(ToastService).toasts().at(-1)?.message).toContain(url);
+  });
+
+  it("makes no mock when the name is not given", async () => {
+    const { press, called } = await open({}, true, null, null);
+
+    await press("Sessions…");
+    await press("Create mock…");
+
+    expect(called("mockCreate")).toEqual([]);
+  });
+
+  it("passes an empty name on to be refused", async () => {
+    const { press, called } = await open(
+      {
+        mockCreate: () => {
+          throw new Error("enter a name for the mock");
+        },
+      },
+      true,
+      null,
+      "",
+    );
+
+    await press("Sessions…");
+    await press("Create mock…");
+
+    expect(called("mockCreate")[0]?.args).toEqual(["rec", ""]);
+    expect(JSON.stringify(TestBed.inject(ToastService).toasts().at(-1))).toContain("enter a name");
+  });
+
+  it("loads the mocks again after making one", async () => {
+    const { press, called } = await open({
+      mockCreate: { id: "m", name: "shop", url: "u", createdAt: 1, responses: 1, handshakes: [] },
+      mockList: [],
+    });
+
+    await press("Sessions…");
+    await press("Create mock…");
+
+    expect(called("mockList")).toHaveLength(1);
+  });
+
+  it("says why a mock is refused", async () => {
+    const { press } = await open({
+      mockCreate: () => {
+        throw new Error('there is already a mock named "shop"');
+      },
+    });
+
+    await press("Sessions…");
+    await press("Create mock…");
+
+    const toast = TestBed.inject(ToastService).toasts().at(-1);
+    expect(JSON.stringify(toast)).toContain("already a mock named");
   });
 
   it("opens a session of the list and closes it", async () => {

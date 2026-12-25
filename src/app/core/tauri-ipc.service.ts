@@ -35,6 +35,7 @@ import type {
   EnvironmentInput,
   LogEvent,
   MessageFilter,
+  Mock,
   MessageRecord,
   ProxyInfo,
   ResponseCheck,
@@ -459,6 +460,19 @@ export class TauriIpcService {
   /** The sessions of a server, or all of them with the imported ones; newest first. */
   sessionList(serverId: string | null): Promise<SessionSummary[]> {
     return this.call("session_list", { serverId });
+  }
+
+  mockList(): Promise<Mock[]> {
+    return this.call("mock_list");
+  }
+
+  /** Copies the answered requests of a session into a new mock. */
+  mockCreate(sessionId: string, name: string): Promise<Mock> {
+    return this.call("mock_create", { sessionId, name });
+  }
+
+  mockRemove(id: string): Promise<void> {
+    return this.call("mock_remove", { id });
   }
 
   /** Stores the session of a file as a new, imported session. */

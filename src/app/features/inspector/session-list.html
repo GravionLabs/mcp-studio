@@ -19,6 +19,7 @@
               {{ session.origin === "imported" ? mark(session) : session.serverName }}
             </span>
             <button type="button" class="ghost" (click)="opened.emit(session.id)">Open</button>
+            <button type="button" class="ghost" (click)="createMock(session)">Create mock…</button>
             @if (session.origin === "imported") {
               <button type="button" class="ghost" (click)="remove(session)">Remove</button>
             }

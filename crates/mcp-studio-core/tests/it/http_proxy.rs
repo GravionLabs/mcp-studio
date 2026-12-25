@@ -8,15 +8,19 @@ use mcp_studio_core::{
     environments::Environments,
     events::CollectingSink,
     http_proxy::HttpProxy,
+    mock,
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
 };
 use rmcp::{
-    model::{CallToolRequestParams, ClientConfig},
+    model::{
+        CallToolRequestParams, ClientConfig, GetPromptRequestParams, ProtocolVersion,
+        ReadResourceRequestParams,
+    },
     transport::{
         streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
     },
-    ServiceExt,
+    ClientLifecycleMode, ClientServiceExt, ServiceExt,
 };
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -689,4 +693,230 @@ async fn an_open_response_stream_does_not_stop_the_idle_sweep() {
     )
     .await;
     drop(stream);
+}
+
+/// Every call a mock must answer, as JSON, in a fixed order.
+async fn calls_of(
+    client: &rmcp::service::RunningService<rmcp::RoleClient, ClientConfig>,
+) -> Vec<serde_json::Value> {
+    let mut answers = vec![json(&client.peer_info().as_deref())];
+    let tools = client.list_tools(None).await.unwrap();
+    answers.push(json(&tools));
+    let resources = client.list_resources(None).await.unwrap();
+    answers.push(json(&resources));
+    let prompts = client.list_prompts(None).await.unwrap();
+    answers.push(json(&prompts));
+    let arguments = |value: serde_json::Value| value.as_object().unwrap().clone();
+    let sum = client
+        .call_tool(
+            CallToolRequestParams::new("add")
+                .with_arguments(arguments(serde_json::json!({"a": 40, "b": 2}))),
+        )
+        .await
+        .unwrap();
+    answers.push(json(&sum));
+    let read = client
+        .read_resource(ReadResourceRequestParams::new(
+            resources.resources[0].uri.clone(),
+        ))
+        .await
+        .unwrap();
+    answers.push(json(&read));
+    let prompt = client
+        .get_prompt(
+            GetPromptRequestParams::new("greet")
+                .with_arguments(arguments(serde_json::json!({"name": "Ada"}))),
+        )
+        .await
+        .unwrap();
+    answers.push(json(&prompt));
+    answers
+}
+
+fn json(value: &impl serde::Serialize) -> serde_json::Value {
+    serde_json::to_value(value).unwrap()
+}
+
+async fn connect(
+    url: String,
+    lifecycle: ClientLifecycleMode,
+) -> rmcp::service::RunningService<rmcp::RoleClient, ClientConfig> {
+    let transport = StreamableHttpClientTransport::from_config(
+        StreamableHttpClientTransportConfig::with_uri(url),
+    );
+    ClientConfig::default()
+        .serve_with_lifecycle(transport, lifecycle)
+        .await
+        .expect("handshake")
+}
+
+#[tokio::test]
+async fn a_recorded_session_is_served_again_as_a_mock() {
+    served_again_as_a_mock(ClientLifecycleMode::Initialize, "initialize").await;
+}
+
+#[tokio::test]
+async fn a_recorded_stateless_session_is_served_again_as_a_mock() {
+    let discover = ClientLifecycleMode::Discover {
+        preferred_versions: vec![ProtocolVersion::V_2026_07_28],
+    };
+    served_again_as_a_mock(discover, "server/discover").await;
+}
+
+async fn served_again_as_a_mock(lifecycle: ClientLifecycleMode, handshake: &str) {
+    let mut h = harness().await;
+    add_http_server(&h, "Remote", BTreeMap::new()).await;
+
+    let client = connect(h.proxy.url_for("Remote"), lifecycle.clone()).await;
+    let recorded = calls_of(&client).await;
+    client.cancel().await.ok();
+    h._upstream.kill().await.unwrap();
+    wait_for_row(
+        h.db.pool(),
+        "the last response to be recorded",
+        "SELECT (SELECT COUNT(*) FROM messages WHERE direction = 'in' AND method IS NULL) >= \
+         (SELECT COUNT(*) FROM messages WHERE direction = 'out' AND jsonrpc_id IS NOT NULL) \
+         AND EXISTS(SELECT 1 FROM messages WHERE method = 'prompts/get')",
+    )
+    .await;
+    let session: String =
+        sqlx::query_scalar("SELECT session_id FROM messages WHERE method = 'prompts/get' LIMIT 1")
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap();
+    let mock = mock::create(&h.db, &session, "My Shop").await.unwrap();
+    assert_eq!(mock.handshakes[0].method, handshake);
+    let url = h.proxy.mock_url(&mock.name);
+    assert!(url.ends_with("/mock/My%20Shop"), "{url}");
+    assert_eq!(h.proxy.mocks().await.unwrap()[0].url, url);
+    let sessions_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+        .fetch_one(h.db.pool())
+        .await
+        .unwrap();
+
+    let client = connect(url, lifecycle).await;
+    assert_eq!(calls_of(&client).await, recorded);
+    client.cancel().await.ok();
+
+    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+        .fetch_one(h.db.pool())
+        .await
+        .unwrap();
+    assert_eq!(sessions, sessions_before, "a mock records nothing");
+}
+
+/// A mock named `m` of a session that holds one `tools/list`.
+async fn listing_mock(h: &Harness) -> String {
+    sqlx::query("INSERT INTO sessions (id, origin, started_at) VALUES ('s', 'imported', 1)")
+        .execute(h.db.pool())
+        .await
+        .unwrap();
+    for (direction, payload) in [
+        ("out", r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#),
+        ("in", r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#),
+    ] {
+        sqlx::query(
+            "INSERT INTO messages (session_id, direction, payload, bytes, ts) \
+             VALUES ('s', ?, ?, 1, 1)",
+        )
+        .bind(direction)
+        .bind(payload)
+        .execute(h.db.pool())
+        .await
+        .unwrap();
+    }
+    mock::create(&h.db, "s", "m").await.unwrap();
+    h.proxy.mock_url("m")
+}
+
+#[tokio::test]
+async fn a_mock_answers_as_json_without_a_session() {
+    let h = harness().await;
+    let url = listing_mock(&h).await;
+    let http = reqwest::Client::new();
+    let post = |body: &'static str| http.post(&url).body(body).send();
+
+    let listed = post(r#"{"jsonrpc":"2.0","id":"a","method":"tools/list"}"#)
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), 200);
+    assert_eq!(listed.headers()["content-type"], "application/json");
+    assert!(!listed.headers().contains_key("mcp-session-id"));
+    assert_eq!(
+        listed.text().await.unwrap(),
+        serde_json::json!({"jsonrpc": "2.0", "id": "a", "result": {"tools": []}}).to_string()
+    );
+
+    let ping = post(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#)
+        .await
+        .unwrap();
+    assert_eq!(ping.status(), 200);
+    assert!(ping.text().await.unwrap().contains(r#""result":{}"#));
+
+    for notification in [
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+        r#"{"jsonrpc":"2.0","method":"tools/list"}"#,
+    ] {
+        let accepted = post(notification).await.unwrap();
+        assert_eq!(accepted.status(), 202);
+        assert_eq!(accepted.text().await.unwrap(), "");
+    }
+
+    let batch = post(
+        r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","method":"notifications/x"}]"#,
+    )
+    .await
+    .unwrap();
+    let batch: serde_json::Value = serde_json::from_str(&batch.text().await.unwrap()).unwrap();
+    assert_eq!(batch.as_array().unwrap().len(), 1);
+
+    let broken = post("{").await.unwrap();
+    assert_eq!(broken.status(), 400);
+    assert!(broken.text().await.unwrap().contains("-32700"));
+
+    let get = http.get(&url).send().await.unwrap();
+    assert_eq!(get.status(), 405);
+    assert_eq!(get.headers()["allow"], "POST");
+
+    let missing = http
+        .post(h.proxy.mock_url("nope"))
+        .body("{}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+    assert!(missing.text().await.unwrap().contains("no mock named"));
+    let other_case = http
+        .post(h.proxy.mock_url("M"))
+        .body(r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(other_case.status(), 200);
+}
+
+#[tokio::test]
+async fn a_mock_refuses_another_host_and_other_sites() {
+    let h = harness().await;
+    let url = listing_mock(&h).await;
+    let post = || {
+        reqwest::Client::new()
+            .post(&url)
+            .body(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#)
+    };
+
+    let rebound = post().header("host", "evil.example").send().await.unwrap();
+    assert_eq!(rebound.status(), 403);
+    let foreign = post()
+        .header("origin", "https://evil.example")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(foreign.status(), 403);
+    let local = post()
+        .header("origin", "http://localhost:6274")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(local.status(), 200);
 }
