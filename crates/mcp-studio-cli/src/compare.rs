@@ -4,10 +4,7 @@
 //! `--junit` report can be created) ends the program with exit code 2, as does everything that
 //! keeps the comparison from being made. Otherwise the changes and `--fail-on` decide.
 
-use std::{
-    collections::BTreeSet, io::ErrorKind, path::PathBuf, process::ExitCode, sync::Arc,
-    time::Duration,
-};
+use std::{collections::BTreeSet, io::ErrorKind, path::PathBuf, process::ExitCode, sync::Arc};
 
 use mcp_studio_core::{
     baseline::{
@@ -303,17 +300,12 @@ async fn run(args: CompareArgs, secrets: Arc<dyn SecretStore>) -> Result<bool, S
         let (sessions, descendants, cancel) =
             (sessions.clone(), descendants.clone(), cancel.clone());
         async move {
-            let examined = examine(task, tools, sessions);
-            tokio::pin!(examined);
             // A server that dies ends at once; what it started can only be found before that.
-            let mut ticks = tokio::time::interval(Duration::from_millis(250));
-            loop {
-                tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => break Err("the run was cancelled".to_owned()),
-                    outcome = &mut examined => break outcome,
-                    _ = ticks.tick() => descendants.note(),
-                }
+            let examined = common::noting(&descendants, examine(task, tools, sessions));
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err("the run was cancelled".to_owned()),
+                outcome = examined => outcome,
             }
         }
     };
