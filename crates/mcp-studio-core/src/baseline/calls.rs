@@ -180,10 +180,17 @@ impl CallRunner<'_> {
                 response: JsonValue::default(),
             });
         }
+        let mut baseline = Baseline::capture(&self.sessions.peer(self.server_id)?).await?;
+        baseline.calls = self.record(calls).await?;
+        baseline.ignore = ignore;
+        Ok(baseline.normalized())
+    }
+
+    /// Runs the calls one after the other and returns them with the responses they have now.
+    /// Nothing is called when one of them cannot be saved.
+    pub async fn record(&self, mut calls: Vec<BaselineCall>) -> DbResult<Vec<BaselineCall>> {
         self.check_variables(&calls).await?;
         self.refuse_secrets(&calls).await?;
-
-        let mut baseline = Baseline::capture(&self.sessions.peer(self.server_id)?).await?;
         for call in &mut calls {
             let answer = self.run(call).await?.ok_or_else(|| {
                 DbError::Invalid(format!(
@@ -197,9 +204,21 @@ impl CallRunner<'_> {
         }
         // A call that ended with a lost connection says nothing about the tool.
         self.sessions.peer(self.server_id)?;
-        baseline.calls = calls;
-        baseline.ignore = ignore;
-        Ok(baseline.normalized())
+        Ok(calls)
+    }
+
+    /// Runs every call of `before`. For each it returns the tool and what differs from the stored
+    /// response, in the order of the calls.
+    pub async fn compare_each(&self, before: &Baseline) -> DbResult<Vec<(String, Vec<Change>)>> {
+        self.check_variables(&before.calls).await?;
+        let mut results = vec![];
+        for call in &before.calls {
+            let mut changes = vec![];
+            self.run_and_compare(call, &before.ignore, &mut changes)
+                .await?;
+            results.push((call.tool.clone(), changes));
+        }
+        Ok(results)
     }
 
     /// Runs the confirmed calls of `before` and compares their responses. Returns the changes and
@@ -227,20 +246,8 @@ impl CallRunner<'_> {
 
         let mut changes = vec![];
         for call in &calls {
-            match self.run(call).await? {
-                Some(answer) => compare_call(call, &answer, &before.ignore, &mut changes),
-                None => {
-                    let answer = Answer {
-                        failed: true,
-                        response: Value::Null,
-                        error: Some(format!(
-                            "no answer within {} seconds",
-                            self.timeout.as_secs()
-                        )),
-                    };
-                    compare_call(call, &answer, &before.ignore, &mut changes);
-                }
-            }
+            self.run_and_compare(call, &before.ignore, &mut changes)
+                .await?;
         }
         let not_run = before
             .calls
@@ -250,6 +257,24 @@ impl CallRunner<'_> {
             .map(|(_, call)| call.name.clone())
             .collect();
         Ok((changes, not_run))
+    }
+
+    async fn run_and_compare(
+        &self,
+        call: &BaselineCall,
+        ignore_in_all: &[String],
+        changes: &mut Vec<Change>,
+    ) -> DbResult<()> {
+        let answer = self.run(call).await?.unwrap_or_else(|| Answer {
+            failed: true,
+            response: Value::Null,
+            error: Some(format!(
+                "no answer within {} seconds",
+                self.timeout.as_secs()
+            )),
+        });
+        compare_call(call, &answer, ignore_in_all, changes);
+        Ok(())
     }
 
     /// A variable the environment lacks, or a secret missing from the keyring, is a mistake of

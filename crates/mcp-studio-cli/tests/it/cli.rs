@@ -112,3 +112,33 @@ fn a_wrong_call_is_a_usage_error() {
         assert_eq!(output.status.code(), Some(2), "{args:?}");
     }
 }
+
+#[test]
+fn compare_help_documents_every_option_and_the_exit_codes() {
+    let output = cli()
+        .args(["compare", "--help"])
+        .output()
+        .expect("run the binary");
+
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    for text in [
+        "<BASELINE>",
+        "--servers <FILE>",
+        "--server <NAME>",
+        "--fail-on <FAIL_ON>",
+        "breaking, unknown, any",
+        "--allow-tools",
+        "--format <FORMAT>",
+        "text, json",
+        "--junit <FILE>",
+        "--write",
+        "--timeout <SECONDS>",
+        "Exit codes:",
+        "0  no change that counts",
+        "1  at least one change that counts",
+        "2  the comparison could not be made",
+    ] {
+        assert!(stdout.contains(text), "{text} is missing in {stdout}");
+    }
+}

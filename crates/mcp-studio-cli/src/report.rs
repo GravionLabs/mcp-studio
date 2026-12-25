@@ -1,5 +1,5 @@
 //! What `run` and `test` print: text for people, or one JSON object for scripts. With `--junit`
-//! they also write a JUnit XML report, which CI systems show as tests.
+//! they and `compare` also write a JUnit XML report, which CI systems show as tests.
 //!
 //! Every value is masked before it is written, and before it is escaped or written as JSON, which
 //! would turn a secret into another text.
@@ -255,6 +255,23 @@ pub fn suite_junit(suite: &str, result: &VariantResult, redactor: &Redactor) -> 
 /// The JUnit report of a suite that ended before its cases had a result.
 pub fn failed_suite_junit(suite: &str, error: &str, redactor: &Redactor) -> String {
     junit(suite, &[JunitCase::run_error(error.to_owned())], redactor)
+}
+
+/// The JUnit report of a comparison: a test case per name, failed where there is a reason.
+pub fn comparison_junit(
+    server: &str,
+    cases: Vec<(String, Option<String>)>,
+    redactor: &Redactor,
+) -> String {
+    let cases: Vec<JunitCase> = cases
+        .into_iter()
+        .map(|(name, why)| JunitCase {
+            name,
+            duration_ms: None,
+            outcome: why.map_or(Outcome::Passed, Outcome::Failure),
+        })
+        .collect();
+    junit(server, &cases, redactor)
 }
 
 /// The most characters of the name of a test case.

@@ -395,6 +395,61 @@ the server could not be connected, or the run was cancelled) and 2 for usage and
 errors, such as an unknown server, a missing key, an invalid file, a suite without cases or a `--junit` file that cannot be
 written. [`--junit`](#junit-report) writes the cases as a JUnit report.
 
+## Compare a server with a baseline in CI
+
+`mcp-studio-cli compare` connects to a server, compares its tools, resources and prompts with a
+baseline file and fails on a change that breaks clients. The baseline is the file the app saves from a
+server's page; keep it in your repository. Install the program as described under
+[Run flows in CI](#run-flows-in-ci).
+
+```sh
+mcp-studio-cli compare baseline.json --servers servers.json --write   # create or renew the baseline
+mcp-studio-cli compare baseline.json --servers servers.json           # compare the server with it
+```
+
+`servers.json` is a client config in the `mcpServers` format, with secrets as described under
+[Secrets](#secrets). When it defines more than one server, name one with `--server <name>`.
+
+- `--fail-on breaking|unknown|any` sets which changes count: the breaking ones (the default), also
+  those the rules cannot judge, or every change.
+- The calls of a baseline are real tool calls, so they run only with `--allow-tools`. Without it they
+  are skipped and the output says how many. A call with a `{{variable}}` cannot run from the command
+  line: with `--allow-tools` it ends the program with exit code 2.
+- `--write` saves the baseline of the server instead of comparing. The calls of an existing file are
+  kept: with `--allow-tools` they run and their new responses are stored, without it they stay as
+  they are.
+- `--format json` prints one object and nothing else: `version` (`1`), `server`, `failOn`, `failed`,
+  `changes` (each with `kind`, `subject`, `name`, `path`, `impact`, `message` and, for a call,
+  `values`) and `callsSkipped`.
+- `--junit <file>` writes one test case per tool, failed when the tool or one of its calls has a
+  change that counts. Such a change of the server, a resource or a prompt has a test case of its own.
+  When the comparison cannot be made after the file was created, the file holds one errored case
+  `run`.
+- `--timeout <seconds>` gives up after that time.
+
+| Code | Meaning                                                                                                                             |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | no change that counts, or with `--write` the file was written                                                                       |
+| 1    | at least one change that counts                                                                                                     |
+| 2    | the comparison could not be made: usage error, unreadable or invalid file, unknown server, missing secret, no connection, a timeout |
+
+`mcp-studio-cli compare --help` lists every option. In GitHub Actions, with `baseline.json` and
+`servers.json` in your repository and your server installed by an earlier step:
+
+```yaml
+- uses: dtolnay/rust-toolchain@stable
+- run: cargo install --locked --git https://github.com/GravionLabs/mcp-studio mcp-studio-cli
+- run: >
+    mcp-studio-cli compare baseline.json --servers servers.json --junit compare.xml
+  env:
+    MCP_STUDIO_SECRET_API_TOKEN: ${{ secrets.API_TOKEN }}
+- uses: actions/upload-artifact@v7
+  if: always()
+  with:
+    name: mcp-studio-compare
+    path: compare.xml
+```
+
 ## Documents
 
 - [Product spec](docs/specs/product-spec.md)
