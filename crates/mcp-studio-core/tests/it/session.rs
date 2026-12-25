@@ -2,7 +2,7 @@
 
 use crate::support::{command, server_binary, server_command, wait_for_row, wait_until};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     process::Stdio,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -232,6 +232,26 @@ async fn the_calls_of_a_baseline_are_saved_and_run_again() {
         .await
         .unwrap();
 
+    // A call of another server is neither offered nor run, also when its tool has the same name.
+    let other_server = h
+        .registry
+        .create(stdio_server(&server_command(), &["other"]))
+        .await
+        .unwrap();
+    let foreign = collections
+        .save_request(SavedRequestInput {
+            collection_id: folder.id.clone(),
+            server_id: other_server.id.clone(),
+            method: "tools/call".into(),
+            name: "elsewhere".into(),
+            tool_name: Some("echo".into()),
+            arguments: JsonValue(json!({"message": "hi"})),
+            notes: String::new(),
+        })
+        .await
+        .unwrap()
+        .id;
+
     h.manager.connect(&server.id, None).await.expect("connect");
     let mut runner = CallRunner {
         sessions: &h.manager,
@@ -240,7 +260,13 @@ async fn the_calls_of_a_baseline_are_saved_and_run_again() {
         timeout: Duration::from_secs(20),
     };
     let offers = runner.offers(&collections).await.unwrap();
+    let offered: BTreeSet<_> = offers.iter().map(|o| &o.request_id).collect();
     assert_eq!(offers.len(), 4);
+    assert_eq!(
+        offered,
+        BTreeSet::from([&echo, &slow, &literal, &broken]),
+        "{offers:?}"
+    );
     // The reference server marks none of these tools as read-only.
     assert!(offers.iter().all(|o| !o.read_only), "{offers:?}");
 
@@ -249,6 +275,12 @@ async fn the_calls_of_a_baseline_are_saved_and_run_again() {
         exact: true,
         ignore: vec![],
     };
+    let error = runner
+        .baseline(&collections, &[pick(&foreign)], vec![])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains(&format!("request {foreign}")), "{error}");
     let error = runner
         .baseline(&collections, &[pick(&literal)], vec![])
         .await
