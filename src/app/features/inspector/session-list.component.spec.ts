@@ -178,6 +178,37 @@ describe("imported sessions in the inspector", () => {
     expect(called("mockCreate")).toEqual([]);
   });
 
+  it("passes an empty name on to be refused", async () => {
+    const { press, called } = await open(
+      {
+        mockCreate: () => {
+          throw new Error("enter a name for the mock");
+        },
+      },
+      true,
+      null,
+      "",
+    );
+
+    await press("Sessions…");
+    await press("Create mock…");
+
+    expect(called("mockCreate")[0]?.args).toEqual(["rec", ""]);
+    expect(JSON.stringify(TestBed.inject(ToastService).toasts().at(-1))).toContain("enter a name");
+  });
+
+  it("loads the mocks again after making one", async () => {
+    const { press, called } = await open({
+      mockCreate: { id: "m", name: "shop", url: "u", createdAt: 1, responses: 1, handshakes: [] },
+      mockList: [],
+    });
+
+    await press("Sessions…");
+    await press("Create mock…");
+
+    expect(called("mockList")).toHaveLength(1);
+  });
+
   it("says why a mock is refused", async () => {
     const { press } = await open({
       mockCreate: () => {

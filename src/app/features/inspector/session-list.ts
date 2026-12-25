@@ -13,6 +13,7 @@ import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { describeError } from "../../core/ipc-error";
+import { MocksStore } from "../mocks/mocks.store";
 import { importedMark, sessionLabel } from "./inspector.model";
 import { InspectorStore } from "./inspector.store";
 
@@ -33,6 +34,7 @@ export class SessionList implements OnInit {
 
   private readonly ipc = inject(TauriIpcService);
   private readonly store = inject(InspectorStore);
+  private readonly mocks = inject(MocksStore);
   private readonly dialogs = inject(DialogService);
   private readonly toasts = inject(ToastService);
   private readonly dialog = viewChild.required<ElementRef<HTMLElement>>("dialog");
@@ -51,10 +53,11 @@ export class SessionList implements OnInit {
   }
 
   protected async createMock(session: SessionSummary): Promise<void> {
-    const name = await this.dialogs.prompt("Name of the mock", "", "Create");
+    // An empty name is passed on, so that it is refused with a message.
+    const name = await this.dialogs.prompt("Name of the mock", "", "Create", true);
     if (name === null) return;
     try {
-      const mock = await this.ipc.mockCreate(session.id, name);
+      const mock = await this.mocks.create(session.id, name);
       this.toasts.success(`Mock ${mock.name} is served at ${mock.url}`);
     } catch (error) {
       this.toasts.fail("Could not create the mock", error);

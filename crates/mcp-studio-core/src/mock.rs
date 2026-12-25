@@ -34,7 +34,7 @@ pub struct Mock {
     /// The recorded responses it holds.
     #[specta(type = u32)]
     pub responses: i64,
-    /// The handshakes it can answer.
+    /// The handshakes it can answer with a result.
     pub handshakes: Vec<MockHandshake>,
 }
 
@@ -214,7 +214,8 @@ pub async fn list(db: &Db) -> DbResult<Vec<Mock>> {
     for (id, name, created_at, responses) in rows {
         let recorded: Vec<(String, String)> = sqlx::query_as(
             "SELECT method, params FROM mock_responses \
-             WHERE mock_id = ? AND method IN ('initialize', 'server/discover') ORDER BY position",
+             WHERE mock_id = ? AND method IN ('initialize', 'server/discover') AND error IS NULL \
+             ORDER BY position",
         )
         .bind(&id)
         .fetch_all(db.pool())
@@ -689,6 +690,12 @@ mod tests {
                 result(1, "hello"),
                 request(2, "server/discover", json!({"_meta": {}})),
                 result(2, "found"),
+                // A probe that was answered with an error is no handshake the mock holds.
+                request(3, "server/discover", json!({"other": true})),
+                (
+                    "in",
+                    json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32601}}),
+                ),
             ],
         )
         .await;
@@ -727,6 +734,6 @@ mod tests {
             .fetch_one(db.pool())
             .await
             .unwrap();
-        assert_eq!(responses, 2);
+        assert_eq!(responses, 3);
     }
 }

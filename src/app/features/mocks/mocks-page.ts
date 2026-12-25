@@ -3,10 +3,10 @@ import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/cor
 import type { Mock, MockHandshake } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { describeError } from "../../core/ipc-error";
-import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
 import { describeHandshake } from "./mocks.model";
+import { MocksStore } from "./mocks.store";
 
 /** The mocks with their address; removes them. A mock is made in the inspector's session list. */
 @Component({
@@ -16,11 +16,11 @@ import { describeHandshake } from "./mocks.model";
   styleUrl: "./mocks-page.css",
 })
 export class MocksPage implements OnInit {
-  private readonly ipc = inject(TauriIpcService);
+  private readonly store = inject(MocksStore);
   private readonly dialogs = inject(DialogService);
   private readonly toasts = inject(ToastService);
 
-  protected readonly mocks = signal<Mock[] | null>(null);
+  protected readonly mocks = this.store.mocks;
   protected readonly problem = signal("");
 
   constructor() {
@@ -51,7 +51,7 @@ export class MocksPage implements OnInit {
     });
     if (!confirmed) return;
     try {
-      await this.ipc.mockRemove(mock.id);
+      await this.store.remove(mock.id);
     } catch (error) {
       this.toasts.fail("Could not remove the mock", error);
     }
@@ -60,7 +60,7 @@ export class MocksPage implements OnInit {
 
   private async load(): Promise<void> {
     try {
-      this.mocks.set(await this.ipc.mockList());
+      await this.store.load();
       this.problem.set("");
     } catch (error) {
       this.problem.set(describeError(error));

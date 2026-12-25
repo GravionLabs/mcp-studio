@@ -648,7 +648,7 @@ export type Mock = {
 	createdAt: number,
 	/**  The recorded responses it holds. */
 	responses: number,
-	/**  The handshakes it can answer. */
+	/**  The handshakes it can answer with a result. */
 	handshakes: MockHandshake[],
 };
 
