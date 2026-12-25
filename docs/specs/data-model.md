@@ -78,7 +78,8 @@ unknown when they change.
 Comparing calls runs them again, one after the other, each with a limit of 60 seconds, with the
 active environment. By default the structure of the responses is compared: added, missing and
 differently typed fields. The elements of a list count as one (`*`), so their number and order do
-not matter, and an empty list says nothing about its elements. With `exact`, values and list
+not matter, and an empty list says nothing about its elements. A field is missing when no element
+has it any more, or when every element had it and one lacks it now. With `exact`, values and list
 positions count too. `ignore` holds JSON pointers into the response, where `*` stands for one level,
 and covers what is below them. A missing field, another type, another value (`exact`) and a call
 that fails now and did not before are breaking; an added field is compatible.

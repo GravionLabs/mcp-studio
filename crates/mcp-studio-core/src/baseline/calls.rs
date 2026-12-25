@@ -417,34 +417,36 @@ fn escape(key: &str) -> String {
     key.replace('~', "~0").replace('/', "~1")
 }
 
-/// `value` without what the patterns point at.
-fn prune(value: &Value, at: &mut Vec<String>, patterns: &[Vec<&str>]) -> Value {
-    let ignored = |at: &[String]| {
-        patterns.iter().any(|pattern| {
+/// The paths of a response that are not compared. They are checked while comparing, so that the
+/// other elements of a list keep their positions.
+struct Ignored<'a>(Vec<Vec<&'a str>>);
+
+impl<'a> Ignored<'a> {
+    fn new(pointers: impl Iterator<Item = &'a String>) -> Self {
+        Self(pointers.map(|p| p.split('/').skip(1).collect()).collect())
+    }
+
+    fn covers(&self, at: &[String]) -> bool {
+        self.0.iter().any(|pattern| {
             pattern.len() == at.len() && pattern.iter().zip(at).all(|(p, s)| *p == "*" || p == s)
         })
-    };
-    let mut child = |key: String, value: &Value| {
-        at.push(key);
-        let kept = (!ignored(at)).then(|| prune(value, at, patterns));
-        at.pop();
-        kept
-    };
-    match value {
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .filter_map(|(k, v)| Some((k.clone(), child(escape(k), v)?)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(
-            items
-                .iter()
-                .enumerate()
-                .filter_map(|(i, v)| child(i.to_string(), v))
-                .collect(),
-        ),
-        other => other.clone(),
     }
+}
+
+fn pointer(at: &[String]) -> String {
+    at.iter().map(|segment| format!("/{segment}")).collect()
+}
+
+fn child(at: &[String], segment: String) -> Vec<String> {
+    let mut at = at.to_vec();
+    at.push(segment);
+    at
+}
+
+/// A value of a response with where it was found.
+struct Found<'v> {
+    at: Vec<String>,
+    value: &'v Value,
 }
 
 fn type_name(value: &Value) -> &'static str {
@@ -461,6 +463,7 @@ fn type_name(value: &Value) -> &'static str {
 struct Differences<'a> {
     call: &'a str,
     list: &'a mut Vec<Change>,
+    ignored: Ignored<'a>,
 }
 
 impl Differences<'_> {
@@ -524,38 +527,26 @@ impl Differences<'_> {
         );
     }
 
-    fn exact(&mut self, path: &str, before: &Value, after: &Value) {
+    fn exact(&mut self, at: &mut Vec<String>, before: &Value, after: &Value) {
         match (before, after) {
             (Value::Object(a), Value::Object(b)) => {
                 let keys: BTreeSet<&String> = a.keys().chain(b.keys()).collect();
                 for key in keys {
-                    let at = format!("{path}/{}", escape(key));
-                    match (a.get(key), b.get(key)) {
-                        (Some(a), Some(b)) => self.exact(&at, a, b),
-                        (Some(a), None) => self.missing(&at, a),
-                        (None, Some(b)) => self.added(&at, b),
-                        (None, None) => {}
-                    }
+                    self.exact_child(at, escape(key), a.get(key), b.get(key));
                 }
             }
             (Value::Array(a), Value::Array(b)) => {
                 for i in 0..a.len().max(b.len()) {
-                    let at = format!("{path}/{i}");
-                    match (a.get(i), b.get(i)) {
-                        (Some(a), Some(b)) => self.exact(&at, a, b),
-                        (Some(a), None) => self.missing(&at, a),
-                        (None, Some(b)) => self.added(&at, b),
-                        (None, None) => {}
-                    }
+                    self.exact_child(at, i.to_string(), a.get(i), b.get(i));
                 }
             }
             (a, b) if a == b => {}
             (a, b) if type_name(a) != type_name(b) => {
-                self.type_changed(path, a, b, (type_name(a), type_name(b)));
+                self.type_changed(&pointer(at), a, b, (type_name(a), type_name(b)));
             }
             (a, b) => self.push(
                 ChangeKind::Changed,
-                path,
+                &pointer(at),
                 Impact::Breaking,
                 "value changed",
                 Some(a),
@@ -564,55 +555,104 @@ impl Differences<'_> {
         }
     }
 
+    fn exact_child(
+        &mut self,
+        at: &mut Vec<String>,
+        segment: String,
+        before: Option<&Value>,
+        after: Option<&Value>,
+    ) {
+        at.push(segment);
+        if !self.ignored.covers(at) {
+            match (before, after) {
+                (Some(a), Some(b)) => self.exact(at, a, b),
+                (Some(a), None) => self.missing(&pointer(at), a),
+                (None, Some(b)) => self.added(&pointer(at), b),
+                (None, None) => {}
+            }
+        }
+        at.pop();
+    }
+
+    /// The values of `key` in the objects, and whether one of the objects lacks it.
+    fn field<'v>(&self, objects: &[&Found<'v>], key: &str) -> (Vec<Found<'v>>, bool) {
+        let mut values = vec![];
+        let mut lacking = false;
+        for object in objects {
+            let at = child(&object.at, escape(key));
+            if self.ignored.covers(&at) {
+                continue;
+            }
+            match object.value.get(key) {
+                Some(value) => values.push(Found { at, value }),
+                None => lacking = true,
+            }
+        }
+        (values, lacking)
+    }
+
+    fn elements<'v>(&self, values: &[Found<'v>]) -> Vec<Found<'v>> {
+        values
+            .iter()
+            .filter_map(|found| Some((found, found.value.as_array()?)))
+            .flat_map(|(found, items)| {
+                items.iter().enumerate().map(|(i, value)| Found {
+                    at: child(&found.at, i.to_string()),
+                    value,
+                })
+            })
+            .filter(|element| !self.ignored.covers(&element.at))
+            .collect()
+    }
+
     /// Compares the shapes of all values found at one path. The elements of a list are one path,
     /// `*`, so that the number and the order of results do not count.
-    fn structure(&mut self, path: &str, before: &[&Value], after: &[&Value]) {
-        let types = |values: &[&Value]| -> BTreeSet<&'static str> {
-            values.iter().map(|v| type_name(v)).collect()
+    fn structure(&mut self, path: &str, before: &[Found<'_>], after: &[Found<'_>]) {
+        let types = |values: &[Found<'_>]| -> BTreeSet<&'static str> {
+            values.iter().map(|v| type_name(v.value)).collect()
         };
         let (old, new) = (types(before), types(after));
-        if let Some(unknown) = after.iter().find(|v| !old.contains(type_name(v))) {
+        if let Some(unknown) = after.iter().find(|v| !old.contains(type_name(v.value))) {
             let join = |set: &BTreeSet<&str>| set.iter().copied().collect::<Vec<_>>().join(" or ");
-            self.type_changed(path, before[0], unknown, (&join(&old), &join(&new)));
+            self.type_changed(
+                path,
+                before[0].value,
+                unknown.value,
+                (&join(&old), &join(&new)),
+            );
         }
 
-        let objects = |values: &[&'_ Value]| values.iter().any(|v| v.is_object());
-        if objects(before) && objects(after) {
-            let keys: BTreeSet<&String> = before
+        let old_objects: Vec<_> = before.iter().filter(|v| v.value.is_object()).collect();
+        let new_objects: Vec<_> = after.iter().filter(|v| v.value.is_object()).collect();
+        if !old_objects.is_empty() && !new_objects.is_empty() {
+            let keys: BTreeSet<&String> = old_objects
                 .iter()
-                .chain(after)
-                .filter_map(|v| v.as_object())
+                .chain(&new_objects)
+                .filter_map(|v| v.value.as_object())
                 .flat_map(|map| map.keys())
                 .collect();
             for key in keys {
                 let at = format!("{path}/{}", escape(key));
-                let a: Vec<_> = before.iter().filter_map(|v| v.get(key)).collect();
-                let b: Vec<_> = after.iter().filter_map(|v| v.get(key)).collect();
+                let (a, optional) = self.field(&old_objects, key);
+                let (b, lacking) = self.field(&new_objects, key);
                 match (a.first(), b.first()) {
-                    (Some(_), Some(_)) => self.structure(&at, &a, &b),
-                    (Some(a), None) => self.missing(&at, a),
-                    (None, Some(b)) => self.added(&at, b),
-                    (None, None) => {}
+                    (Some(first), Some(_)) => {
+                        // A field every object had is one a client relies on.
+                        if lacking && !optional {
+                            self.missing(&at, first.value);
+                        }
+                        self.structure(&at, &a, &b);
+                    }
+                    (Some(first), None) if lacking => self.missing(&at, first.value),
+                    (None, Some(first)) if optional => self.added(&at, first.value),
+                    _ => {}
                 }
             }
         }
 
-        let elements = |values: &[&'_ Value]| -> Vec<Value> {
-            values
-                .iter()
-                .filter_map(|v| v.as_array())
-                .flatten()
-                .cloned()
-                .collect()
-        };
-        let (a, b) = (elements(before), elements(after));
+        let (a, b) = (self.elements(before), self.elements(after));
         if !a.is_empty() && !b.is_empty() {
-            let at = format!("{path}/*");
-            self.structure(
-                &at,
-                &a.iter().collect::<Vec<_>>(),
-                &b.iter().collect::<Vec<_>>(),
-            );
+            self.structure(&format!("{path}/*"), &a, &b);
         }
     }
 }
@@ -627,6 +667,7 @@ pub(super) fn compare_call(
     let mut found = Differences {
         call: &call.name,
         list: changes,
+        ignored: Ignored::new(call.ignore.iter().chain(ignore_in_all)),
     };
     let after = now
         .error
@@ -653,18 +694,11 @@ pub(super) fn compare_call(
     if call.response.0.is_null() || now.response.is_null() {
         return;
     }
-    let patterns: Vec<Vec<&str>> = call
-        .ignore
-        .iter()
-        .chain(ignore_in_all)
-        .map(|p| p.split('/').skip(1).collect())
-        .collect();
-    let before = prune(&call.response.0, &mut vec![], &patterns);
-    let after = prune(&now.response, &mut vec![], &patterns);
     if call.exact {
-        found.exact("", &before, &after);
+        found.exact(&mut vec![], &call.response.0, &now.response);
     } else {
-        found.structure("", &[&before], &[&after]);
+        let top = |value| [Found { at: vec![], value }];
+        found.structure("", &top(&call.response.0), &top(&now.response));
     }
 }
 
@@ -742,6 +776,53 @@ mod tests {
                 "type changed from null or number to string",
                 Impact::Breaking
             )]
+        );
+    }
+
+    #[test]
+    fn a_field_some_elements_lack_now_is_missing() {
+        let before = call(
+            json!({"l": [{"id": 1, "name": "a"}, {"id": 2, "name": "b"}]}),
+            false,
+            &[],
+        );
+        let now = json!({"l": [{"id": 1, "name": "a"}, {"id": 2}]});
+        assert_eq!(
+            differences(&before, false, now, &[]),
+            [row("/l/*/name", "field missing", Impact::Breaking)]
+        );
+    }
+
+    #[test]
+    fn a_field_that_was_optional_may_be_lacking() {
+        let before = call(
+            json!({"l": [{"id": 1, "name": "a"}, {"id": 2}]}),
+            false,
+            &[],
+        );
+        let now = json!({"l": [{"id": 3}, {"id": 4, "name": "d"}, {"id": 5}]});
+        assert_eq!(differences(&before, false, now, &[]), []);
+    }
+
+    #[test]
+    fn an_ignored_field_of_one_element_does_not_make_it_optional() {
+        let before = json!({"l": [{"id": 1, "v": 1}, {"id": 2, "v": 2}]});
+        let before = call(before, false, &["/l/1/v"]);
+        let now = json!({"l": [{"id": 1}, {"id": 2}]});
+        assert_eq!(
+            differences(&before, false, now, &[]),
+            [row("/l/*/v", "field missing", Impact::Breaking)]
+        );
+        let now = json!({"l": [{"id": 1, "v": 1}, {"id": 2}]});
+        assert_eq!(differences(&before, false, now, &[]), []);
+    }
+
+    #[test]
+    fn an_ignored_element_keeps_the_positions_of_the_others() {
+        let before = call(json!({"l": ["a", "b", "c"]}), true, &["/l/0"]);
+        assert_eq!(
+            differences(&before, false, json!({"l": ["z", "b", "X"]}), &[]),
+            [row("/l/2", "value changed", Impact::Breaking)]
         );
     }
 
