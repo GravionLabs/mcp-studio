@@ -2,12 +2,16 @@
 //! `measure_wrong` with an `outputSchema` (one keeps it, one breaks it), and tools that
 //! ask the client for something: `sample` (sampling), `elicit` (elicitation) and `roots` (roots).
 //! Those three ask with a request to the client, or, from protocol 2026-07-28 on, with an
-//! `InputRequiredResult` that the client answers by calling the tool again.
+//! `InputRequiredResult` that the client answers by calling the tool again. With `--suspicious` it also
+//! offers the tools of [`SUSPICIOUS_TOOLS`] for the security rules of the lint.
 
 // Sampling and roots are deprecated in the MCP spec (SEP-2577), but servers still use them.
 #![allow(deprecated)]
 
 pub mod oauth;
+mod suspicious;
+
+pub use suspicious::SUSPICIOUS_TOOLS;
 
 use std::{
     future::Future,
@@ -142,6 +146,14 @@ impl TestServer {
             legacy: true,
             ..Self::new()
         }
+    }
+
+    /// Also offers the tools of [`SUSPICIOUS_TOOLS`], as the `--suspicious` flag says.
+    pub fn with_suspicious(mut self, suspicious: bool) -> Self {
+        if suspicious {
+            suspicious::add_tools(&mut self.tool_router);
+        }
+        self
     }
 
     /// [`Self::legacy`] or [`Self::new`], as the `--legacy` flag says.

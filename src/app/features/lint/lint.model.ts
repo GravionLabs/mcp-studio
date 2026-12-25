@@ -26,6 +26,26 @@ export function groupByTool(report: LintReport): ToolFindings[] {
   return [...groups].map(([tool, findings]) => ({ tool, findings, severity: worst(findings) }));
 }
 
+const SECURITY_RULES: ReadonlySet<LintRule> = new Set(["instructionToModel", "suspiciousText"]);
+
+export interface FindingSection {
+  /** `"Security"`, or `null` for the findings about quality. */
+  title: string | null;
+  groups: ToolFindings[];
+}
+
+/** The security findings as a group of their own, before the others; empty sections are left out. */
+export function sections(report: LintReport): FindingSection[] {
+  const section = (title: string | null, security: boolean): FindingSection => ({
+    title,
+    groups: groupByTool({
+      ...report,
+      findings: report.findings.filter((f) => SECURITY_RULES.has(f.rule) === security),
+    }),
+  });
+  return [section("Security", true), section(null, false)].filter((s) => s.groups.length > 0);
+}
+
 export function countBySeverity(report: LintReport): Record<Severity, number> {
   const counts: Record<Severity, number> = { error: 0, warning: 0, info: 0 };
   for (const finding of report.findings) counts[finding.severity] += 1;
@@ -41,6 +61,8 @@ const RULE_TITLES: Record<LintRule, string> = {
   overlappingTools: "Overlapping tools",
   oversizedDefinition: "Oversized definition",
   oversizedServer: "Oversized server",
+  instructionToModel: "Instruction to the model",
+  suspiciousText: "Suspicious text",
   undeclaredOutput: "Undeclared output",
 };
 

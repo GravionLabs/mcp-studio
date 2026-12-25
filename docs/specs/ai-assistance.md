@@ -9,17 +9,26 @@ Models choose tools by reading their names, descriptions, and parameters, so a v
 definition costs accuracy and context. The lint checks the tools of a connected server offline, with
 heuristics, and shows the result on the server page ("Tool quality"). Findings are hints, not proof.
 
-| Rule                   | Severity | Reported when                                                                                                                            |
-| ---------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `missingDescription`   | error    | the tool has no description (or only blanks)                                                                                             |
-| `vagueDescription`     | warning  | fewer than 4 words, only the words of the name (`list_issues`: "Lists the issues"), or a vague word such as _various_, _stuff_, _helper_ |
-| `unknownRequired`      | error    | `required` names a parameter that is not declared                                                                                        |
-| `missingRequired`      | warning  | the schema declares parameters but marks none as required                                                                                |
-| `undescribedParameter` | info     | parameters without a description (listed in one finding per tool)                                                                        |
-| `overlappingTools`     | warning  | two descriptions share at least 60 % of their distinctive words (one finding per pair)                                                   |
-| `oversizedDefinition`  | warning  | one definition takes more than about 1200 estimated tokens                                                                               |
-| `oversizedServer`      | warning  | all definitions together take more than about 12000 estimated tokens                                                                     |
-| `undeclaredOutput`     | info     | the history shows a successful call that returned `structuredContent`, but the tool declares no `outputSchema`                           |
+| Rule                   | Severity | Reported when                                                                                                                                                                                                                   |
+| ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `missingDescription`   | error    | the tool has no description (or only blanks)                                                                                                                                                                                    |
+| `vagueDescription`     | warning  | fewer than 4 words, only the words of the name (`list_issues`: "Lists the issues"), or a vague word such as _various_, _stuff_, _helper_                                                                                        |
+| `unknownRequired`      | error    | `required` names a parameter that is not declared                                                                                                                                                                               |
+| `missingRequired`      | warning  | the schema declares parameters but marks none as required                                                                                                                                                                       |
+| `undescribedParameter` | info     | parameters without a description (listed in one finding per tool)                                                                                                                                                               |
+| `overlappingTools`     | warning  | two descriptions share at least 60 % of their distinctive words (one finding per pair)                                                                                                                                          |
+| `oversizedDefinition`  | warning  | one definition takes more than about 1200 estimated tokens                                                                                                                                                                      |
+| `oversizedServer`      | warning  | all definitions together take more than about 12000 estimated tokens                                                                                                                                                            |
+| `instructionToModel`   | warning  | a text asks to ignore other instructions or to keep something from the user, has a tag such as `<IMPORTANT>`, orders to call another tool of the server first, or names a file that holds secrets (`~/.ssh`, `.env`, key files) |
+| `suspiciousText`       | error    | a text has zero-width, bidirectional control or Unicode tag characters; joiners in emoji and in scripts such as Persian, and the flags of England, Scotland and Wales, are ordinary                                             |
+| `suspiciousText`       | warning  | a text has a string of 40 or more characters that looks like base64, or at least 100 blank characters or 10 line breaks with text after them                                                                                    |
+| `undeclaredOutput`     | info     | the history shows a successful call that returned `structuredContent`, but the tool declares no `outputSchema`                                                                                                                  |
+
+The two rules `instructionToModel` and `suspiciousText` are about **security**. They read the name, title and
+description of a tool and every name, title and description in its `inputSchema`, however deeply nested. Each
+finding quotes the place, with invisible characters written as `U+XXXX`, and says why it may be a risk. The
+server page and the generated documentation list them in a group "Security". Harmless text can match, and text
+written to evade the patterns (another language, other words) is not found.
 
 Words are compared in lower case, split at `_`, `-` and camelCase, without common stop words and with
 a crude stem (`lists`, `listed` and `list` are one word). Token counts are the offline estimates of the
@@ -43,7 +52,10 @@ or saved as a `.md` file. It needs no model and sends nothing anywhere; it is bu
   distinct arguments, shown with the arguments and the start of the result (400 characters), and the
   different error messages with how often and when they happened. History results are already
   masked and size limited when they are stored. Cancelled calls are ignored.
-- **the lint** of the tool: a "Documentation gaps" list when the description is missing or vague
+- **the lint** of the tool: a "Security" list for the security findings, and a "Documentation gaps"
+  list for the other warnings and errors (such as a missing or vague description)
+
+Text of the definitions is escaped where it could be read as HTML.
 
 Tools are sorted by name and the text is deterministic for the same input apart from the date line,
 so it can be kept in Git and diffed.
