@@ -269,6 +269,14 @@
                       <span class="problem" role="alert">{{ problem }}</span>
                     }
                   </div>
+                  <label class="check">
+                    <input
+                      type="checkbox"
+                      [checked]="step.checkOutput === true"
+                      (change)="setCheckOutput(step.id, $event)"
+                    />
+                    Fail when the result breaks the output schema of the tool
+                  </label>
                 }
                 @case ("condition") {
                   <div class="field">
@@ -342,7 +350,17 @@
               </p>
             }
           }
-          @if ((validation()?.issues ?? []).length === 0) {
+          @for (warning of validation()?.warnings ?? []; track $index) {
+            <p class="warning">
+              @if (warning.stepId; as stepId) {
+                <button type="button" class="link" (click)="select(stepId)">{{ stepId }}</button>:
+              }
+              Warning: {{ warning.message }}
+            </p>
+          }
+          @if (
+            (validation()?.issues ?? []).length === 0 && (validation()?.warnings ?? []).length === 0
+          ) {
             <p class="ok">No problems found.</p>
           }
           @if ((validation()?.uncheckedServers ?? []).length > 0) {

@@ -41,6 +41,7 @@ use crate::{
         StopReason, StreamEvent, ToolDefinition, Usage,
     },
     model::JsonValue,
+    output_check::{self, OutputCheck, OutputViolation},
     settings::Settings,
     trace::{self, NewSpan, SpanKind, SpanStatus},
 };
@@ -679,6 +680,7 @@ impl FlowEngine {
                 server,
                 tool,
                 arguments,
+                check_output,
             } => {
                 let raw = Value::Object(
                     arguments
@@ -709,15 +711,20 @@ impl FlowEngine {
                             text
                         }))
                     }
-                    ToolCall::Ran(outcome) => Ok((
-                        json!({
-                            "result": result_text(&outcome.result),
-                            "content": outcome.result["content"],
-                            "structured": outcome.result["structuredContent"],
-                            "isError": false,
-                        }),
-                        None,
-                    )),
+                    ToolCall::Ran(outcome) => {
+                        if *check_output {
+                            check_result(&ctx.catalog, server, tool, &outcome.result)?;
+                        }
+                        Ok((
+                            json!({
+                                "result": result_text(&outcome.result),
+                                "content": outcome.result["content"],
+                                "structured": outcome.result["structuredContent"],
+                                "isError": false,
+                            }),
+                            None,
+                        ))
+                    }
                 }
             }
             StepKind::Llm {
@@ -922,6 +929,7 @@ impl FlowEngine {
         if ctx.cancel.is_cancelled() {
             return Err(Stop::Cancelled);
         }
+        let schema = output_schema(&ctx.catalog, server, tool).cloned();
         let record = |result: Option<Value>, is_error: bool, denied: bool| RecordedCall {
             seq: 0,
             step_id: step_id.to_owned(),
@@ -931,6 +939,7 @@ impl FlowEngine {
             result: result.map(JsonValue),
             is_error,
             denied,
+            output_schema: schema.clone(),
         };
 
         if self.tools.is_live() && !ctx.policy.allows(server, tool) {
@@ -1015,6 +1024,47 @@ impl FlowEngine {
             }
         }
     }
+}
+
+fn output_schema<'a>(catalog: &'a ToolCatalog, server: &str, tool: &str) -> Option<&'a JsonValue> {
+    catalog
+        .get(server)?
+        .iter()
+        .find(|t| t.name == tool)?
+        .output_schema
+        .as_ref()
+}
+
+/// Fails when the result of a tool step breaks the `outputSchema` of the tool. A tool that declares
+/// none has nothing to break; the validation of the flow warns about it.
+fn check_result(
+    catalog: &ToolCatalog,
+    server: &str,
+    tool: &str,
+    result: &Value,
+) -> Result<(), Stop> {
+    let Some(schema) = output_schema(catalog, server, tool) else {
+        return Ok(());
+    };
+    let content = result.get("structuredContent").filter(|c| !c.is_null());
+    let OutputCheck::Violations { violations } = output_check::check_content(&schema.0, content)
+    else {
+        return Ok(());
+    };
+    let list: Vec<String> = violations
+        .iter()
+        .map(|OutputViolation { pointer, message }| {
+            if pointer.is_empty() {
+                message.clone()
+            } else {
+                format!("`{pointer}`: {message}")
+            }
+        })
+        .collect();
+    Err(Stop::Failed(format!(
+        "the result does not match the output schema of the tool: {}",
+        list.join("; ")
+    )))
 }
 
 /// Problems with servers and tools: a replay does not call them, so it does not check them.
@@ -2400,5 +2450,134 @@ mod tests {
         }
         .normalized();
         assert_eq!(cleaned.allow, ["a", "b"]);
+    }
+
+    // ---- checkOutput ----------------------------------------------------------------------
+
+    /// A server whose `list_issues` declares an `outputSchema` and answers with `structured`.
+    fn counting_tools(structured: Value) -> FakeTools {
+        let mut tools = FakeTools::new(vec![Ok(ToolOutcome {
+            result: json!({ "content": [], "structuredContent": structured }),
+            is_error: false,
+        })]);
+        for info in tools.servers.get_mut("github").unwrap() {
+            info.output_schema = Some(JsonValue(json!({
+                "type": "object",
+                "properties": { "count": { "type": "integer" } },
+                "required": ["count"]
+            })));
+        }
+        tools
+    }
+
+    fn counting_flow(check_output: bool) -> Flow {
+        flow(json!({
+            "version": 1,
+            "name": "count",
+            "steps": [
+                { "id": "issues", "type": "tool", "server": "github", "tool": "list_issues",
+                  "arguments": { "repo": "a/b" }, "checkOutput": check_output },
+                { "id": "outputs", "type": "output",
+                  "outputs": { "found": "{{ steps.issues.structured }}" } }
+            ]
+        }))
+    }
+
+    async fn counted(structured: Value, check_output: bool) -> (Harness, FlowRun) {
+        let h = harness(
+            counting_tools(structured),
+            ScriptedProvider::new(vec![]),
+            Arc::default(),
+        )
+        .await;
+        let run = run(&h, counting_flow(check_output), RunInputs::new()).await;
+        (h, run)
+    }
+
+    #[tokio::test]
+    async fn a_violation_fails_the_step_only_with_check_output() {
+        let (_, failed) = counted(json!({ "count": "three" }), true).await;
+        assert_eq!(failed.status, RunStatus::Failed);
+        assert_eq!(failed.steps.len(), 1);
+        assert_eq!(failed.steps[0].status, StepStatus::Failed);
+        let error = failed.steps[0].error.as_deref().unwrap();
+        assert!(error.contains("output schema"), "{error}");
+        assert!(error.contains("`/count`: "), "{error}");
+        assert!(error.contains("integer"), "{error}");
+
+        let (_, unchecked) = counted(json!({ "count": "three" }), false).await;
+        assert_eq!(
+            unchecked.status,
+            RunStatus::Succeeded,
+            "{:?}",
+            unchecked.error
+        );
+
+        let (_, valid) = counted(json!({ "count": 3 }), true).await;
+        assert_eq!(valid.status, RunStatus::Succeeded, "{:?}", valid.error);
+
+        // A violation of the whole value, and a result without structured content.
+        let (_, missing) = counted(json!({}), true).await;
+        let error = missing.steps[0].error.as_deref().unwrap();
+        assert!(error.contains("\"count\""), "{error}");
+        let (_, none) = counted(Value::Null, true).await;
+        let error = none.steps[0].error.as_deref().unwrap();
+        assert!(error.contains("no structuredContent"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn check_output_of_a_tool_without_a_schema_does_not_fail_the_run() {
+        let h = harness(
+            FakeTools::new(vec![]),
+            ScriptedProvider::new(vec![]),
+            Arc::default(),
+        )
+        .await;
+        let run = run(&h, counting_flow(true), RunInputs::new()).await;
+        assert_eq!(run.status, RunStatus::Succeeded, "{:?}", run.error);
+    }
+
+    #[tokio::test]
+    async fn a_replay_checks_the_recorded_result_with_and_without_the_server() {
+        // Recorded without the check, then replayed with it turned on and off.
+        let (h, original) = counted(json!({ "count": "three" }), false).await;
+        assert_eq!(
+            original.status,
+            RunStatus::Succeeded,
+            "{:?}",
+            original.error
+        );
+
+        let catalogs: [Option<Arc<dyn ToolRunner>>; 3] = [
+            Some(h.tools.clone()),
+            // The server is gone.
+            None,
+            // The server is there, but no longer has the tool.
+            Some(Arc::new(FakeTools {
+                servers: HashMap::from([("github".to_owned(), vec![])]),
+                ..FakeTools::new(vec![])
+            })),
+        ];
+        for catalog in catalogs {
+            let tools = Arc::new(ReplayTools::new(&original.calls, catalog.clone()));
+            let checked = replay(&h, &original, counting_flow(true), tools).await;
+            assert_eq!(checked.status, RunStatus::Failed, "{:?}", checked.error);
+            let error = checked.steps[0].error.as_deref().unwrap();
+            assert!(error.contains("`/count`: "), "{error}");
+
+            let tools = Arc::new(ReplayTools::new(&original.calls, catalog));
+            let unchecked = replay(&h, &original, counting_flow(false), tools).await;
+            assert_eq!(
+                unchecked.status,
+                RunStatus::Succeeded,
+                "{:?}",
+                unchecked.error
+            );
+
+            // The replay recorded the schema again, so it can be replayed itself.
+            let tools = Arc::new(ReplayTools::new(&unchecked.calls, None));
+            let again = replay(&h, &unchecked, counting_flow(true), tools).await;
+            assert_eq!(again.status, RunStatus::Failed, "{:?}", again.error);
+        }
     }
 }

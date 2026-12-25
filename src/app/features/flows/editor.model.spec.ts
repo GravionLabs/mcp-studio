@@ -15,6 +15,7 @@ import {
   renameStep,
   summarize,
   uniqueStepId,
+  setCheckOutput,
   updateStep,
 } from "./editor.model";
 
@@ -114,6 +115,25 @@ describe("updating steps", () => {
       model: "claude-sonnet-5-5",
     });
     expect(f.steps.find((s) => s.id === "issues")).toEqual(flow().steps[1]);
+  });
+});
+
+describe("checking the result of a tool step", () => {
+  const withTool = () => addStep(flow(), "tool");
+  const toolStep = (f: Flow) => f.steps.find((s) => s.id === "tool");
+
+  it("is off for a new step", () => {
+    expect(toolStep(withTool())).not.toHaveProperty("checkOutput");
+  });
+
+  it("is turned on and removed again when it is turned off", () => {
+    const on = setCheckOutput(withTool(), "tool", true);
+    expect(toolStep(on)).toMatchObject({ checkOutput: true, server: "" });
+    expect(setCheckOutput(on, "tool", false)).toEqual(withTool());
+  });
+
+  it("is only an option of tool steps", () => {
+    expect(setCheckOutput(withTool(), "summary", true)).toEqual(withTool());
   });
 });
 

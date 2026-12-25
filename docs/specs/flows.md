@@ -39,6 +39,10 @@ outputs:
   summary: "{{ steps.summary.text }}"
 ```
 
+A `tool` step may set `checkOutput: true` (see [Running a flow](#running-a-flow)). It is `false`
+when it is missing and is not written when it is `false`. A version of MCP Studio that does not know
+the key rejects a file that sets it, as it rejects every unknown key.
+
 ### Rules of the format
 
 - The YAML file and the graph are two views of the same flow; converting in either direction loses
@@ -69,7 +73,8 @@ graph keeps the last valid flow).
 - **Configure** in the form on the right: the id (renaming follows `steps.<id>` in every template
   and expression and the jumps of conditions), model and prompts, tools, arguments, expressions,
   values and results.
-- **Checks** list what is wrong, by step, against the servers that are **connected right now**.
+- **Checks** list what is wrong, and the warnings, by step, against the servers that are
+  **connected right now**.
   Servers that are not connected are not connected for this; they are listed as not checked.
 - Positions are only for the picture: the layout is one column in running order and is not
   saved. Dragging a node changes where it is drawn in this session, not the flow.
@@ -120,6 +125,12 @@ number), so `limit: "{{ inputs.limit }}"` passes a number.
 | `transform` | one entry per `values` key                                         |
 | `output`    | one entry per `outputs` key; these also form the result of the run |
 
+A `tool` step fails when the call cannot be made or the tool reports an error. With
+`checkOutput: true` it also fails when `structuredContent` breaks the `outputSchema` of the tool, or
+is missing although the tool declares one; the error of the step lists each violation with its path
+(a JSON pointer, none for the whole value) and message. Without the option the result is not checked.
+A tool without `outputSchema` has nothing to break. The result of the call is recorded either way.
+
 An `llm` step with `tools` is an agent: the model may call those tools, up to 10 rounds, and gets
 the results back before it answers. Tool names are shown to the model as `server__tool`.
 
@@ -142,9 +153,13 @@ the results back before it answers. Tool names are shown to the model as `server
   the record by server and tool, in the order they were recorded, even if the replayed flow passes
   other arguments. No tool is called, so nothing asks for confirmation and no server needs to be
   connected. A call without a recorded result left, or one that was denied or never returned a
-  result in the original run, fails the step. A replay can use the flow as it was or the current
+  result in the original run, fails the step. `checkOutput` applies to a recorded result too, against
+  the schema of the connected tool, or else the one recorded with the call (calls recorded before
+  schemas were stored have none, so they are not checked without the server). A replay can use the flow as it was or the current
   version from the library, which shows what a changed prompt, model, or flow would have done with
   exactly the same tool data. A replay is a run of its own: it is stored, traced, and can be
   replayed again.
 - Validation before a run: every referenced server and tool exists, and templated arguments match the
   tool's input schema.
+- Validation also gives warnings, which never keep a flow from running: a step with `checkOutput`
+  whose tool declares no `outputSchema`.

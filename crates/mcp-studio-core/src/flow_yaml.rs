@@ -91,7 +91,7 @@ pub fn to_yaml(flow: &Flow) -> DbResult<String> {
     serde_yaml_ng::to_string(&value).map_err(write_error)
 }
 
-/// Leaves out fields that are empty or `null`, so the YAML stays short. Reading fills them in
+/// Leaves out fields that are empty or `null`, and a `checkOutput` that is off, so the YAML stays short. Reading fills them in
 /// again with the same empty values, so nothing is lost. Only the fields of a step and of an input
 /// declaration are pruned: an empty value inside `arguments` belongs to the flow and stays.
 fn prune_defaults(document: &mut Value) {
@@ -107,7 +107,9 @@ fn prune_defaults(document: &mut Value) {
         if let Value::Mapping(map) = value {
             let empty: Vec<Value> = map
                 .iter()
-                .filter(|(_, v)| is_empty(v))
+                .filter(|(k, v)| {
+                    is_empty(v) || (k.as_str() == Some("checkOutput") && **v == Value::Bool(false))
+                })
                 .map(|(k, _)| k.clone())
                 .collect();
             for key in empty {
@@ -136,7 +138,7 @@ fn step_keys(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
         "input" => &["inputs"],
         "llm" => &["model", "prompt", "system", "tools"],
-        "tool" => &["server", "tool", "arguments"],
+        "tool" => &["server", "tool", "arguments", "checkOutput"],
         "condition" => &["expression", "then", "else"],
         "transform" => &["values"],
         "output" => &["outputs"],
@@ -296,6 +298,34 @@ outputs:
         yaml
     }
 
+    #[test]
+    fn check_output_is_optional_and_only_written_when_it_is_on() {
+        let flow = from_yaml(SPEC_EXAMPLE).unwrap();
+        let StepKind::Tool { check_output, .. } = &flow.steps[1].kind else {
+            panic!("expected a tool step");
+        };
+        assert!(!check_output);
+        let yaml = round_trip(&flow);
+        assert!(!yaml.contains("checkOutput"), "{yaml}");
+
+        let explicit = SPEC_EXAMPLE.replace(
+            "tool: list_issues",
+            "tool: list_issues\n    checkOutput: false",
+        );
+        assert_eq!(from_yaml(&explicit).unwrap(), flow);
+
+        let on = SPEC_EXAMPLE.replace(
+            "tool: list_issues",
+            "tool: list_issues\n    checkOutput: true",
+        );
+        let on = from_yaml(&on).unwrap();
+        let StepKind::Tool { check_output, .. } = &on.steps[1].kind else {
+            panic!("expected a tool step");
+        };
+        assert!(check_output);
+        assert!(round_trip(&on).contains("checkOutput: true"));
+    }
+
     fn every_step_type() -> Flow {
         Flow {
             version: 1,
@@ -344,6 +374,7 @@ outputs:
                                 JsonValue(json!({"a": {"b": [1, {"c": null}]}})),
                             ),
                         ]),
+                        check_output: true,
                     },
                 ),
                 step(

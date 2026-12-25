@@ -55,6 +55,11 @@ pub fn check(schema: Option<&Value>, result: &CallToolResult) -> OutputCheck {
     if result.is_error == Some(true) {
         return OutputCheck::NotChecked;
     }
+    check_content(schema, result.structured_content.as_ref())
+}
+
+/// Checks the `structuredContent` of a call that did not report an error against `schema`.
+pub fn check_content(schema: &Value, content: Option<&Value>) -> OutputCheck {
     let validator = match jsonschema::options()
         .with_retriever(NoRetrieval)
         .build(schema)
@@ -66,7 +71,7 @@ pub fn check(schema: Option<&Value>, result: &CallToolResult) -> OutputCheck {
             ))
         }
     };
-    let Some(content) = &result.structured_content else {
+    let Some(content) = content else {
         return one_violation(
             "the tool declares an output schema, but the result has no structuredContent".into(),
         );

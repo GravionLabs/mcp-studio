@@ -28,6 +28,7 @@ import {
   placeAfter,
   removeStep,
   renameStep,
+  setCheckOutput,
   summarize,
   updateStep,
 } from "./editor.model";
@@ -320,6 +321,12 @@ export class FlowEditor implements OnInit, OnDestroy {
   protected argumentsText(step: Extract<Step, { type: "tool" }>): string {
     const values = Object.fromEntries(Object.entries(step.arguments ?? {}));
     return Object.keys(values).length === 0 ? "{}" : JSON.stringify(values, null, 2);
+  }
+
+  protected setCheckOutput(stepId: string, event: Event): void {
+    const flow = this.flow();
+    if (!flow) return;
+    this.commit(setCheckOutput(flow, stepId, (event.target as HTMLInputElement).checked));
   }
 
   protected setArguments(stepId: string, event: Event): void {
