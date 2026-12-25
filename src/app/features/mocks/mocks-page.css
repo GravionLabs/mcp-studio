@@ -1,0 +1,25 @@
+.page {
+  padding: 20px;
+}
+
+ul {
+  list-style: none;
+  padding: 0;
+}
+
+.mock {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.head,
+.address {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+code {
+  overflow-wrap: anywhere;
+}

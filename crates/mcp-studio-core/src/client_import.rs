@@ -217,6 +217,7 @@ pub(crate) fn to_input(name: &str, entry: &Value) -> (ServerInput, Option<String
         oauth_callback_port: None,
         azure_credentials: false,
         roots: vec![],
+        protocol_version: None,
     };
     (input, unsupported)
 }

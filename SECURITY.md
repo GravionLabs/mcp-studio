@@ -5,7 +5,7 @@ take security reports seriously.
 
 ## Supported versions
 
-MCP Studio is pre-1.0. Only the latest release and the `main` branch receive security fixes.
+Only the latest release and the `main` branch receive security fixes.
 
 ## Reporting a vulnerability
 

@@ -1,9 +1,37 @@
+import type { ToolChange } from "../../core/bindings";
+import { type DiffKind, diffJson } from "../../ui/json-diff/json-diff";
+
+/** One difference of a tool definition, both sides as the text to show. */
+export interface DefinitionRow {
+  path: string;
+  kind: DiffKind;
+  before: string;
+  after: string;
+}
+
+/** A text as it is, so line breaks and quotes are readable; anything else as JSON. */
+export function asText(value: unknown): string {
+  if (value === undefined) return "";
+  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+}
+
+/** The differences of one tool; for an added or removed tool, all its fields. */
+export function definitionRows(change: ToolChange): DefinitionRow[] {
+  return diffJson(change.before ?? {}, change.after ?? {}).map((entry) => ({
+    path: entry.path,
+    kind: entry.kind,
+    before: asText(entry.before),
+    after: asText(entry.after),
+  }));
+}
+
 /** The sections of a server's page, shown as tabs. */
 export type ServerTab =
   | "explorer"
   | "context"
   | "quality"
   | "docs"
+  | "baseline"
   | "settings"
   | "client"
   | "logs";
@@ -20,6 +48,7 @@ export const SERVER_TABS: readonly ServerTabInfo[] = [
   { id: "context", label: "Context cost", needsConnection: true },
   { id: "quality", label: "Tool quality", needsConnection: true },
   { id: "docs", label: "Documentation", needsConnection: true },
+  { id: "baseline", label: "Baseline", needsConnection: true },
   { id: "settings", label: "Settings", needsConnection: false },
   { id: "client", label: "Record a client", needsConnection: false },
   { id: "logs", label: "Logs", needsConnection: false },

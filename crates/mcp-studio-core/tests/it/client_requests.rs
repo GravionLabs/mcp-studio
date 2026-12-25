@@ -46,7 +46,8 @@ fn input(roots: Vec<String>) -> ServerInput {
         name: "test".into(),
         transport: TransportKind::Stdio,
         command: Some(server_command()),
-        args: vec![],
+        // Server requests and resource subscriptions belong to the handshake lifecycle.
+        args: vec!["--legacy".into()],
         env: BTreeMap::new(),
         cwd: None,
         url: None,
@@ -58,6 +59,7 @@ fn input(roots: Vec<String>) -> ServerInput {
         oauth_callback_port: None,
         azure_credentials: false,
         roots,
+        protocol_version: None,
     }
 }
 

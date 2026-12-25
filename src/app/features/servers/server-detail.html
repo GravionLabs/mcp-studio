@@ -55,6 +55,40 @@
       }
     </p>
 
+    @if (changes(); as changed) {
+      <section class="definitions" aria-label="Definitions changed">
+        <header>
+          <h3>Definitions changed</h3>
+          <button type="button" [disabled]="markingSeen()" (click)="markSeen(changed)">Seen</button>
+        </header>
+        @for (tool of changedTools(); track tool.name) {
+          <details open>
+            <summary>
+              <span class="mono">{{ tool.name }}</span> — {{ tool.kind }}
+            </summary>
+            <table>
+              <thead>
+                <tr>
+                  <th>Field</th>
+                  <th>Seen</th>
+                  <th>Now</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of tool.rows; track row.path) {
+                  <tr [class]="row.kind">
+                    <td class="mono">{{ row.path }}</td>
+                    <td class="text">{{ row.before }}</td>
+                    <td class="text">{{ row.after }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </details>
+        }
+      </section>
+    }
+
     <div class="tabs" appTablist="server" aria-label="Server sections">
       @for (tab of visibleTabs(); track tab.id) {
         <button
@@ -86,6 +120,9 @@
         }
         @case ("docs") {
           <app-tool-docs [serverId]="s.id" [serverName]="s.name" />
+        }
+        @case ("baseline") {
+          <app-baseline-panel [serverId]="s.id" [serverName]="s.name" />
         }
         @case ("settings") {
           <dl>

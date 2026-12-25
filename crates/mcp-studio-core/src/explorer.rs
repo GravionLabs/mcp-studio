@@ -23,6 +23,7 @@ use specta::Type;
 use crate::{
     db::{DbError, DbResult},
     model::JsonValue,
+    session::LiveSession,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -90,11 +91,14 @@ pub struct PromptInfo {
     pub arguments: Vec<PromptArgumentInfo>,
 }
 
-/// What the server told us during `initialize`.
+/// What the server told us when connecting, in its answer to `server/discover` or `initialize`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerDetails {
     pub protocol_version: String,
+    /// The version the server was pinned to; `None` for automatic. It can differ from the
+    /// negotiated `protocol_version`.
+    pub requested_protocol_version: Option<String>,
     pub name: String,
     pub version: String,
     pub instructions: Option<String>,
@@ -125,9 +129,9 @@ fn service_error(error: rmcp::ServiceError) -> DbError {
 }
 
 pub fn details(peer: &Peer<RoleClient>) -> DbResult<ServerDetails> {
-    let info = peer
-        .peer_info()
-        .ok_or_else(|| DbError::Connection("the server has not finished initializing".into()))?;
+    let info = peer.peer_info().ok_or_else(|| {
+        DbError::Connection("the server has not answered discover or initialize yet".into())
+    })?;
     let capabilities = serde_json::to_value(&info.capabilities).unwrap_or(Value::Null);
     let has = |key: &str| capabilities.get(key).is_some_and(|v| !v.is_null());
     let protocol = serde_json::to_value(&info.protocol_version)
@@ -136,6 +140,7 @@ pub fn details(peer: &Peer<RoleClient>) -> DbResult<ServerDetails> {
         .unwrap_or_default();
     Ok(ServerDetails {
         protocol_version: protocol,
+        requested_protocol_version: None,
         name: info
             .server_info
             .as_ref()
@@ -195,20 +200,21 @@ pub async fn list_prompts(peer: &Peer<RoleClient>) -> DbResult<Vec<PromptInfo>> 
 }
 
 /// Reads a resource. Returns the MCP `ReadResourceResult` (`contents: [{uri, mimeType, text|blob}]`).
-pub async fn read_resource(peer: &Peer<RoleClient>, uri: &str) -> DbResult<JsonValue> {
-    let result = peer
-        .read_resource(ReadResourceRequestParams::new(uri))
-        .await
-        .map_err(service_error)?;
+/// Input requests of the server are asked of the user first.
+pub async fn read_resource(session: &LiveSession, uri: &str) -> DbResult<JsonValue> {
+    let result = session
+        .read_resource_rounds(ReadResourceRequestParams::new(uri))
+        .await?;
     Ok(JsonValue(
         serde_json::to_value(result).map_err(|e| DbError::Connection(e.to_string()))?,
     ))
 }
 
 /// Gets a prompt with the given arguments. Returns the MCP `GetPromptResult`
-/// (`description`, `messages: [{role, content}]`).
+/// (`description`, `messages: [{role, content}]`). Input requests of the server are asked of the
+/// user first.
 pub async fn get_prompt(
-    peer: &Peer<RoleClient>,
+    session: &LiveSession,
     name: &str,
     arguments: &BTreeMap<String, String>,
 ) -> DbResult<JsonValue> {
@@ -221,7 +227,7 @@ pub async fn get_prompt(
                 .collect(),
         );
     }
-    let result = peer.get_prompt(params).await.map_err(service_error)?;
+    let result = session.get_prompt_rounds(params).await?;
     Ok(JsonValue(
         serde_json::to_value(result).map_err(|e| DbError::Connection(e.to_string()))?,
     ))

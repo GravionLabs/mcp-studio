@@ -1,6 +1,6 @@
 //! OAuth 2.1 end to end against the mock authorization server in `mcp-studio-testserver --oauth`.
 
-use crate::support::{command, server_binary};
+use crate::support::{command, server_binary, wait_until};
 use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
 
 use mcp_studio_core::{
@@ -80,6 +80,7 @@ async fn add_server(h: &Harness, oauth: bool) -> String {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap()
@@ -167,6 +168,27 @@ async fn a_registered_client_signs_in_without_dynamic_registration() {
         .connect(&id, None)
         .await
         .expect("connect with the stored token");
+}
+
+#[tokio::test]
+async fn a_refresh_sends_the_granted_scopes_of_a_server_with_configured_scopes() {
+    let h = harness().await;
+    let id = add_server(&h, true).await;
+    let mut input = h.registry.get(&id).await.unwrap().input;
+    input.oauth_client_id = Some("my-entra-app".into());
+    input.oauth_scopes = Some("api://x/.default offline_access".into());
+    h.registry.update(&id, input).await.unwrap();
+    h.manager.sign_in(&id, &browser()).await.expect("sign in");
+
+    wait_until("a refresh of the expired token", || async {
+        h.manager.connect(&id, None).await.expect("connect");
+        h.manager.disconnect(&id).await.unwrap();
+        stats(&h).await["refreshes"].as_u64().unwrap() >= 1
+    })
+    .await;
+
+    // The granted scope, not the configured ones.
+    assert_eq!(stats(&h).await["lastRefreshScope"], "api://x/read");
 }
 
 #[tokio::test]

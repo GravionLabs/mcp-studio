@@ -1,5 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { describeParameters, fillTemplate, matches, templateVariables } from "./explorer.model";
+import {
+  describeParameters,
+  fillTemplate,
+  matches,
+  protocolLabel,
+  protocolSummary,
+  templateVariables,
+} from "./explorer.model";
+
+describe("protocolLabel", () => {
+  it("says that 2026-07-28 and newer start stateless", () => {
+    expect(protocolLabel("2026-07-28")).toBe("2026-07-28 · stateless");
+    expect(protocolLabel("2027-01-01")).toBe("2027-01-01 · stateless");
+  });
+
+  it("says that older versions start a session", () => {
+    expect(protocolLabel("2025-11-25")).toBe("2025-11-25 · session");
+    expect(protocolLabel("2026-07-27")).toBe("2026-07-27 · session");
+  });
+
+  it("shows an unknown string as it is", () => {
+    expect(protocolLabel("DRAFT-2026-v1")).toBe("DRAFT-2026-v1");
+    expect(protocolLabel("x")).toBe("x");
+    expect(protocolLabel("")).toBe("");
+  });
+});
+
+describe("protocolSummary", () => {
+  it("shows one version when none was chosen or the server used the chosen one", () => {
+    expect(protocolSummary("2025-06-18", null)).toBe("2025-06-18 · session");
+    expect(protocolSummary("2025-06-18", "2025-06-18")).toBe("2025-06-18 · session");
+  });
+
+  it("shows both when the server answered with another version", () => {
+    expect(protocolSummary("2025-06-18", "2025-03-26")).toBe(
+      "2025-06-18 · session (chosen: 2025-03-26)",
+    );
+  });
+});
 
 describe("describeParameters", () => {
   it("lists parameters with type, required flag, and description", () => {

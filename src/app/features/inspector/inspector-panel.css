@@ -93,6 +93,11 @@
   font-size: 11px;
 }
 
+.mark {
+  color: var(--danger);
+  font-weight: 600;
+}
+
 .detail {
   flex: 1 1 45%;
   min-height: 100px;
@@ -119,4 +124,15 @@
 .summary {
   margin: 2px 8px;
   font-size: 12px;
+}
+
+.summary {
+  p,
+  ul {
+    margin: 0;
+  }
+
+  &.invalid p {
+    color: var(--danger);
+  }
 }

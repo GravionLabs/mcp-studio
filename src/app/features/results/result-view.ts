@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, input } from "@angular/core";
+import type { OutputCheck } from "../../core/bindings";
 import { JsonView } from "../../ui/json-view/json-view";
 import type { ParsedResult, ResultBlock } from "./result.model";
-import { prettyJson } from "./result.model";
+import { describeOutputCheck, prettyJson } from "./result.model";
 
 /** Renders tool results and other MCP content: text, JSON, images, audio, resources, and links. */
 @Component({
@@ -13,6 +14,9 @@ import { prettyJson } from "./result.model";
 })
 export class ResultView {
   readonly result = input.required<ParsedResult>();
+  /** The check against the `outputSchema` of the tool; only a fresh tool call has one. */
+  readonly outputCheck = input<OutputCheck>({ status: "notChecked" });
+  protected readonly check = computed(() => describeOutputCheck(this.outputCheck()));
   protected readonly hasStructured = computed(() => this.result().structured !== undefined);
 
   protected pretty(text: string): string {

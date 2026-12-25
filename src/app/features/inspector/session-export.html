@@ -1,0 +1,127 @@
+<div class="backdrop" (click)="close()" role="presentation">
+  <div
+    #dialog
+    class="dialog"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Export session"
+    (click)="$event.stopPropagation()"
+    (keydown.escape)="close()"
+    tabindex="-1"
+  >
+    <h3>Export session</h3>
+    <label
+      >Server
+      <select aria-label="Server of the session" (change)="chooseServer(value($event))">
+        @for (server of servers.servers(); track server.id) {
+          <option [value]="server.id" [selected]="serverId() === server.id">
+            {{ server.name }}
+          </option>
+        }
+      </select>
+    </label>
+
+    @if (sessions(); as list) {
+      <div class="sessions">
+        @for (session of list; track session.id) {
+          <label class="session">
+            <input
+              type="radio"
+              name="session"
+              [value]="session.id"
+              [checked]="sessionId() === session.id"
+              (change)="chooseSession(session.id)"
+            />
+            {{ label(session) }}
+          </label>
+        } @empty {
+          <p class="muted">No session of this server is recorded.</p>
+        }
+      </div>
+    }
+
+    @if (own(); as rows) {
+      @for (kind of ruleKinds; track kind.key) {
+        <fieldset>
+          <legend>{{ kind.title }}</legend>
+          @for (row of rows[kind.key]; track $index) {
+            <div class="rule">
+              <input
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                [attr.aria-label]="kind.name + ' ' + ($index + 1)"
+                [attr.aria-invalid]="row.error ? true : null"
+                [value]="row.value"
+                (input)="editRule(kind.key, $index, $event)"
+              />
+              <span class="muted">{{ row.hits }}</span>
+              <button
+                type="button"
+                [attr.aria-label]="'Remove ' + kind.name.toLowerCase() + ' ' + ($index + 1)"
+                (click)="removeRule(kind.key, $index)"
+              >
+                ✕
+              </button>
+            </div>
+            @if (row.error) {
+              <p class="problem rule-error" role="alert">{{ row.error }}</p>
+            }
+          }
+          <button type="button" (click)="addRule(kind.key)">{{ kind.add }}</button>
+        </fieldset>
+      }
+      <p class="muted">
+        What they match is masked in the arguments of requests and the results of responses, and
+        where the file repeats the names of server and client.
+      </p>
+    }
+
+    @if (rulesProblem()) {
+      <p class="problem" role="alert">{{ rulesProblem() }}</p>
+    }
+    @if (problem()) {
+      <p class="problem" role="alert">{{ problem() }}</p>
+    }
+    @if (preview(); as p) {
+      <div class="summary" aria-live="polite">
+        @if (masked().length) {
+          <p>Masked in the file:</p>
+          <ul>
+            @for (line of masked(); track line) {
+              <li>{{ line }}</li>
+            }
+          </ul>
+        } @else {
+          <p>No secret was found to mask.</p>
+        }
+        @if (own()?.sample; as sample) {
+          <p>A message as it is written:</p>
+          <pre tabindex="0" aria-label="Masked message">{{ sample }}</pre>
+        }
+        @if (p.open) {
+          <p>
+            This session is still open. The file holds the messages stored so far and is marked as
+            open.
+          </p>
+        }
+      </div>
+    }
+    <p class="muted">
+      Message contents can be confidential. Only known kinds of secrets and what your patterns and
+      paths match are masked, so read the file before you pass it on.
+    </p>
+
+    <div class="actions">
+      <button type="button" (click)="close()">Cancel</button>
+      <button
+        type="button"
+        class="primary"
+        [disabled]="!preview() || own()?.blocked || saving()"
+        (click)="save()"
+      >
+        Save file…
+      </button>
+    </div>
+  </div>
+</div>

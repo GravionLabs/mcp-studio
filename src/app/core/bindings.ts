@@ -6,6 +6,69 @@ export type AppInfo = {
 	version: string,
 };
 
+/**  The content of a baseline file. */
+export type Baseline = {
+	format: string,
+	version: number,
+	server: BaselineServer,
+	protocolVersion: string,
+	tools: ToolInfo[],
+	resources: ResourceInfo[],
+	resourceTemplates: ResourceTemplateInfo[],
+	prompts: PromptInfo[],
+	/**  Left out of the file when there are none, as are the paths below; see [`FileContent`]. */
+	calls?: BaselineCall[],
+	/**  JSON pointers that are not compared in the response of any call. */
+	ignore?: string[],
+};
+
+/**  One call of a baseline with the response it had when the baseline was saved. */
+export type BaselineCall = {
+	/**  The name of the saved request the call was taken from. */
+	name: string,
+	tool: string,
+	/**  As saved: `{{variables}}` are not resolved. */
+	arguments: unknown,
+	/**  Compare values, not only the structure. */
+	exact?: boolean,
+	/**  JSON pointers into the response that are not compared; `*` stands for one level. */
+	ignore?: string[],
+	/**  The tool reported an error, or the server refused the call. */
+	failed?: boolean,
+	/**  The masked `CallToolResult`; null when the server refused the call. */
+	response: unknown,
+};
+
+/**  A comparison together with both sides, so that a view can show what differs. */
+export type BaselineComparison = {
+	before: Baseline,
+	after: Baseline,
+	comparison: Comparison,
+	/**  Names of the calls of the baseline that were not run. */
+	callsNotRun: string[],
+};
+
+export type BaselineServer = {
+	name: string,
+	version: string,
+};
+
+/**  A saved request that can become a call of a baseline. */
+export type CallOffer = {
+	requestId: string,
+	name: string,
+	tool: string,
+	arguments: unknown,
+	/**  The server says the tool has `readOnlyHint: true`. */
+	readOnly: boolean,
+};
+
+export type CallPlan = {
+	/**  Identifies the content of the file, so that only the calls the user saw are run. */
+	revision: string,
+	calls: PlannedCall[],
+};
+
 /**  The outcome of one case for one variant. */
 export type CaseResult = {
 	caseId: string,
@@ -22,6 +85,30 @@ export type CaseResult = {
 	/**  Set when the call to the model failed; the case then counts as not passed. */
 	error: string | null,
 };
+
+export type Change = {
+	kind: ChangeKind,
+	subject: ChangeSubject,
+	/**
+	 *  Name of the tool or prompt, URI of the resource, URI template of the template, name of the
+	 *  call.
+	 */
+	name: string,
+	/**
+	 *  Where in the definition, for example `inputSchema.properties.query.type`. Empty for the
+	 *  definition as a whole. For a call, a JSON pointer into the response, where `*` stands for
+	 *  the elements of a list.
+	 */
+	path: string,
+	impact: Impact,
+	message: string,
+	/**  The two sides of a change in the response of a call. */
+	values: ResponseValues | null,
+};
+
+export type ChangeKind = "added" | "removed" | "changed";
+
+export type ChangeSubject = "server" | "tool" | "resource" | "resourceTemplate" | "prompt" | "call";
 
 /**  What the user decided. */
 export type ClientAnswer = 
@@ -116,6 +203,15 @@ export type CollectionTree = {
 	requests: SavedRequest[],
 };
 
+export type Comparison = {
+	changes: Change[],
+	/**  Sorted by name. */
+	tools: ToolTokens[],
+	tokensBefore: number,
+	tokensAfter: number,
+	tokenSource: TokenSource,
+};
+
 export type Completion = {
 	model: string,
 	content: ContentBlock[],
@@ -169,6 +265,12 @@ export type ConfirmRequest = {
 	arguments: unknown,
 };
 
+/**  The calls of a [`CallPlan`] the user confirmed. */
+export type ConfirmedCalls = {
+	revision: string,
+	indices: number[],
+};
+
 /**  Connection state of one server. */
 export type ConnectionState = "disconnected" | "connecting" | "connected" | "error";
 
@@ -209,6 +311,14 @@ export type Decision =
 "allow_tool" | 
 /**  Every tool of this server from now on. */
 "allow_server" | "deny";
+
+/**  The changed tool definitions of one server. */
+export type DefinitionChanges = {
+	serverId: string,
+	tools: ToolChange[],
+	/**  Stands for exactly the definitions in `tools`; hand it back to mark them as seen. */
+	shown: string,
+};
 
 /**  Direction of a message relative to the party that owns the transport. */
 export type Direction = 
@@ -283,7 +393,9 @@ export type FlowIssue = {
 
 export type FlowIssueCode = "unsupportedVersion" | "emptyName" | "invalidStepId" | "duplicateStepId" | "multipleInputSteps" | "missingOutputStep" | "emptyField" | "unknownServer" | "unknownTool" | "missingArgument" | "unknownArgument" | "argumentType" | "unknownInput" | "unknownStep" | "cycle" | "malformedTemplate" | 
 /**  A condition jumps to itself or to an earlier step; jumps only go forward. */
-"backwardJump";
+"backwardJump" | 
+/**  A warning: the step checks the result of a tool that declares no `outputSchema`. */
+"noOutputSchema";
 
 /**  A flow in the library. */
 export type FlowRecord = {
@@ -313,6 +425,8 @@ export type FlowRun = {
 /**  The result of checking a flow in the editor. */
 export type FlowValidation = {
 	issues: FlowIssue[],
+	/**  What does not keep the flow from running, but the author should know. */
+	warnings: FlowIssue[],
 	/**  Servers the flow uses that are not connected, so their tools were not checked. */
 	uncheckedServers: string[],
 };
@@ -355,6 +469,11 @@ export type HistoryFilter = {
 	/**  Default 100, maximum 1000. Newest first. */
 	limit?: number | null,
 };
+
+/**  Whether a change breaks clients. */
+export type Impact = "breaking" | "compatible" | 
+/**  The rules do not understand the change: please check. */
+"unknown";
 
 /**  One server found in a file, ready to be previewed. */
 export type ImportCandidate = {
@@ -409,7 +528,7 @@ export type LintReport = {
 	totalTokens: number,
 };
 
-export type LintRule = "missingDescription" | "vagueDescription" | "undescribedParameter" | "missingRequired" | "unknownRequired" | "overlappingTools" | "oversizedDefinition" | "oversizedServer";
+export type LintRule = "missingDescription" | "vagueDescription" | "undescribedParameter" | "missingRequired" | "unknownRequired" | "overlappingTools" | "oversizedDefinition" | "oversizedServer" | "instructionToModel" | "suspiciousText" | "contradictoryHint" | "missingHint" | "undeclaredOutput" | "nameCollision";
 
 /**  `mcp://list-changed`: the server sent `notifications/*\/list_changed`. */
 export type ListChangedEvent = {
@@ -438,6 +557,28 @@ export type LogSource =
 "server" | 
 /**  MCP Studio itself (spawn, reconnect, ...). */
 "studio";
+
+/**  How many places of an exported file are masked, by what gave them away. */
+export type MaskedCounts = {
+	/**  Values of secrets the server uses, including those masked when the message was recorded. */
+	secrets: number,
+	/**  `Authorization`, `Cookie` and API key headers. */
+	headers: number,
+	bearerTokens: number,
+	/**  Values under keys named like a secret, such as `password` or `apiKey`. */
+	namedValues: number,
+};
+
+/**  What the user wants masked besides the secrets. An empty entry is no rule. */
+export type MaskingRules = {
+	/**  Regular expressions of the crate `regex`; what they match is masked. */
+	patterns: string[],
+	/**
+	 *  JSON pointers into the arguments of a request or the result of a response, with `*` for
+	 *  every key or index of one level.
+	 */
+	paths: string[],
+};
 
 export type Message = {
 	role: Role,
@@ -496,6 +637,49 @@ export type MissingSecret = {
 	name: string,
 	/**  Where it is used, for example "server GitHub" or "environment Staging". */
 	usedBy: string[],
+};
+
+/**  A mock, as it is listed. */
+export type Mock = {
+	id: string,
+	name: string,
+	/**  Where a client reaches it; filled by the endpoint that serves it. */
+	url: string,
+	createdAt: number,
+	/**  The recorded responses it holds. */
+	responses: number,
+	/**  The handshakes it can answer with a result. */
+	handshakes: MockHandshake[],
+};
+
+/**  One recorded `initialize` or `server/discover`. */
+export type MockHandshake = {
+	method: string,
+	/**  The `protocolVersion` an `initialize` asked for. */
+	protocolVersion: string | null,
+	/**  Name and version of the client that sent `initialize`. */
+	client: string | null,
+};
+
+/**  The outcome of checking a tool result against the `outputSchema` of the tool. */
+export type OutputCheck = 
+/**  The tool declares no schema, reported an error, or the call was cancelled. */
+{ status: "notChecked" } | { status: "valid" } | { status: "violations"; violations: OutputViolation[] };
+
+/**  One way the result breaks the schema, or why the schema cannot be used. */
+export type OutputViolation = {
+	/**  JSON pointer into `structuredContent`; empty for the whole value. */
+	pointer: string,
+	message: string,
+};
+
+/**  A call of a baseline file, for the user to confirm before it runs. */
+export type PlannedCall = {
+	index: number,
+	name: string,
+	tool: string,
+	arguments: unknown,
+	readOnly: boolean,
 };
 
 /**  Price of one model, in `currency` per million tokens. */
@@ -611,6 +795,19 @@ export type ResourceUpdatedEvent = {
 	uri: string,
 };
 
+/**  What the recorded session says about a `tools/call` response and the schema of its tool. */
+export type ResponseCheck = 
+/**  Not a `tools/call` response, it reports an error, or its tool declares no schema. */
+{ status: "notChecked" } | 
+/**  No recorded `tools/list` before the call names the tool. */
+{ status: "unknownSchema" } | { status: "valid" } | { status: "violations"; violations: OutputViolation[] };
+
+/**  The two sides of a change in a response; missing where the field does not exist. */
+export type ResponseValues = {
+	before: unknown | null,
+	after: unknown | null,
+};
+
 /**  How long history is kept. */
 export type RetentionPolicy = {
 	maxAgeDays?: number,
@@ -639,6 +836,14 @@ export type RouteResult = {
 	secretsMoved: number,
 };
 
+/**  What one pattern or path of [`MaskingRules`] does. */
+export type RuleCheck = {
+	/**  The places of the file it masks. */
+	hits: number,
+	/**  Why it cannot be used. */
+	error: string | null,
+};
+
 /**  Progress of a run, for the UI. */
 export type RunEvent = { type: "run_started"; runId: string; flowName: string } | { type: "step_started"; runId: string; stepId: string; kind: string } | { type: "step_finished"; runId: string; stepId: string; status: StepStatus; error: string | null } | 
 /**  A piece of the answer of an LLM step, as the model writes it. */
@@ -662,6 +867,19 @@ export type RunSummary = {
 export type SamplingSuggestion = {
 	text: string,
 	model: string,
+};
+
+/**  A request the user selected to save with a baseline. */
+export type SaveCall = {
+	requestId: string,
+	exact: boolean,
+	ignore: string[],
+};
+
+export type SaveReport = {
+	calls: number,
+	/**  Calls that failed and are stored as failing. */
+	failed: number,
 };
 
 export type SavedRequest = {
@@ -690,9 +908,14 @@ export type ServerDefinition = {
 	updatedAt: number,
 } & ServerInput;
 
-/**  What the server told us during `initialize`. */
+/**  What the server told us when connecting, in its answer to `server/discover` or `initialize`. */
 export type ServerDetails = {
 	protocolVersion: string,
+	/**
+	 *  The version the server was pinned to; `None` for automatic. It can differ from the
+	 *  negotiated `protocol_version`.
+	 */
+	requestedProtocolVersion: string | null,
 	name: string,
 	version: string,
 	instructions: string | null,
@@ -741,6 +964,30 @@ export type ServerInput = {
 	azureCredentials?: boolean,
 	/**  Folders offered to the server as its roots: absolute paths or `file://` URIs. */
 	roots?: string[],
+	/**
+	 *  The protocol version to connect with, one of the versions rmcp knows. Empty: automatic (the
+	 *  newest, with the fallback to `initialize`).
+	 */
+	protocolVersion?: string | null,
+};
+
+/**  What an export would write. */
+export type SessionExportPreview = {
+	masked: MaskedCounts,
+	messages: number,
+	/**  The id of the newest message counted; [`export`] writes no newer one. */
+	lastMessageId: number,
+	/**  The session is still being recorded. */
+	open: boolean,
+	/**  One per pattern of the rules, in their order. */
+	patterns: RuleCheck[],
+	/**  One per path of the rules, in their order. */
+	paths: RuleCheck[],
+	/**
+	 *  One message as it would be written, masked, and cut off when long: the first one a rule
+	 *  hits, else the first with arguments or a result.
+	 */
+	sample: string | null,
 };
 
 /**  What was set up in a live session. It ends with the session: a new connection starts clean. */
@@ -749,6 +996,21 @@ export type SessionState = {
 	subscriptions: string[],
 	/**  The level sent with `logging/setLevel`, if any. */
 	logLevel: string | null,
+};
+
+/**  A recorded or imported session. */
+export type SessionSummary = {
+	id: string,
+	/**  `studio`, `proxy` or `imported`. */
+	origin: string,
+	startedAt: number,
+	/**  Empty while the session is still being recorded. */
+	endedAt: number | null,
+	messages: number,
+	/**  Name of the server: the registered one, or the one the imported file names. */
+	serverName: string,
+	/**  Name of the file of an imported session. */
+	fileName: string | null,
 };
 
 /**  Tokens and cost of one session. */
@@ -818,7 +1080,9 @@ export type StepKind =
 /**  Calls a model; may expose MCP tools to it (agent step). */
 { type: "llm"; model: string; prompt: string; system?: string | null; tools?: ToolRef[] } | 
 /**  Calls one MCP tool with templated arguments. */
-{ type: "tool"; server: string; tool: string; arguments?: { [key in string]: unknown } } | 
+{ type: "tool"; server: string; tool: string; arguments?: { [key in string]: unknown }; 
+/**  Fails the step when the result breaks the `outputSchema` of the tool. */
+checkOutput?: boolean } | 
 /**  Branches on an expression; `then` / `else` name the steps to continue with. */
 { type: "condition"; expression: string; then?: string | null; else?: string | null } | 
 /**  Maps or extracts values; each entry is a template. */
@@ -938,7 +1202,18 @@ export type ToolCallResult = {
 	isError: boolean,
 	cancelled: boolean,
 	durationMs: number,
+	/**  `structuredContent` checked against the `outputSchema` of the tool. */
+	outputCheck: OutputCheck,
 };
+
+export type ToolChange = {
+	name: string,
+	kind: ToolChangeKind,
+	before: unknown | null,
+	after: unknown | null,
+};
+
+export type ToolChangeKind = "added" | "removed" | "changed";
 
 export type ToolCost = {
 	name: string,
@@ -951,6 +1226,14 @@ export type ToolDefinition = {
 	description: string,
 	/**  JSON Schema of the arguments. */
 	inputSchema: unknown,
+};
+
+/**
+ *  `mcp://tool-definitions`: the changed tool definitions of a server, that the user has not seen,
+ *  are different now.
+ */
+export type ToolDefinitionsEvent = {
+	serverId: string,
 };
 
 export type ToolInfo = {
@@ -975,6 +1258,13 @@ export type ToolPolicy = {
 export type ToolRef = {
 	server: string,
 	tool: string,
+};
+
+/**  The tokens of one tool definition; `None` where the tool does not exist. */
+export type ToolTokens = {
+	name: string,
+	before: number | null,
+	after: number | null,
 };
 
 /**  How a server is reached. */

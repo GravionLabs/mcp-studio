@@ -131,6 +131,23 @@ struct Entry {
     answer: oneshot::Sender<ClientAnswer>,
 }
 
+/// Ends a request when the one who asked stops waiting, however that happens.
+struct Waiting<'a> {
+    requests: &'a ClientRequests,
+    id: String,
+    server_id: String,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.requests.pending.lock().unwrap().remove(&self.id);
+        self.requests.sink.client_request_done(ClientRequestDone {
+            id: std::mem::take(&mut self.id),
+            server_id: std::mem::take(&mut self.server_id),
+        });
+    }
+}
+
 /// The requests that wait for an answer, across all servers.
 pub struct ClientRequests {
     sink: Arc<dyn EventSink>,
@@ -146,7 +163,7 @@ impl ClientRequests {
     }
 
     /// Shows a request to the user and waits for the answer. `None` when the server withdrew the
-    /// request (`cancelled`) or its session ended.
+    /// request (`cancelled`) or its session ended. Dropping the future also ends the request.
     pub async fn ask(
         &self,
         server_id: &str,
@@ -170,16 +187,15 @@ impl ClientRequests {
             },
         );
         self.sink.client_request(request.clone());
-        let outcome = tokio::select! {
-            answer = receiver => answer.ok(),
-            () = cancelled.cancelled() => None,
-        };
-        self.pending.lock().unwrap().remove(&request.id);
-        self.sink.client_request_done(ClientRequestDone {
+        let _waiting = Waiting {
+            requests: self,
             id: request.id,
             server_id: request.server_id,
-        });
-        outcome
+        };
+        tokio::select! {
+            answer = receiver => answer.ok(),
+            () = cancelled.cancelled() => None,
+        }
     }
 
     /// Gives the answer to the request that waits for it.
@@ -349,6 +365,29 @@ mod tests {
         token.cancel();
         assert_eq!(asking.await.unwrap(), None);
         assert!(requests.answer(&request.id, ClientAnswer::Reject).is_err());
+        assert_eq!(sink.client_requests_done.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_request_nobody_waits_for_any_more_is_ended() {
+        let (requests, sink) = requests();
+        let asking = {
+            let requests = requests.clone();
+            tokio::spawn(async move {
+                requests
+                    .ask(
+                        "s1",
+                        ClientRequestKind::Sampling,
+                        json!({}),
+                        &CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        waiting(&requests).await;
+        asking.abort();
+        assert!(asking.await.unwrap_err().is_cancelled());
+        assert!(requests.pending(None).is_empty());
         assert_eq!(sink.client_requests_done.lock().unwrap().len(), 1);
     }
 

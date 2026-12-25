@@ -3,13 +3,16 @@ name = "mcp-studio-core"
 description = "MCP Studio domain core: registry, sessions, recording, metering. No Tauri dependency."
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
 tokio-util = "0.7"
 http = "1"
 keyring = "4"
-rmcp = { version = "3.5", features = ["client", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "auth"] }
+# Without default features it resolves no `$ref` over the network or from a file.
+jsonschema = { version = "0.66", default-features = false }
+rmcp = { version = "3.12", features = ["client", "server", "transport-child-process", "transport-streamable-http-client-reqwest", "reqwest", "auth"] }
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 specta = { version = "2.0.0-rc.25", features = ["derive", "serde_json"] }
@@ -22,6 +25,7 @@ url = "2"
 uuid = { version = "1.26.1", features = ["v4"] }
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 reqwest = { version = "0.13", default-features = false, features = ["stream", "rustls"] }
+regex = "1"
 futures-util = "0.3"
 bytes = "1"
 async-trait = "0.1.92"
@@ -30,8 +34,15 @@ azure_core = "1"
 azure_identity = "1"
 sse-stream = "0.2"
 serde_yaml_ng = "0.10.0"
+sha2 = "0.11"
 
 [dev-dependencies]
 mcp-studio-testserver = { path = "../mcp-studio-testserver" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
 tempfile = "3.27.0"
+# Lets a test move the clock to the idle limit of a proxy recording.
+tokio = { workspace = true, features = ["test-util"] }
+process-wrap = { version = "11", default-features = false, features = ["tokio1", "process-group", "job-object"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+nix = { version = "0.32", default-features = false, features = ["signal"] }

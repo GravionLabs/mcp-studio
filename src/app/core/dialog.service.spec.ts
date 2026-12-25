@@ -54,3 +54,16 @@ describe("DialogService", () => {
     expect(() => new DialogService().respond(true)).not.toThrow();
   });
 });
+
+describe("a prompt that allows an empty text", () => {
+  it('resolves to "" when confirmed empty and to null when cancelled', async () => {
+    const dialogs = new DialogService();
+    const confirmed = dialogs.prompt("Name", "", "Create", true);
+    dialogs.respond("   ");
+    expect(await confirmed).toBe("");
+
+    const cancelled = dialogs.prompt("Name", "", "Create", true);
+    dialogs.respond(null);
+    expect(await cancelled).toBeNull();
+  });
+});

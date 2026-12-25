@@ -22,28 +22,29 @@ use azure_core::credentials::TokenCredential;
 use rmcp::model::{LoggingLevel, LoggingMessageNotificationParam};
 use rmcp::{
     model::{
-        CallToolRequest, CallToolRequestParams, CancelledNotificationParam, ClientCapabilities,
-        ClientConfig, ClientRequest, CreateMessageRequestParams, CreateMessageResult,
-        ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationCapability, ErrorCode,
-        FormElicitationCapability, Implementation, ListRootsResult, ProgressNotificationParam,
+        CallToolRequest, CallToolRequestParams, CallToolResult, CancelledNotificationParam,
+        ClientCapabilities, ClientConfig, ClientRequest, CreateMessageRequestParams,
+        CreateMessageResult, ElicitRequestParams, ElicitResult, ElicitationAction,
+        ElicitationCapability, ErrorCode, FormElicitationCapability, Implementation,
+        ListRootsResult, ProgressNotificationParam, ProtocolVersion,
         ResourceUpdatedNotificationParam, Root, RootsCapabilities, SamplingCapability,
         SamplingMessage, ServerResult,
     },
     service::{
         MaybeSendFuture, NotificationContext, Peer, PeerRequestOptions, QuitReason, RequestContext,
-        RunningService, RunningServiceCancellationToken,
+        RunningService, RunningServiceCancellationToken, ServiceError,
     },
     transport::{
-        streamable_http_client::StreamableHttpClientTransportConfig, StreamableHttpClientTransport,
-        TokioChildProcess,
+        streamable_http_client::{StreamableHttpClient, StreamableHttpClientTransportConfig},
+        StreamableHttpClientTransport, TokioChildProcess,
     },
-    ClientHandler, ErrorData as McpError, RoleClient, ServiceExt,
+    ClientHandler, ErrorData as McpError, RoleClient,
 };
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
-    sync::watch,
+    sync::{watch, Notify},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -54,18 +55,27 @@ use crate::{
     environments::Environments,
     events::{
         ConnectionState, EventSink, ListChangedEvent, ListKind, LogEvent, LogSource, ProgressEvent,
-        ResourceUpdatedEvent, StatusEvent,
+        ResourceUpdatedEvent, StatusEvent, ToolDefinitionsEvent,
     },
+    explorer::{self, ServerDetails, ToolInfo},
     history::{History, NewEntry},
+    lifecycle::{self, Cancellable, SilentProbe},
     message_store::MessageWriter,
     model::JsonValue,
     oauth::{self, KeyringCredentialStore, UrlOpener},
+    output_check::{self, OutputCheck},
     path_env,
     placeholders::{placeholders_in, resolve_json, resolve_str},
     recording::RecordingTransport,
+    registry::known_protocol_version,
     registry::{root_uri, Registry, ServerDefinition, TransportKind},
     secrets::{resolve_values, Redactor, SecretStore},
+    tool_definitions::{self, ToolDefinitions},
 };
+
+mod input_rounds;
+
+use input_rounds::Rounds;
 
 /// Log lines kept per server for the log view.
 const LOG_CAPACITY: usize = 1000;
@@ -94,9 +104,13 @@ pub struct ToolCallResult {
     pub cancelled: bool,
     #[specta(type = u32)]
     pub duration_ms: i64,
+    /// `structuredContent` checked against the `outputSchema` of the tool.
+    pub output_check: OutputCheck,
 }
 
-/// How long a server may take to answer `initialize` before the attempt is abandoned.
+/// How long the check of a result may wait for the tool list, when the session has none yet.
+const SCHEMA_LIST_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long connecting may take, `server/discover` and a fallback to `initialize` together.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// Delays before automatic reconnect attempts after an unexpected disconnect.
 const RECONNECT_DELAYS: [Duration; 3] = [
@@ -216,6 +230,7 @@ impl LogBuffer {
 #[allow(deprecated)]
 #[derive(Clone)]
 struct StudioClient {
+    schemas: Arc<OutputSchemas>,
     server_id: String,
     logs: Arc<Logger>,
     /// rmcp progress token (as text) -> caller-chosen call id.
@@ -224,6 +239,10 @@ struct StudioClient {
     requests: Arc<ClientRequests>,
     /// What `roots/list` answers; replaced when the roots of the server are edited.
     roots: Arc<Mutex<Vec<Root>>>,
+    /// The protocol version the user chose for the server; none is automatic.
+    pinned: Option<ProtocolVersion>,
+    /// Signalled when the server says that its tools changed.
+    tools_changed: Arc<Notify>,
 }
 
 /// The roots of a server as MCP sends them.
@@ -256,6 +275,12 @@ impl ClientHandler for StudioClient {
     fn get_info(&self) -> ClientConfig {
         let mut config = ClientConfig::default();
         config.client_info = Implementation::new("mcp-studio", env!("CARGO_PKG_VERSION"));
+        // The version of the handshake; the probe before it asks for 2026-07-28.
+        config.protocol_version = self
+            .pinned
+            .clone()
+            .filter(ProtocolVersion::has_initialize)
+            .unwrap_or(ProtocolVersion::LATEST_WITH_INITIALIZE);
         let mut capabilities = ClientCapabilities::default();
         capabilities.sampling = Some(SamplingCapability::default());
         capabilities.elicitation =
@@ -358,6 +383,9 @@ impl ClientHandler for StudioClient {
         &self,
         _context: NotificationContext<RoleClient>,
     ) -> impl Future<Output = ()> + MaybeSendFuture + '_ {
+        // Before the event, so that a listing made in answer to it is kept.
+        self.schemas.clear();
+        self.tools_changed.notify_one();
         self.changed(ListKind::Tools);
         std::future::ready(())
     }
@@ -474,12 +502,112 @@ impl Logger {
     }
 }
 
+/// The output schemas of the tools, as the session last listed them.
+#[derive(Default)]
+struct OutputSchemas(Mutex<SchemaCache>);
+
+#[derive(Default)]
+struct SchemaCache {
+    /// Counts the changes of the tool list, so that a listing that was overtaken is not kept.
+    generation: u64,
+    by_tool: HashMap<String, Option<serde_json::Value>>,
+    /// A call could not list the tools, so the next calls do not try again.
+    listing_failed: bool,
+}
+
+impl OutputSchemas {
+    fn generation(&self) -> u64 {
+        self.0.lock().unwrap().generation
+    }
+
+    /// The schema of `tool`; `None` if a `tools/list` is needed to know it.
+    fn get(&self, tool: &str) -> Option<Option<serde_json::Value>> {
+        let cache = self.0.lock().unwrap();
+        let known = cache.by_tool.get(tool).cloned();
+        known.or(cache.listing_failed.then_some(None))
+    }
+
+    fn store(&self, generation: u64, tools: &[ToolInfo]) {
+        let mut cache = self.0.lock().unwrap();
+        if cache.generation == generation {
+            cache.listing_failed = false;
+            cache.by_tool = tools
+                .iter()
+                .map(|t| {
+                    let schema = t.output_schema.as_ref().map(|s| s.0.clone());
+                    (t.name.clone(), schema)
+                })
+                .collect();
+        }
+    }
+
+    /// Keeps that `tool` is not in the list, so that the next call does not list again.
+    fn store_unlisted(&self, generation: u64, tool: &str) {
+        let mut cache = self.0.lock().unwrap();
+        if cache.generation == generation {
+            cache.by_tool.entry(tool.to_owned()).or_insert(None);
+        }
+    }
+
+    /// Keeps that listing failed, until a listing succeeds or the list changes.
+    fn store_failure(&self, generation: u64) {
+        let mut cache = self.0.lock().unwrap();
+        if cache.generation == generation {
+            cache.listing_failed = true;
+        }
+    }
+
+    fn clear(&self) {
+        let mut cache = self.0.lock().unwrap();
+        cache.generation += 1;
+        cache.by_tool.clear();
+        cache.listing_failed = false;
+    }
+}
+
+impl LiveSession {
+    async fn list_tools(&self) -> DbResult<Vec<ToolInfo>> {
+        let generation = self.schemas.generation();
+        let tools = explorer::list_tools(&self.peer).await?;
+        self.schemas.store(generation, &tools);
+        Ok(tools)
+    }
+
+    /// The `outputSchema` of `tool`, from the list the session has. Only a tool that is not on it
+    /// costs a `tools/list`; when that fails, the result is not checked and later calls do not list
+    /// again.
+    async fn output_schema(&self, tool: &str) -> Option<serde_json::Value> {
+        if let Some(schema) = self.schemas.get(tool) {
+            return schema;
+        }
+        let generation = self.schemas.generation();
+        let listed = tokio::time::timeout(SCHEMA_LIST_TIMEOUT, self.list_tools()).await;
+        let Ok(Ok(tools)) = listed else {
+            self.schemas.store_failure(generation);
+            return None;
+        };
+        self.schemas.store_unlisted(generation, tool);
+        tools
+            .into_iter()
+            .find(|t| t.name == tool)?
+            .output_schema
+            .map(|s| s.0)
+    }
+}
+
 /// A connected server.
 pub struct LiveSession {
     pub session_id: String,
     pub server_id: String,
     pub peer: Peer<RoleClient>,
+    /// Answers the input requests of 2026-07-28 servers with the handlers of older ones.
+    client: StudioClient,
+    /// Cancelled when the session ended, before its open questions are withdrawn.
+    gone: CancellationToken,
     roots: Arc<Mutex<Vec<Root>>>,
+    schemas: Arc<OutputSchemas>,
+    /// The version the server was pinned to when this connection was opened.
+    requested_protocol_version: Option<String>,
     cancel: Mutex<Option<RunningServiceCancellationToken>>,
     user_requested: AtomicBool,
     closed: watch::Receiver<bool>,
@@ -508,6 +636,7 @@ pub struct SessionManager {
     /// Replaces the Azure developer tools as the token source (tests).
     azure_credential: Mutex<Option<Arc<dyn TokenCredential>>>,
     history: History,
+    definitions: ToolDefinitions,
     progress: Arc<Mutex<HashMap<String, String>>>,
     calls: Mutex<HashMap<String, CancellationToken>>,
     requests: Arc<ClientRequests>,
@@ -523,6 +652,7 @@ impl SessionManager {
         sink: Arc<dyn EventSink>,
     ) -> Arc<Self> {
         let db_for_history = db.clone();
+        let definitions = ToolDefinitions::new(db.clone());
         let requests = Arc::new(ClientRequests::new(sink.clone()));
         let logger = Arc::new(Logger {
             sink: sink.clone(),
@@ -540,6 +670,7 @@ impl SessionManager {
             connect_timeout: Mutex::new(DEFAULT_CONNECT_TIMEOUT),
             azure_credential: Mutex::new(None),
             history: History::new(db_for_history),
+            definitions,
             progress: Arc::default(),
             calls: Mutex::default(),
             requests,
@@ -547,12 +678,12 @@ impl SessionManager {
         })
     }
 
-    /// Changes how long connecting may take (default 30 seconds).
     /// Uses `credential` instead of the Azure CLI for servers that sign in with the Azure login.
     pub fn set_azure_credential(&self, credential: Arc<dyn TokenCredential>) {
         *self.azure_credential.lock().unwrap() = Some(credential);
     }
 
+    /// Changes how long connecting may take (default 30 seconds).
     pub fn set_connect_timeout(&self, timeout: Duration) {
         *self.connect_timeout.lock().unwrap() = timeout;
     }
@@ -560,6 +691,11 @@ impl SessionManager {
     /// The questions servers ask the user (sampling, elicitation).
     pub fn requests(&self) -> &Arc<ClientRequests> {
         &self.requests
+    }
+
+    /// The tool definitions of the servers and what changed in them.
+    pub fn tool_definitions(&self) -> &ToolDefinitions {
+        &self.definitions
     }
 
     /// What is set up in the live session of a server (empty when not connected).
@@ -624,11 +760,28 @@ impl SessionManager {
         self.live.lock().unwrap().get(server_id).cloned()
     }
 
+    /// What a connected server said about itself, with the protocol version chosen when the
+    /// connection was opened.
+    pub fn details(&self, server_id: &str) -> DbResult<ServerDetails> {
+        let session = self.connected_session(server_id)?;
+        let mut details = crate::explorer::details(&session.peer)?;
+        details.requested_protocol_version = session.requested_protocol_version.clone();
+        Ok(details)
+    }
+
     /// The MCP peer of a connected server.
     pub fn peer(&self, server_id: &str) -> DbResult<Peer<RoleClient>> {
+        Ok(self.connected_session(server_id)?.peer.clone())
+    }
+
+    /// Lists the tools of a connected server and keeps their output schemas for [`Self::call_tool`].
+    pub async fn list_tools(&self, server_id: &str) -> DbResult<Vec<ToolInfo>> {
+        self.connected_session(server_id)?.list_tools().await
+    }
+
+    fn connected_session(&self, server_id: &str) -> DbResult<Arc<LiveSession>> {
         self.session(server_id)
-            .map(|s| s.peer.clone())
-            .ok_or_else(|| DbError::Connection("the server is not connected".into()))
+            .ok_or_else(|| DbError::ConnectionLost("the server is not connected".into()))
     }
 
     pub fn logs(&self, server_id: &str) -> Vec<LogEvent> {
@@ -688,11 +841,21 @@ impl SessionManager {
             Some(id) => self.environments.get(id).await?.input.variables,
             None => BTreeMap::new(),
         };
+        let pinned = match server.input.protocol_version.as_deref() {
+            Some(version) => Some(known_protocol_version(version).ok_or_else(|| {
+                DbError::Invalid(format!(
+                    "this version of MCP Studio does not know protocol version \"{version}\"; \
+                     choose another one in the server settings"
+                ))
+            })?),
+            None => None,
+        };
         let prepared = prepare(&server, &variables, self.secrets.as_ref())?;
         self.logger
             .set_redactor(server_id, prepared.redactor.clone());
 
         let roots = Arc::new(Mutex::new(roots_of(&server)));
+        let schemas = Arc::new(OutputSchemas::default());
         let session_id = new_id();
         sqlx::query(
             "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, 'studio', ?)",
@@ -710,43 +873,50 @@ impl SessionManager {
             prepared.redactor.clone(),
             self.sink.clone(),
         );
+        let tools_changed = Arc::new(Notify::new());
         let handler = StudioClient {
+            tools_changed: tools_changed.clone(),
             server_id: server_id.to_owned(),
             logs: self.logger.clone(),
             progress: self.progress.clone(),
             requests: self.requests.clone(),
             roots: roots.clone(),
+            schemas: schemas.clone(),
+            pinned: pinned.clone(),
         };
 
+        let client = handler.clone();
         let timeout = *self.connect_timeout.lock().unwrap();
         // Everything that can fail while opening the transport happens in this block, so that the
         // session row is closed and the writer stopped on every error path.
         let connected: DbResult<RunningService<RoleClient, StudioClient>> = async {
             match prepared.transport {
                 TransportKind::Stdio => {
-                    let (process, stderr) = spawn_stdio(&prepared)?;
-                    if let Some(stderr) = stderr {
-                        let logger = self.logger.clone();
-                        let id = server_id.to_owned();
-                        tokio::spawn(async move {
-                            let mut lines = BufReader::new(stderr).lines();
-                            while let Ok(Some(line)) = lines.next_line().await {
-                                logger.log(&id, LogSource::Stderr, "info", &line);
-                            }
-                        });
-                    }
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(process, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    lifecycle::connect(handler, timeout, SilentProbe::SameTransport, pinned, || {
+                        let (process, stderr) = spawn_stdio(&prepared)?;
+                        if let Some(stderr) = stderr {
+                            let logger = self.logger.clone();
+                            let id = server_id.to_owned();
+                            tokio::spawn(async move {
+                                let mut lines = BufReader::new(stderr).lines();
+                                while let Ok(Some(line)) = lines.next_line().await {
+                                    logger.log(&id, LogSource::Stderr, "info", &line);
+                                }
+                            });
+                        }
+                        let transport =
+                            RecordingTransport::<_, RoleClient>::new(process, writer.recorder());
+                        Ok((transport, None))
+                    })
+                    .await
                 }
                 TransportKind::Http if server.input.oauth => {
                     let store = KeyringCredentialStore::new(self.secrets.clone(), server_id);
-                    let client = oauth::auth_client(&prepared.url, store).await?;
-                    let http =
-                        StreamableHttpClientTransport::with_client(client, http_config(&prepared)?);
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    let scopes_configured = server.input.oauth_scopes.is_some();
+                    let client =
+                        oauth::auth_client(&prepared.url, store, scopes_configured).await?;
+                    let config = http_config(&prepared)?;
+                    connect_http(handler, timeout, client, config, &writer).await
                 }
                 TransportKind::Http if server.input.azure_credentials => {
                     let credential = self.azure_credential.lock().unwrap().clone();
@@ -756,17 +926,13 @@ impl SessionManager {
                         credential,
                     )
                     .await?;
-                    let http =
-                        StreamableHttpClientTransport::with_client(client, http_config(&prepared)?);
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    let config = http_config(&prepared)?;
+                    connect_http(handler, timeout, client, config, &writer).await
                 }
                 TransportKind::Http => {
-                    let http = StreamableHttpClientTransport::from_config(http_config(&prepared)?);
-                    let transport =
-                        RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
-                    initialize(handler, transport, timeout).await
+                    let config = http_config(&prepared)?;
+                    let client = default_http_client()?;
+                    connect_http(handler, timeout, client, config, &writer).await
                 }
             }
         }
@@ -799,7 +965,11 @@ impl SessionManager {
             session_id: session_id.clone(),
             server_id: server_id.to_owned(),
             peer,
+            client,
+            gone: CancellationToken::new(),
             roots,
+            schemas,
+            requested_protocol_version: server.input.protocol_version.clone(),
             cancel: Mutex::new(Some(running.cancellation_token())),
             user_requested: AtomicBool::new(false),
             closed: closed_rx,
@@ -815,6 +985,8 @@ impl SessionManager {
             None,
         );
 
+        tokio::spawn(self.clone().watch_tools(live.clone(), tools_changed));
+
         let manager = self.clone();
         let watched = live.clone();
         let env_id = environment_id.map(str::to_owned);
@@ -825,6 +997,94 @@ impl SessionManager {
             let _ = closed_tx.send(true);
         });
         Ok(live)
+    }
+
+    /// Reads the tools after connecting and after every `tools/list_changed`, beside the connection:
+    /// a connect never waits for it.
+    async fn watch_tools(self: Arc<Self>, session: Arc<LiveSession>, changed: Arc<Notify>) {
+        let mut closed = session.closed.clone();
+        loop {
+            tokio::select! {
+                () = self.read_tools(&session) => {}
+                _ = closed.wait_for(|done| *done) => return,
+            }
+            tokio::select! {
+                () = changed.notified() => {}
+                _ = closed.wait_for(|done| *done) => return,
+            }
+        }
+    }
+
+    /// One complete read of the tools. What cannot be read changes nothing that is stored.
+    async fn read_tools(&self, session: &LiveSession) {
+        let server_id = &session.server_id;
+        let timeout = *self.connect_timeout.lock().unwrap();
+        let read = tokio::time::timeout(timeout, async {
+            if !crate::explorer::details(&session.peer)?.has_tools {
+                return Ok(vec![]);
+            }
+            session
+                .peer
+                .list_all_tools()
+                .await
+                .map_err(|e| DbError::Connection(e.to_string()))
+        })
+        .await
+        .unwrap_or_else(|_| Err(DbError::Connection("timed out".into())));
+        let stored = async {
+            let tools = read?
+                .iter()
+                .map(|tool| {
+                    serde_json::to_value(tool)
+                        .map(|value| self.redact_values(server_id, value))
+                        .map_err(|e| DbError::Connection(e.to_string()))
+                })
+                .collect::<DbResult<Vec<_>>>()?;
+            // Detached: the session may close, and drop this read, while it is being stored.
+            let sink = self.sink.clone();
+            let event = ToolDefinitionsEvent {
+                server_id: server_id.clone(),
+            };
+            self.definitions
+                .record_detached(
+                    server_id.clone(),
+                    tool_definitions::normalize(tools),
+                    move || sink.tool_definitions(event),
+                )
+                .await
+        }
+        .await;
+        if let Err(error) = stored {
+            self.logger.log(
+                server_id,
+                LogSource::Studio,
+                "warning",
+                &format!("could not check the tool definitions: {error}"),
+            );
+        }
+    }
+
+    /// Masks known secrets in every text of a value.
+    fn redact_values(&self, server_id: &str, value: serde_json::Value) -> serde_json::Value {
+        use serde_json::Value;
+        match value {
+            Value::String(text) => Value::String(self.logger.redact(server_id, &text)),
+            Value::Array(items) => items
+                .into_iter()
+                .map(|v| self.redact_values(server_id, v))
+                .collect(),
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .map(|(k, v)| {
+                        (
+                            self.logger.redact(server_id, &k),
+                            self.redact_values(server_id, v),
+                        )
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
     }
 
     async fn end_session(&self, session_id: &str) {
@@ -842,6 +1102,7 @@ impl SessionManager {
         environment_id: Option<String>,
     ) {
         self.live.lock().unwrap().remove(&session.server_id);
+        session.gone.cancel();
         self.requests.drop_server(&session.server_id);
         self.state.lock().unwrap().remove(&session.server_id);
         self.end_session(&session.session_id).await;
@@ -927,9 +1188,9 @@ impl SessionManager {
 
     /// Reads a resource and records the request in the history.
     pub async fn read_resource(&self, server_id: &str, uri: &str) -> DbResult<JsonValue> {
-        let peer = self.peer(server_id)?;
+        let session = self.connected_session(server_id)?;
         let started = std::time::Instant::now();
-        let outcome = crate::explorer::read_resource(&peer, uri).await;
+        let outcome = crate::explorer::read_resource(&session, uri).await;
         self.record_simple(
             server_id,
             "resources/read",
@@ -949,9 +1210,9 @@ impl SessionManager {
         name: &str,
         arguments: &BTreeMap<String, String>,
     ) -> DbResult<JsonValue> {
-        let peer = self.peer(server_id)?;
+        let session = self.connected_session(server_id)?;
         let started = std::time::Instant::now();
-        let outcome = crate::explorer::get_prompt(&peer, name, arguments).await;
+        let outcome = crate::explorer::get_prompt(&session, name, arguments).await;
         let args = serde_json::to_value(arguments).unwrap_or_default();
         self.record_simple(server_id, "prompts/get", name, args, &outcome, started)
             .await;
@@ -961,6 +1222,16 @@ impl SessionManager {
     /// The request history.
     pub fn history(&self) -> &History {
         &self.history
+    }
+
+    /// Masks values of a server that are written to a file a user can share.
+    pub(crate) async fn mask_for_file(
+        &self,
+        server_id: &str,
+        values: &mut [serde_json::Value],
+    ) -> DbResult<()> {
+        let server = self.registry.get(server_id).await?;
+        crate::session_file::mask_values(&self.db, self.secrets.as_ref(), &server, values).await
     }
 
     fn redact_json(&self, server_id: &str, value: &serde_json::Value) -> serde_json::Value {
@@ -1008,19 +1279,28 @@ impl SessionManager {
         .await;
     }
 
+    /// The variables of an environment with their secrets, which are masked for the server from
+    /// now on. Fails when a secret is not in the keyring.
+    pub(crate) async fn variables(
+        &self,
+        server_id: &str,
+        environment_id: Option<&str>,
+    ) -> DbResult<BTreeMap<String, String>> {
+        let Some(id) = environment_id else {
+            return Ok(BTreeMap::new());
+        };
+        let env = self.environments.get(id).await?;
+        let (values, secrets) = resolve_values(self.secrets.as_ref(), &env.input.variables)?;
+        self.logger.add_secrets(server_id, secrets);
+        Ok(values)
+    }
+
     async fn call_tool_inner(&self, request: &ToolCallRequest) -> DbResult<ToolCallResult> {
         let request = request.clone();
-        let peer = self.peer(&request.server_id)?;
-        let variables = match request.environment_id.as_deref() {
-            Some(id) => {
-                let env = self.environments.get(id).await?;
-                let (values, secrets) =
-                    resolve_values(self.secrets.as_ref(), &env.input.variables)?;
-                self.logger.add_secrets(&request.server_id, secrets);
-                values
-            }
-            None => BTreeMap::new(),
-        };
+        let session = self.connected_session(&request.server_id)?;
+        let variables = self
+            .variables(&request.server_id, request.environment_id.as_deref())
+            .await?;
         let arguments = match resolve_json(&request.arguments.0, &variables)? {
             serde_json::Value::Null => None,
             serde_json::Value::Object(map) => Some(map),
@@ -1034,61 +1314,101 @@ impl SessionManager {
         params.arguments = arguments;
 
         let started = std::time::Instant::now();
-        let handle = peer
-            .send_cancellable_request(
-                ClientRequest::CallToolRequest(CallToolRequest::new(params)),
-                PeerRequestOptions::no_options(),
-            )
-            .await
-            .map_err(|e| DbError::Connection(e.to_string()))?;
-
-        let token = token_text(&handle.progress_token);
-        let cancel = CancellationToken::new();
-        self.progress
-            .lock()
-            .unwrap()
-            .insert(token.clone(), request.call_id.clone());
-        self.calls
-            .lock()
-            .unwrap()
-            .insert(request.call_id.clone(), cancel.clone());
-
-        let request_id = handle.id.clone();
-        let outcome = tokio::select! {
-            response = handle.await_response() => Some(response),
-            () = cancel.cancelled() => None,
-        };
-        self.progress.lock().unwrap().remove(&token);
+        let outcome = self.tool_rounds(&session, params, &request.call_id).await;
         self.calls.lock().unwrap().remove(&request.call_id);
         let duration_ms = started.elapsed().as_millis() as i64;
 
-        match outcome {
-            None => {
+        let Some(result) = outcome? else {
+            return Ok(ToolCallResult {
+                call_id: request.call_id,
+                result: JsonValue::default(),
+                is_error: false,
+                cancelled: true,
+                duration_ms,
+                output_check: OutputCheck::NotChecked,
+            });
+        };
+        // An error is never checked, so it needs no schema either.
+        let schema = if result.is_error == Some(true) {
+            None
+        } else {
+            session.output_schema(&request.tool_name).await
+        };
+        Ok(ToolCallResult {
+            call_id: request.call_id,
+            output_check: output_check::check(schema.as_ref(), &result),
+            is_error: result.is_error.unwrap_or(false),
+            result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
+            cancelled: false,
+            duration_ms,
+        })
+    }
+
+    /// Sends `tools/call`, and again for every input request of the server, until there is a
+    /// result. `None` when the user cancelled the call. The caller forgets `call_id` afterwards.
+    async fn tool_rounds(
+        &self,
+        session: &LiveSession,
+        mut params: CallToolRequestParams,
+        call_id: &str,
+    ) -> DbResult<Option<CallToolResult>> {
+        let peer = &session.peer;
+        let cancel = CancellationToken::new();
+        let mut rounds = Rounds::new(session);
+        loop {
+            let handle = peer
+                .send_cancellable_request(
+                    ClientRequest::CallToolRequest(CallToolRequest::new(params.clone())),
+                    PeerRequestOptions::no_options(),
+                )
+                .await
+                .map_err(call_error)?;
+
+            let token = token_text(&handle.progress_token);
+            self.progress
+                .lock()
+                .unwrap()
+                .insert(token.clone(), call_id.to_owned());
+            self.calls
+                .lock()
+                .unwrap()
+                .insert(call_id.to_owned(), cancel.clone());
+
+            let request_id = handle.id.clone();
+            let response = tokio::select! {
+                response = handle.await_response() => Some(response),
+                () = cancel.cancelled() => None,
+            };
+            self.progress.lock().unwrap().remove(&token);
+
+            let Some(response) = response else {
                 let _ = peer
                     .notify_cancelled(CancelledNotificationParam::new(
                         Some(request_id),
                         Some("cancelled by the user".into()),
                     ))
                     .await;
-                Ok(ToolCallResult {
-                    call_id: request.call_id,
-                    result: JsonValue::default(),
-                    is_error: false,
-                    cancelled: true,
-                    duration_ms,
-                })
+                return Ok(None);
+            };
+            match response.map_err(call_error)? {
+                ServerResult::InputRequiredResult(asked) => {
+                    // No request is in flight here, so there is nothing to tell the server.
+                    let retry = tokio::select! {
+                        biased;
+                        () = cancel.cancelled() => return Ok(None),
+                        retry = rounds.answer(asked) => retry?,
+                    };
+                    params.input_responses = retry.input_responses;
+                    params.request_state = retry.request_state;
+                }
+                reply => {
+                    return tool_result(reply).map(Some).ok_or_else(|| {
+                        DbError::Connection(
+                            "the server answered with an unexpected result type".into(),
+                        )
+                    })
+                }
             }
-            Some(Err(error)) => Err(DbError::Connection(error.to_string())),
-            Some(Ok(ServerResult::CallToolResult(result))) => Ok(ToolCallResult {
-                call_id: request.call_id,
-                is_error: result.is_error.unwrap_or(false),
-                result: JsonValue(serde_json::to_value(&result).unwrap_or_default()),
-                cancelled: false,
-                duration_ms,
-            }),
-            Some(Ok(_)) => Err(DbError::Connection(
-                "the server answered with an unexpected result type".into(),
-            )),
         }
     }
 
@@ -1200,23 +1520,82 @@ mod erased_json {
     }
 }
 
-async fn initialize<T, E, A>(
+/// The reply to `tools/call` as a tool result; `None` when it is something else. A reply without
+/// `content` decodes as one of the other variants. rmcp recovers it only in its own `call_tool`,
+/// which we do not use, because progress and cancellation need the request handle.
+/// The error of a request. A request that was not sent or not answered because the transport
+/// failed says so, however early or late the session itself notices.
+fn call_error(error: ServiceError) -> DbError {
+    match error {
+        ServiceError::TransportClosed | ServiceError::TransportSend(_) => {
+            DbError::ConnectionLost(error.to_string())
+        }
+        _ => DbError::Connection(error.to_string()),
+    }
+}
+
+fn tool_result(reply: ServerResult) -> Option<CallToolResult> {
+    let (result_type, meta) = match reply {
+        ServerResult::CallToolResult(result) => return Some(result),
+        ServerResult::EmptyResult(_) => (None, None),
+        ServerResult::TaskAckResult(ack) => (Some(ack.result_type), ack.meta),
+        ServerResult::CustomResult(custom) => match custom.0 {
+            serde_json::Value::Object(mut map) if map.len() == 1 => (
+                None,
+                Some(serde_json::from_value(map.remove("_meta")?).ok()?),
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    let mut result = CallToolResult::default();
+    result.result_type = result_type;
+    result.meta = meta;
+    Some(result)
+}
+
+/// The client `StreamableHttpClientTransport::from_config` builds, which rmcp does not export:
+/// no idle pooling, and only same-origin 307 and 308 redirects, so that the headers of a server never
+/// reach another host.
+fn default_http_client() -> DbResult<reqwest::Client> {
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        let keeps_body = matches!(attempt.status().as_u16(), 307 | 308);
+        let same_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|first| first.origin() == attempt.url().origin());
+        if keeps_body && same_origin && attempt.previous().len() <= 10 {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    });
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .redirect(redirects)
+        .build()
+        .map_err(|e| DbError::Connection(format!("could not build the HTTP client: {e}")))
+}
+
+/// Connects over Streamable HTTP, with a new transport and recording tap for every attempt.
+async fn connect_http<C>(
     handler: StudioClient,
-    transport: T,
     timeout: Duration,
+    client: C,
+    config: StreamableHttpClientTransportConfig,
+    writer: &MessageWriter,
 ) -> DbResult<RunningService<RoleClient, StudioClient>>
 where
-    T: rmcp::transport::IntoTransport<RoleClient, E, A>,
-    E: std::error::Error + Send + Sync + 'static,
+    C: StreamableHttpClient + Sync,
 {
-    match tokio::time::timeout(timeout, handler.serve(transport)).await {
-        Ok(Ok(running)) => Ok(running),
-        Ok(Err(error)) => Err(DbError::Connection(format!("initialize failed: {error}"))),
-        Err(_) => Err(DbError::Connection(format!(
-            "the server did not answer initialize within {} seconds",
-            timeout.as_secs().max(1)
-        ))),
-    }
+    let pinned = handler.pinned.clone();
+    lifecycle::connect(handler, timeout, SilentProbe::NewTransport, pinned, || {
+        let (client, guard) = Cancellable::new(client.clone());
+        let http = StreamableHttpClientTransport::with_client(client, config.clone());
+        let transport = RecordingTransport::<_, RoleClient>::new(http, writer.recorder());
+        Ok((transport, Some(guard)))
+    })
+    .await
 }
 
 /// The command line of a stdio server, with environment, working directory, and the login-shell
@@ -1349,6 +1728,7 @@ mod tests {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         }
     }
 
@@ -1358,6 +1738,36 @@ mod tests {
             ("port".into(), "3000".into()),
             ("host".into(), "example.com".into()),
         ])
+    }
+
+    #[test]
+    fn a_changed_tool_list_drops_the_schemas_and_an_overtaken_listing() {
+        let tool = ToolInfo {
+            name: "t".into(),
+            title: None,
+            description: None,
+            input_schema: JsonValue::default(),
+            output_schema: Some(JsonValue(serde_json::json!({"type": "object"}))),
+            annotations: None,
+        };
+        let schemas = OutputSchemas::default();
+        let before = schemas.generation();
+        schemas.store(before, std::slice::from_ref(&tool));
+        assert!(schemas.get("t").flatten().is_some());
+
+        schemas.clear();
+        assert_eq!(schemas.get("t"), None);
+        schemas.store(before, std::slice::from_ref(&tool));
+        schemas.store_unlisted(before, "u");
+        assert_eq!(schemas.get("t"), None);
+        assert_eq!(schemas.get("u"), None);
+        schemas.store_failure(before);
+        assert_eq!(schemas.get("t"), None);
+
+        schemas.store_failure(schemas.generation());
+        assert_eq!(schemas.get("t"), Some(None));
+        schemas.clear();
+        assert_eq!(schemas.get("t"), None);
     }
 
     #[cfg(unix)]

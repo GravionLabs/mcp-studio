@@ -1,13 +1,19 @@
 // The answers of the demo backend: every command a view calls to show itself, plus connecting and
 // calling a tool. Commands that would change stored data or leave the machine have no answer on
-// purpose; calling one is recorded like any unanswered command.
+// purpose; calling one is recorded like any unanswered command. `baseline_save` is the exception: it
+// answers without writing anything, so that the baseline page runs.
 
 import type {
+  Baseline,
+  BaselineComparison,
+  CallOffer,
+  Change,
   ContextCost,
   Cost,
   HistoryFilter,
   LintReport,
   MessageFilter,
+  SessionSummary,
   SessionUsage,
   SpanFilter,
   ToolCallRequest,
@@ -61,6 +67,7 @@ function priced(tokens: number, model: unknown): Cost | null {
 
 function queryMessages(filter: Partial<MessageFilter>) {
   const state = {
+    sessionId: filter.sessionId ?? "",
     serverId: filter.serverId ?? "",
     method: filter.method ?? "",
     direction: filter.direction ?? ("" as const),
@@ -71,6 +78,23 @@ function queryMessages(filter: Partial<MessageFilter>) {
     MESSAGES.find((m) => m.sessionId === session && m.jsonrpcId === id && m.method)?.method ??
     undefined;
   return MESSAGES.filter((m) => matchesFilter(m, state, methodOf)).slice(-(filter.limit ?? 500));
+}
+
+/** Without a server, the sessions of all of them. The demo has no imported session. */
+function sessionsOf(serverId: unknown): SessionSummary[] {
+  const messages = MESSAGES.filter((m) => !serverId || m.serverId === serverId);
+  return [...new Set(messages.map((m) => m.sessionId))].map((id) => {
+    const own = messages.filter((m) => m.sessionId === id);
+    return {
+      id,
+      origin: "studio",
+      startedAt: own[0]?.ts ?? DEMO_NOW,
+      endedAt: own.at(-1)?.ts ?? DEMO_NOW,
+      messages: own.length,
+      serverName: serverById(own[0]?.serverId ?? "").name,
+      fileName: null,
+    };
+  });
 }
 
 function querySpans(filter: SpanFilter) {
@@ -140,13 +164,99 @@ function contextCost(tools: ToolInfo[], model: unknown): ContextCost {
   return { tokens, tools: costs, tokenSource: "estimate", cost: priced(tokens, model) };
 }
 
+/** The saved requests of the sample collections that belong to the server. */
+function callOffers({ id }: { id: string }): CallOffer[] {
+  const readOnly = (tool: string) =>
+    (TOOLS[id] ?? []).some(
+      (t) =>
+        t.name === tool &&
+        (t.annotations as { readOnlyHint?: boolean } | null)?.readOnlyHint === true,
+    );
+  return COLLECTIONS.requests.flatMap(({ id: requestId, serverId, method, ...r }) =>
+    serverId === id && method === "tools/call" && r.toolName !== null
+      ? [
+          {
+            requestId,
+            name: r.name,
+            tool: r.toolName,
+            arguments: r.arguments,
+            readOnly: readOnly(r.toolName),
+          },
+        ]
+      : [],
+  );
+}
+
+/** A sample baseline of the server; only the one of the weather server differs from it. */
+function compareBaseline({ id, name }: { id: string; name: string }): BaselineComparison {
+  const side = (tools: ToolInfo[]): Baseline => ({
+    format: "mcp-studio-baseline",
+    version: 1,
+    server: { name, version: "1.4.0" },
+    protocolVersion: "2025-11-25",
+    tools: [...tools].sort((a, b) => a.name.localeCompare(b.name)),
+    resources: RESOURCES[id] ?? [],
+    resourceTemplates: RESOURCE_TEMPLATES[id] ?? [],
+    prompts: PROMPTS[id] ?? [],
+  });
+  const tools = TOOLS[id] ?? [];
+  const earlier = structuredClone(tools);
+  const changes: Change[] = [];
+  const forecastTool = earlier.find((t) => t.name === "get_forecast");
+  if (id === WEATHER && forecastTool) {
+    const schema = forecastTool.inputSchema as { properties: Record<string, unknown> };
+    schema.properties["units"] = { type: "string", enum: ["metric", "imperial"] };
+    forecastTool.description = "Returns the weather forecast of a city.";
+    const change = { subject: "tool", name: "get_forecast" } as const;
+    changes.push(
+      {
+        ...change,
+        kind: "changed",
+        path: "description",
+        impact: "compatible",
+        message: "description changed",
+        values: null,
+      },
+      {
+        ...change,
+        kind: "removed",
+        path: "inputSchema.properties.units",
+        impact: "breaking",
+        message: 'property "units" removed',
+        values: null,
+      },
+    );
+  }
+  const names = tools.map((t) => t.name).sort();
+  const tokensIn = (list: ToolInfo[], tool: string) => tokensOf(list.find((t) => t.name === tool));
+  const total = (list: ToolInfo[]) => list.reduce((sum, t) => sum + tokensOf(t), 0);
+  return {
+    before: side(earlier),
+    after: side(tools),
+    comparison: {
+      changes,
+      tools: names.map((tool) => ({
+        name: tool,
+        before: tokensIn(earlier, tool),
+        after: tokensIn(tools, tool),
+      })),
+      tokensBefore: total(earlier),
+      tokensAfter: total(tools),
+      tokenSource: "estimate",
+    },
+    callsNotRun: [],
+  };
+}
+
 function callTool({ callId, toolName, arguments: input }: ToolCallRequest) {
   const cityName = (input as { city?: unknown } | null)?.city;
   const result =
     toolName === "get_forecast"
       ? forecast(typeof cityName === "string" && cityName !== "" ? cityName : "Zurich")
       : { content: [{ type: "text", text: `Sample answer of ${toolName}` }], isError: false };
-  return { callId, result, isError: false, cancelled: false, durationMs: 240 };
+  // The sample tools declare no output schema.
+  const outputCheck = { status: "notChecked" } as const;
+  return { callId, result, isError: false, cancelled: false, durationMs: 240, outputCheck };
 }
 
 /** A backend with the sample data; the weather server is connected. */
@@ -166,6 +276,7 @@ export function createDemoBackend(): DemoBackend {
     update_check: () => null,
     demo_server_path: () => "/opt/mcp-studio/mcp-studio-testserver",
     server_list: () => SERVERS,
+    tool_definition_changes: () => [],
     server_get: (a) => serverById(text(a, "id")),
     environment_list: () => ENVIRONMENTS,
     collections_tree: () => COLLECTIONS,
@@ -200,6 +311,7 @@ export function createDemoBackend(): DemoBackend {
       const server = serverById(text(a, "id"));
       return {
         protocolVersion: "2025-11-25",
+        requestedProtocolVersion: null,
         name: server.name,
         version: "1.4.0",
         instructions: "Sample server of the demo.",
@@ -216,6 +328,22 @@ export function createDemoBackend(): DemoBackend {
     resources_list: (a) => RESOURCES[text(a, "id")] ?? [],
     resource_templates_list: (a) => RESOURCE_TEMPLATES[text(a, "id")] ?? [],
     prompts_list: (a) => PROMPTS[text(a, "id")] ?? [],
+    baseline_call_offers: (a) => callOffers(serverById(text(a, "id"))),
+    baseline_save: (a) => {
+      serverById(text(a, "id"));
+      return { calls: (a["calls"] as unknown[]).length, failed: 0 };
+    },
+    baseline_calls: (a) => ({
+      revision: "demo",
+      calls: callOffers(serverById(text(a, "id"))).map((offer, index) => ({
+        index,
+        name: offer.name,
+        tool: offer.tool,
+        arguments: offer.arguments,
+        readOnly: offer.readOnly,
+      })),
+    }),
+    baseline_compare: (a) => compareBaseline(serverById(text(a, "id"))),
     session_state: (a) => ({ subscriptions: [], logLevel: logLevels.get(text(a, "id")) ?? null }),
     server_set_log_level: (a) => void logLevels.set(text(a, "id"), text(a, "level")),
     oauth_status: () => false,
@@ -255,7 +383,24 @@ export function createDemoBackend(): DemoBackend {
     tool_call: (a) => callTool(a["request"] as ToolCallRequest),
     history_list: (a) => queryHistory(a["filter"] as HistoryFilter),
     messages_query: (a) => queryMessages(a["filter"] as Partial<MessageFilter>),
+    // No sample tool declares an output schema.
+    message_output_check: () => ({ status: "notChecked" }),
     session_usage: (a) => sessionUsage(text(a, "sessionId"), a["model"]),
+    mock_list: () => [],
+    session_list: (a) => sessionsOf(a["serverId"]),
+    session_export_rules: () => ({ patterns: [], paths: [] }),
+    session_export_preview: (a) => {
+      const messages = MESSAGES.filter((m) => m.sessionId === text(a, "sessionId"));
+      return {
+        masked: { secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 },
+        messages: messages.length,
+        lastMessageId: messages.at(-1)?.id ?? 0,
+        open: false,
+        patterns: [],
+        paths: [],
+        sample: null,
+      };
+    },
     spans_query: (a) => querySpans(a["filter"] as SpanFilter),
     trace_export_config: () => ({
       enabled: false,
@@ -275,7 +420,7 @@ export function createDemoBackend(): DemoBackend {
       if (a["id"] !== FLOW_ID) throw new Error(`unknown flow ${text(a, "id")}`);
       return { id: FLOW_ID, flow: FLOW, updatedAt: DEMO_NOW - 7_200_000 };
     },
-    flow_validate: () => ({ issues: [], uncheckedServers: [] }),
+    flow_validate: () => ({ issues: [], warnings: [], uncheckedServers: [] }),
     flow_to_yaml: () => FLOW_YAML,
     flow_run_list: (a) =>
       a["flowId"] === null || a["flowId"] === FLOW_ID

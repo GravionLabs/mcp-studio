@@ -307,6 +307,10 @@ async fn plan(conn: &mut SqliteConnection, bundle: &Bundle) -> DbResult<Plan> {
             };
             // Ignore columns this version does not know.
             row.retain(|column, _| known.contains(column));
+            // A file from before the server's protocol version means automatic.
+            if spec.name == "servers" {
+                row.entry("protocol_version").or_insert(Value::Null);
+            }
             for column in spec.key.iter().chain(spec.same_as) {
                 if !row.contains_key(*column) {
                     return Err(DbError::Invalid(format!(

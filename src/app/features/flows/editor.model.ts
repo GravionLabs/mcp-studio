@@ -90,6 +90,21 @@ export function updateStep(flow: Flow, id: string, patch: StepPatch): Flow {
   };
 }
 
+/**
+ * Turns the check of a tool step's result against the `outputSchema` of the tool on or off. Off is
+ * the default, so the field is removed then. Other steps are not changed.
+ */
+export function setCheckOutput(flow: Flow, id: string, on: boolean): Flow {
+  return {
+    ...flow,
+    steps: flow.steps.map((s) => {
+      if (s.id !== id || s.type !== "tool") return s;
+      const { checkOutput: _, ...rest } = s;
+      return on ? { ...rest, checkOutput: true } : rest;
+    }),
+  };
+}
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Rewrites `steps.<old>` references in text to `steps.<next>`. */

@@ -41,7 +41,7 @@ webview never sees an API key.
 | Crate                    | Responsibility                                                                                                         |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `crates/mcp-studio-core` | Domain without Tauri: server registry, session manager, recorder, token counter, flow engine. Tested with `cargo test` |
-| `crates/mcp-studio-llm`  | LLM provider abstraction (Anthropic first, OpenAI-compatible and Ollama later) for flows and AI features               |
+| `crates/mcp-studio-llm`  | LLM provider abstraction (Anthropic, OpenAI-compatible and Ollama) for flows and AI features                           |
 | `src-tauri`              | Thin layer: commands, events, plugins, app state                                                                       |
 
 ### Building blocks
@@ -49,6 +49,11 @@ webview never sees an API key.
 - **MCP client**: the official Rust SDK `rmcp` with the `child-process` (stdio) and Streamable HTTP
   transports. A `SessionManager` holds one `RunningService` per server and manages reconnects and
   lifecycle.
+- **Output check**: `SessionManager::call_tool` checks the result of a tool that declares an
+  `outputSchema` (`output_check.rs`, crate `jsonschema`). The schema comes from the tool list the
+  session last read; a `$ref` outside the schema is never fetched. The inspector checks recorded
+  responses with `message_store::check_response`, against the `tools/list` recorded last before the
+  call in the same session, only for the messages it shows; nothing is stored.
 - **Interception**: every transport is wrapped in a `RecordingTransport` that records each raw
   JSON-RPC message (direction, timestamp, bytes) before `rmcp` parses it. See
   [recording-and-observability.md](recording-and-observability.md).
@@ -56,7 +61,9 @@ webview never sees an API key.
   (`http://127.0.0.1:38465/mcp/<server>`, `http_proxy.rs`) forward to real servers. Claude Desktop or
   Claude Code point at them, and every call shows up in the inspector.
 - **Persistence**: SQLite via `sqlx` (servers, collections, history, traces, flows). Secrets in the
-  OS keyring (`keyring` crate), never in the database. See [data-model.md](data-model.md).
+  OS keyring (`keyring` crate), never in the database. See [data-model.md](data-model.md). For runs
+  without a keyring, `secrets::EnvStore` reads them from `MCP_STUDIO_SECRET_<NAME>` variables,
+  read-only (`secrets::variable_names`).
 - **Async**: `tokio`; long-running calls are cancellable (`notifications/cancelled`) and report
   progress as Tauri events.
 - **Plugins**: `tauri-plugin-store` (UI settings), `tauri-plugin-single-instance`,
@@ -80,24 +87,52 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `server_connect`, `server_disconnect`, `server_logs`                                        | Session lifecycle and log buffer            |
 | Command | `oauth_sign_in`, `oauth_sign_out`, `oauth_status`                                           | OAuth 2.1 for Streamable HTTP servers       |
 | Command | `server_details`, `tools_list`, `resources_list`, `resource_templates_list`, `prompts_list` | Explorer                                    |
+| Command | `tool_definition_changes`, `tool_definitions_seen`                                          | Changed tool definitions                    |
 | Command | `tool_call`, `request_cancel`, `resource_read`, `prompt_get`                                | Playground                                  |
 | Command | `collections_tree`, `collection_*`, `request_save/update/delete`                            | Collections and saved requests              |
 | Command | `collection_export`, `collection_import`                                                    | Portable collection files                   |
 | Command | `history_list`, `history_clear`                                                             | Request history                             |
-| Command | `messages_query`                                                                            | Inspector                                   |
+| Command | `messages_query`, `message_output_check`                                                    | Inspector                                   |
+| Command | `session_list`, `session_export_preview`, `session_export`, `session_export_rules`          | Export of a recorded session                |
+| Command | `mock_list`, `mock_create`, `mock_remove`                                                   | Mocks of recorded sessions                  |
 | Command | `proxy_info`, `proxy_set_environment`                                                       | Proxy mode                                  |
 | Event   | `mcp://status`                                                                              | Connection state per server                 |
 | Event   | `mcp://message`                                                                             | Each recorded JSON-RPC message              |
 | Event   | `mcp://log`                                                                                 | stderr lines and MCP log notifications      |
 | Event   | `mcp://list-changed`                                                                        | Tools/resources/prompts changed on a server |
+| Event   | `mcp://tool-definitions`                                                                    | Unseen tool definition changes differ now   |
 | Event   | `mcp://progress`                                                                            | Progress notifications of running calls     |
 | Event   | `flow://step`                                                                               | Flow run progress (M3)                      |
 
 ### Other building blocks
 
 - **Sessions** (`session.rs`): one `rmcp` client per server; the transport is wrapped in the
-  `RecordingTransport`; stdio servers get the login-shell `PATH` and their stderr is captured; an
-  `initialize` timeout and automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
+  `RecordingTransport`; stdio servers get the login-shell `PATH` and their stderr is captured;
+  automatic reconnect (1 s, 3 s, 8 s) after unexpected disconnects.
+- **Tool definitions** (`tool_definitions.rs`): after connecting and after every
+  `tools/list_changed`, the session lists the tools beside the connection (the connect does not wait)
+  and compares them with what the user has seen, as JSON with sorted keys and with known secrets
+  masked. The first read counts as seen. A difference stays until the user marks it as seen, also
+  when the server takes it back. A read that fails or times out stores nothing.
+- **Lifecycle** (`lifecycle.rs`): there are two. A 2026-07-28 server is stateless: the connection
+  starts with `server/discover` and has no handshake and no session. An older server needs the
+  `initialize` handshake. By default a connection probes with `server/discover` first and falls back to
+  `initialize` when the server rejects the probe, ignores it (3 s, at most half the connect timeout)
+  or does not survive it. Over stdio the fallback for an ignored probe goes to the same process; over
+  Streamable HTTP, and after a server that did not survive the probe, it uses a new transport. A
+  server that was slow to answer the probe and rejects or fails `initialize` gets `server/discover`
+  once more. One connect timeout (30 s by default) covers the probe and every fallback, and the
+  automatic reconnect connects the same way. A server can be pinned to a protocol version
+  (`protocol_version`): a version with the handshake sends only `initialize` with that version,
+  2026-07-28 sends only `server/discover`, each once and without a fallback, and the error names the
+  version. A server that answers `initialize` with another version still connects; the explorer
+  shows both.
+- **Input requests** (`session/input_rounds.rs`): a 2026-07-28 server may answer `tools/call`,
+  `prompts/get` or `resources/read` with an input request. Each request goes to the handler that
+  answers the same request of an older server (dialog, roots), one after the other, then the call is
+  sent again with the answers, at most 10 times. A declined or cancelled dialog, a cancelled tool call
+  and the end of the session end the call. Every round is a recorded request and response; the history
+  has one entry for the call.
 - **OAuth** (`oauth.rs`): browser sign-in through `rmcp`'s `AuthorizationManager` (discovery, dynamic client
   registration, PKCE) with a loopback redirect listener; credentials are one keyring entry per server
   (`oauth/<server id>`) and refresh automatically.
@@ -113,7 +148,13 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 - **Client import** (`client_import.rs`): reads `mcpServers` sections; secret-looking values move to the
   keyring.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
-  integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`.
+  integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
+  `sample`, `elicit` and `roots` tools return an `InputRequiredResult` to a 2026-07-28 client and send
+  a server request to an older one (`insist`, the prompt `interview` and the resources `test://wait`,
+  `test://url` and `test://insist` exercise the input requests above); `--legacy` makes it refuse
+  `server/discover`; `--suspicious` adds
+  tools whose definitions the security rules of the lint report, one per pattern. Over stdio,
+  `--tools <file>` lets a test change the listed tools.
 
 ## Angular frontend
 
@@ -137,6 +178,13 @@ Angular 22 with standalone components, signals, and zoneless change detection; s
   holds only view state and subscribes to events.
 - **Libraries**: CodeMirror 6 (JSON, Markdown, YAML); a small in-house JSON Schema form generator for
   the subset MCP tools use (instead of a heavy Formly dependency); `@foblex/flow` for the flow editor.
+
+## Mocks
+
+The local HTTP endpoint also serves `http://127.0.0.1:<port>/mock/<name>` (`http_proxy.rs`), with
+the same checks of `Host` and `Origin` as `/mcp/<server>`. It takes `POST`, answers with
+`application/json` (a notification with 202), assigns no session id and records nothing. The answer
+to one message comes from `mock.rs`, which knows no transport.
 
 ## Proxy mode
 

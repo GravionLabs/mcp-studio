@@ -8,6 +8,23 @@
   }
 }
 
+.check {
+  p,
+  ul {
+    margin: 0;
+  }
+
+  &.is-invalid p {
+    color: var(--danger);
+  }
+
+  ul {
+    max-height: 200px;
+    overflow: auto;
+    word-break: break-word;
+  }
+}
+
 .text {
   margin: 0;
   padding: 8px;

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StatusEvent } from "../app/core/bindings";
 import { FileDialogService } from "../app/core/file-dialog.service";
 import { TauriIpcService } from "../app/core/tauri-ipc.service";
+import { BASELINE_DIALOG_TITLE, baselineView } from "../app/features/servers/baseline.model";
 import { demoProviders } from "./backend-providers";
 import { FLOW_ID, SESSION, WEATHER } from "./data";
 
@@ -29,7 +30,7 @@ async function readEveryView(ipc: TauriIpcService) {
         await ipc.sessionState(id),
         await ipc.serverLogs(id),
         await ipc.oauthStatus(id),
-        await ipc.toolsLint(tools),
+        await ipc.toolsLint(id, tools),
         await ipc.toolsContextCost(tools, "example-large"),
         await ipc.serverDocs(id, tools),
         await ipc.testSuiteList(id),
@@ -47,6 +48,8 @@ async function readEveryView(ipc: TauriIpcService) {
       ipc.collectionsTree(),
       ipc.clientRequestsPending(),
       ipc.proxyInfo(),
+      ipc.sessionList(null),
+      ipc.mockList(),
       ipc.historyList({ serverId: null }),
       ipc.messagesQuery({ limit: 1000 }),
       ipc.sessionUsage(SESSION, "example-large"),
@@ -123,6 +126,10 @@ describe("demo backend", () => {
     expect((await ipc.messagesQuery({ errorsOnly: true })).map((m) => m.id)).toEqual([9]);
     expect((await ipc.messagesQuery({ limit: 2 })).map((m) => m.id)).toEqual([8, 9]);
     expect(await ipc.messagesQuery({ serverId: "nobody" })).toEqual([]);
+    const own = await ipc.messagesQuery({ sessionId: SESSION });
+    expect(own.length).toBeGreaterThan(0);
+    expect(own.every((m) => m.sessionId === SESSION)).toBe(true);
+    expect(await ipc.messagesQuery({ sessionId: "nothing" })).toEqual([]);
     expect((await ipc.spansQuery({ rootsOnly: true })).map((s) => s.name)).toEqual(["Weather"]);
     expect(await ipc.spansQuery({ serverId: "nobody" })).toEqual([]);
     expect((await ipc.historyList({ search: "ZURICH" })).map((h) => h.id)).toEqual([1]);
@@ -204,7 +211,30 @@ describe("demo backend", () => {
     expect(globalThis.__demoFailures).toEqual(["history_delete_all", "toString"]);
   });
 
-  it("treats every file pick as cancelled", async () => {
+  it("saves and compares a baseline with a sample file", async () => {
+    const { ipc, files } = demo();
+    const path = await files.pickSavePath("weather.baseline.json");
+    expect(path).not.toBeNull();
+    expect(await files.pickOpenPath(["json"], BASELINE_DIALOG_TITLE)).toBe(path);
+    const offers = await ipc.baselineCallOffers(WEATHER);
+    const calls = offers.map((o) => ({ requestId: o.requestId, exact: false, ignore: [] }));
+    expect(await ipc.baselineSave(WEATHER, path!, calls, [], null)).toEqual({
+      calls: offers.length,
+      failed: 0,
+    });
+    const plan = await ipc.baselineCalls(WEATHER, path!);
+    expect(plan.calls.map((c) => c.name)).toEqual(offers.map((o) => o.name));
+    expect(offers.length).toBeGreaterThan(0);
+    const view = baselineView(await ipc.baselineCompare(WEATHER, path!, null, null));
+    expect(view.groups.map((g) => g.impact)).toEqual(["breaking", "compatible"]);
+    expect(view.groups.flatMap((g) => g.changes).every((c) => c.rows.length > 0)).toBe(true);
+    expect(baselineView(await ipc.baselineCompare("demo-files", path!, null, null)).groups).toEqual(
+      [],
+    );
+    expect(globalThis.__demoFailures).toBeUndefined();
+  });
+
+  it("treats every other file pick as cancelled", async () => {
     const { files } = demo();
     expect(await files.pickOpenPath()).toBeNull();
     expect(await files.pickSavePath("flow.json")).toBeNull();

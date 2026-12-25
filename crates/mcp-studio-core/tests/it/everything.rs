@@ -3,7 +3,12 @@
 //! `MCP_STUDIO_EVERYTHING=1` is set (CI does that).
 
 use crate::support::{command, wait_until};
-use std::{collections::BTreeMap, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::BTreeMap,
+    process::Stdio,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use mcp_studio_core::{
     db::Db,
@@ -15,9 +20,64 @@ use mcp_studio_core::{
     secrets::{MemoryStore, SecretStore},
     session::{SessionManager, ToolCallRequest},
 };
+use process_wrap::tokio::{ChildWrapper, CommandWrap};
 
 fn enabled() -> bool {
     std::env::var_os("MCP_STUDIO_EVERYTHING").is_some()
+}
+
+/// A process together with all it starts (`npx` starts a shell, which starts `node`). Dropping it,
+/// also while a failed assertion unwinds, ends the whole tree and waits until it is gone.
+struct ProcessTree {
+    child: Box<dyn ChildWrapper>,
+    /// The process group, named after its leader. Read before the leader is reaped.
+    #[cfg(unix)]
+    group: nix::unistd::Pid,
+}
+
+impl ProcessTree {
+    fn spawn(command: tokio::process::Command) -> std::io::Result<Self> {
+        let mut command = CommandWrap::from(command);
+        #[cfg(unix)]
+        command.wrap(process_wrap::tokio::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::tokio::JobObject);
+        let child = command.spawn()?;
+        #[cfg(unix)]
+        let group = nix::unistd::Pid::from_raw(child.id().expect("a running child") as i32);
+        Ok(Self {
+            child,
+            #[cfg(unix)]
+            group,
+        })
+    }
+
+    fn ended(&mut self) -> bool {
+        // Reaps the leader; on Windows it reports an exit only once the whole job is empty.
+        let exited = matches!(self.child.try_wait(), Ok(Some(_)));
+        // The other processes of the group are not our children: ask whether any is left.
+        #[cfg(unix)]
+        let exited =
+            exited && nix::sys::signal::killpg(self.group, None) == Err(nix::errno::Errno::ESRCH);
+        exited
+    }
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        // An error means there is nothing left to end; the loop below checks that.
+        let _ = self.child.start_kill();
+        // Blocks instead of awaiting: the test runtime may be about to end.
+        let started = Instant::now();
+        while !self.ended() {
+            if started.elapsed() > Duration::from_secs(30) {
+                // A second panic while unwinding would abort the whole test binary.
+                assert!(std::thread::panicking(), "the process tree did not end");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
 }
 
 struct Harness {
@@ -158,6 +218,7 @@ async fn server_everything_over_stdio() {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();
@@ -175,18 +236,16 @@ async fn server_everything_over_streamable_http() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.local_addr().unwrap().port()
     };
-    let _child = command("npx")
-        .args([
-            "-y",
-            "@modelcontextprotocol/server-everything",
-            "streamableHttp",
-        ])
-        .env("PORT", port.to_string())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .expect("npx");
+    let mut npx = command("npx");
+    npx.args([
+        "-y",
+        "@modelcontextprotocol/server-everything",
+        "streamableHttp",
+    ])
+    .env("PORT", port.to_string())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null());
+    let _server = ProcessTree::spawn(npx).expect("npx");
     // Wait until the port accepts connections (the first start may download the package).
     tokio::time::timeout(Duration::from_secs(120), async {
         while tokio::net::TcpStream::connect(("127.0.0.1", port))
@@ -218,8 +277,37 @@ async fn server_everything_over_streamable_http() {
             oauth_callback_port: None,
             azure_credentials: false,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap();
     exercise(&h, &server.id).await;
+}
+
+/// Needs no npm, so it always runs: a shell that starts a process of its own stands in for `npx`.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_tree_ends_when_the_test_panics() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let mut shell = command("sh");
+    shell
+        .args(["-c", "sleep 300 & echo $!; wait"])
+        .stdout(Stdio::piped());
+    let mut tree = ProcessTree::spawn(shell).expect("sh");
+    let stdout = tree.child.stdout().take().expect("piped");
+    let line = BufReader::new(stdout).lines().next_line().await.unwrap();
+    let grandchild = nix::unistd::Pid::from_raw(line.expect("a pid").parse().unwrap());
+    assert_eq!(nix::sys::signal::kill(grandchild, None), Ok(()));
+
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _tree = tree;
+        panic!("a deliberate failure");
+    }));
+
+    assert!(failed.is_err());
+    assert_eq!(
+        nix::sys::signal::kill(grandchild, None),
+        Err(nix::errno::Errno::ESRCH)
+    );
 }

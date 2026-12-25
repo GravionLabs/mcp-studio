@@ -106,6 +106,10 @@ pub struct RecordedCall {
     pub is_error: bool,
     /// The user did not allow the call.
     pub denied: bool,
+    /// The `outputSchema` the tool declared at the time of the call, for a replay without the
+    /// server. Not sent to the UI.
+    #[serde(skip)]
+    pub output_schema: Option<JsonValue>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -303,8 +307,8 @@ impl FlowRuns {
         .fetch_one(self.db.pool())
         .await?;
         sqlx::query(
-            "INSERT INTO flow_run_calls (run_id, seq, step_id, server, tool, arguments, result, is_error, denied) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO flow_run_calls (run_id, seq, step_id, server, tool, arguments, result, is_error, denied, output_schema) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(run_id)
         .bind(seq)
@@ -315,6 +319,7 @@ impl FlowRuns {
         .bind(call.result.as_ref().map(|r| to_json(&r.0)))
         .bind(call.is_error)
         .bind(call.denied)
+        .bind(call.output_schema.as_ref().map(|s| to_json(&s.0)))
         .execute(self.db.pool())
         .await?;
         Ok(seq)
@@ -402,9 +407,10 @@ impl FlowRuns {
             Option<String>,
             bool,
             bool,
+            Option<String>,
         );
         let call_rows: Vec<CallRow> = sqlx::query_as(
-            "SELECT seq, step_id, server, tool, arguments, result, is_error, denied \
+            "SELECT seq, step_id, server, tool, arguments, result, is_error, denied, output_schema \
              FROM flow_run_calls WHERE run_id = ? ORDER BY seq",
         )
         .bind(&id)
@@ -413,15 +419,18 @@ impl FlowRuns {
         let calls = call_rows
             .into_iter()
             .map(
-                |(seq, step_id, server, tool, arguments, result, is_error, denied)| RecordedCall {
-                    seq,
-                    step_id,
-                    server,
-                    tool,
-                    arguments: from_json(Some(arguments)).unwrap_or_default(),
-                    result: from_json(result),
-                    is_error,
-                    denied,
+                |(seq, step_id, server, tool, arguments, result, is_error, denied, schema)| {
+                    RecordedCall {
+                        seq,
+                        step_id,
+                        server,
+                        tool,
+                        arguments: from_json(Some(arguments)).unwrap_or_default(),
+                        result: from_json(result),
+                        is_error,
+                        denied,
+                        output_schema: from_json(schema),
+                    }
                 },
             )
             .collect();
@@ -574,6 +583,7 @@ mod tests {
                 )),
                 is_error: false,
                 denied: false,
+                output_schema: Some(JsonValue(json!({"type": "object"}))),
             },
         )
         .await

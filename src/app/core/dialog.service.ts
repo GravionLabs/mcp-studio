@@ -35,8 +35,16 @@ export class DialogService {
     );
   }
 
-  /** Resolves to the trimmed text, or null when cancelled or left empty. */
-  prompt(message: string, initial = "", confirmLabel = "OK"): Promise<string | null> {
+  /**
+   * Resolves to the trimmed text, or null when cancelled or left empty. With `allowEmpty`, a
+   * confirmed empty text resolves to "" and only cancelling gives null.
+   */
+  prompt(
+    message: string,
+    initial = "",
+    confirmLabel = "OK",
+    allowEmpty = false,
+  ): Promise<string | null> {
     return new Promise((resolve) =>
       this.enqueue({
         kind: "prompt",
@@ -45,8 +53,8 @@ export class DialogService {
         confirmLabel,
         danger: false,
         resolve: (value) => {
-          const text = typeof value === "string" ? value.trim() : "";
-          resolve(text === "" ? null : text);
+          const text = typeof value === "string" ? value.trim() : null;
+          resolve(text === "" && !allowEmpty ? null : text);
         },
       }),
     );

@@ -1,0 +1,14 @@
+version: 1
+name: a step that fails
+steps:
+  - id: first
+    type: tool
+    server: test
+    tool: echo
+    arguments: { message: hello }
+  - id: broken
+    type: tool
+    server: test
+    tool: fail
+outputs:
+  never: "{{ steps.first.result }}"

@@ -9,13 +9,24 @@ import {
 } from "@angular/core";
 import type { TestSuite } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
+import { FileDialogService } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
 import { ExplorerStore } from "../explorer/explorer.store";
 import { ServersStore } from "../servers/servers.store";
 import type { CaseDraft, ExpectationKind, SuiteDraft } from "./suites.model";
-import { describeExpectation, draftOf, newCase, newSuite, problems, toInput } from "./suites.model";
+import {
+  describeExpectation,
+  draftOf,
+  exportSuite,
+  importSuite,
+  isUnsaved,
+  newCase,
+  newSuite,
+  problems,
+  toInput,
+} from "./suites.model";
 
 /** Test suites of a server: inputs with the tool or answer a model should give. */
 @Component({
@@ -28,6 +39,7 @@ export class SuitesPage implements OnInit {
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
   private readonly dialogs = inject(DialogService);
+  private readonly files = inject(FileDialogService);
   private readonly tabs = inject(WorkspaceTabsService);
   private readonly explorer = inject(ExplorerStore);
   protected readonly servers = inject(ServersStore);
@@ -42,6 +54,11 @@ export class SuitesPage implements OnInit {
   protected readonly issues = computed(() => {
     const draft = this.draft();
     return draft ? problems(draft) : [];
+  });
+  protected readonly unsaved = computed(() => {
+    const id = this.serverId();
+    const draft = this.draft();
+    return id !== null && draft !== null && isUnsaved(id, draft, this.suites());
   });
   protected readonly kinds: { value: ExpectationKind; label: string }[] = [
     { value: "tool", label: "calls the tool" },
@@ -120,6 +137,18 @@ export class SuitesPage implements OnInit {
     } catch (error) {
       this.toasts.fail("Could not save the suite", error);
     }
+  }
+
+  protected exportFile(suite: { id: string; name: string }): Promise<void> {
+    return exportSuite({ ipc: this.ipc, files: this.files, toasts: this.toasts }, suite);
+  }
+
+  /** Imports a suite and shows it, with its server, which may not be the chosen one. */
+  protected async importFile(): Promise<void> {
+    const imported = await importSuite({ ipc: this.ipc, files: this.files, toasts: this.toasts });
+    if (!imported) return;
+    await this.chooseServer(imported.serverId);
+    this.draft.set(draftOf(imported));
   }
 
   protected async remove(suite: { id: string; name: string }): Promise<void> {

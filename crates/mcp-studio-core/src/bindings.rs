@@ -7,6 +7,14 @@ use specta::Types;
 use specta_typescript::Typescript;
 
 use crate::{
+    baseline::{
+        calls::{
+            BaselineCall, CallOffer, CallPlan, ConfirmedCalls, PlannedCall, ResponseValues,
+            SaveCall, SaveReport,
+        },
+        Baseline, BaselineComparison, BaselineServer, Change, ChangeKind, ChangeSubject,
+        Comparison, Impact, ToolTokens,
+    },
     client_formats::{ClientFormat, ClientSource},
     client_import::{ConfigSource, ImportCandidate, ImportSummary},
     client_requests::{
@@ -22,7 +30,7 @@ use crate::{
     events::ProgressEvent,
     events::{
         ConnectionState, ListChangedEvent, ListKind, LogEvent, LogSource, MessageRecord,
-        ResourceUpdatedEvent, StatusEvent,
+        ResourceUpdatedEvent, StatusEvent, ToolDefinitionsEvent,
     },
     explorer::{
         CompletionTarget, Completions, PromptArgumentInfo, PromptInfo, ResourceInfo,
@@ -39,17 +47,21 @@ use crate::{
         Completion, CompletionRequest, ContentBlock, Message, ProviderSettings, ProviderStatus,
         ProviderTestResult, Role, StopReason, StreamEvent, ToolDefinition, Usage,
     },
-    message_store::{MessageFilter, RetentionPolicy},
+    message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
+    mock::{Mock, MockHandshake},
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
+    output_check::{OutputCheck, OutputViolation},
     prices::{Cost, Price},
     proxy::ProxyInfo,
     registry::{ServerDefinition, ServerInput, TransportKind},
     session::{SessionState, ToolCallRequest, ToolCallResult},
+    session_file::{MaskedCounts, MaskingRules, RuleCheck, SessionExportPreview, SessionSummary},
     storage::StorageInfo,
     test_suites::{Expectation, TestCase, TestCaseInput, TestSuite, TestSuiteInput},
     tokens::{CountingStatus, TokenSource},
+    tool_definitions::{DefinitionChanges, ToolChange, ToolChangeKind},
     trace::{Span, SpanFilter, SpanKind, SpanStatus},
     update::UpdateInfo,
     workspace::{MissingSecret, TableChanges, WorkspaceChanges},
@@ -59,6 +71,8 @@ use crate::{
 pub fn ipc_types() -> Types {
     Types::default()
         .register::<AppInfo>()
+        .register::<Mock>()
+        .register::<MockHandshake>()
         .register::<TransportKind>()
         .register::<ServerInput>()
         .register::<ServerDefinition>()
@@ -70,10 +84,20 @@ pub fn ipc_types() -> Types {
         .register::<LogSource>()
         .register::<LogEvent>()
         .register::<MessageFilter>()
+        .register::<ResponseCheck>()
         .register::<ListKind>()
         .register::<ListChangedEvent>()
         .register::<ResourceUpdatedEvent>()
+        .register::<ToolDefinitionsEvent>()
+        .register::<DefinitionChanges>()
+        .register::<ToolChange>()
+        .register::<ToolChangeKind>()
         .register::<SessionState>()
+        .register::<SessionSummary>()
+        .register::<MaskedCounts>()
+        .register::<MaskingRules>()
+        .register::<RuleCheck>()
+        .register::<SessionExportPreview>()
         .register::<CompletionTarget>()
         .register::<Completions>()
         .register::<ClientRequest>()
@@ -90,6 +114,8 @@ pub fn ipc_types() -> Types {
         .register::<ProgressEvent>()
         .register::<ToolCallRequest>()
         .register::<ToolCallResult>()
+        .register::<OutputCheck>()
+        .register::<OutputViolation>()
         .register::<CollectionNode>()
         .register::<SavedRequestInput>()
         .register::<SavedRequest>()
@@ -176,6 +202,23 @@ pub fn ipc_types() -> Types {
         .register::<TestCaseInput>()
         .register::<TestSuite>()
         .register::<TestSuiteInput>()
+        .register::<BaselineServer>()
+        .register::<Baseline>()
+        .register::<BaselineCall>()
+        .register::<CallOffer>()
+        .register::<CallPlan>()
+        .register::<PlannedCall>()
+        .register::<ConfirmedCalls>()
+        .register::<SaveCall>()
+        .register::<SaveReport>()
+        .register::<ResponseValues>()
+        .register::<ChangeKind>()
+        .register::<ChangeSubject>()
+        .register::<Impact>()
+        .register::<Change>()
+        .register::<ToolTokens>()
+        .register::<Comparison>()
+        .register::<BaselineComparison>()
 }
 
 /// Renders the TypeScript bindings file.

@@ -42,12 +42,24 @@
     >
       Clear
     </button>
+    <button type="button" class="ghost" (click)="exportOpen.set(true)">Export session…</button>
+    <button type="button" class="ghost" [disabled]="importing()" (click)="importSession()">
+      Import session…
+    </button>
+    <button type="button" class="ghost" (click)="sessionsOpen.set(true)">Sessions…</button>
   </div>
 
   @if (needsModel()) {
     <p class="count muted">
       Prices are set but no model is chosen, so no costs are shown.
       <a routerLink="/prices">Choose a model</a>
+    </p>
+  }
+
+  @if (openedSession(); as shownSession) {
+    <p class="count session-shown" role="status">
+      Showing {{ shownSession }}
+      <button type="button" class="ghost" (click)="showAll()">Show all sessions</button>
     </p>
   }
 
@@ -72,6 +84,7 @@
     [follow]="follow()"
     [trackBy]="trackById"
     (atBottomChange)="onBottom($event)"
+    (shownChange)="shown.set($event)"
   >
     <ng-template #row let-message>
       @let info = label(message);
@@ -90,6 +103,14 @@
           message.direction === "out" ? "→" : "←"
         }}</span>
         <span class="text" [class]="info.kind" [title]="info.text">{{ info.text }}</span>
+        @if (imported(message); as origin) {
+          <span class="meta muted imported" [title]="origin">imported</span>
+        }
+        @if (mark(message); as text) {
+          <span class="meta mark" title="The result breaks the outputSchema of the tool">{{
+            text
+          }}</span>
+        }
         @if (message.durationMs !== null) {
           <span class="meta muted">{{ message.durationMs }} ms</span>
         }
@@ -131,7 +152,7 @@
           <span class="muted">#{{ d.message.jsonrpcId ?? "–" }}</span></span
         >
         <span class="muted"
-          >{{ serverName(d.message.serverId) }} · {{ clock(d.message.ts) }} ·
+          >{{ imported(d.message) ?? serverName(d.message.serverId) }} · {{ clock(d.message.ts) }} ·
           {{ bytes(d.message.bytes) }}
           @if (d.message.tokens !== null) {
             ·
@@ -140,7 +161,7 @@
             }}</span>
           }
         </span>
-        @if (d.message.tokens !== null && d.message.tokenSource !== "exact") {
+        @if (actions().has("countExactly")) {
           <button
             type="button"
             class="ghost"
@@ -151,7 +172,9 @@
             Count exactly
           </button>
         }
-        <button type="button" class="ghost" (click)="copy(d.text)">Copy JSON</button>
+        @if (actions().has("copy")) {
+          <button type="button" class="ghost" (click)="copy(d.text)">Copy JSON</button>
+        }
       </div>
       @if (callCost(d.message); as call) {
         <p class="muted summary">
@@ -167,9 +190,32 @@
           }
         </p>
       }
+      @if (detailCheck(); as c) {
+        <div class="summary" [class.invalid]="!c.valid">
+          <p role="status">{{ c.text }}</p>
+          @if (c.violations.length > 0) {
+            <ul aria-label="Output schema violations">
+              @for (violation of c.violations; track $index) {
+                <li>
+                  <span class="mono">{{ violation.path }}</span
+                  >: {{ violation.message }}
+                </li>
+              }
+            </ul>
+          }
+        </div>
+      }
       <app-json-view class="json" [value]="d.text" />
     } @else {
       <p class="muted pad">Select a message to see its JSON.</p>
     }
   </div>
 </section>
+
+@if (sessionsOpen()) {
+  <app-session-list (opened)="openSession($event)" (closed)="sessionsOpen.set(false)" />
+}
+
+@if (exportOpen()) {
+  <app-session-export [initialServerId]="exportServerId()" (closed)="exportOpen.set(false)" />
+}

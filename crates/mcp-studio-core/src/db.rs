@@ -22,6 +22,9 @@ pub enum DbError {
     Invalid(String),
     #[error("{0}")]
     Connection(String),
+    /// There is no connection, or it was lost before the server answered.
+    #[error("{0}")]
+    ConnectionLost(String),
 }
 
 pub type DbResult<T> = Result<T, DbError>;
@@ -89,6 +92,170 @@ pub fn new_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every row of `table` as text, in the order of `rowid`, with the columns it had before the
+    /// migration.
+    async fn dump(pool: &SqlitePool, table: &str, columns: &str) -> Vec<String> {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT json_array(rowid, {columns}) FROM {table} ORDER BY rowid"
+        )))
+        .fetch_all(pool)
+        .await
+        .unwrap()
+    }
+
+    const TABLES: [(&str, &str); 4] = [
+        ("servers", "id, name"),
+        (
+            "sessions",
+            "id, server_id, origin, started_at, ended_at, protocol_version, server_info, capabilities",
+        ),
+        (
+            "messages",
+            "id, session_id, span_id, direction, jsonrpc_id, method, payload, bytes, tokens, token_source, ts, is_error",
+        ),
+        ("spans", "id, trace_id, parent_id, kind, name"),
+    ];
+
+    async fn contents(pool: &SqlitePool) -> Vec<Vec<String>> {
+        let mut all = Vec::new();
+        for (table, columns) in TABLES {
+            all.push(dump(pool, table, columns).await);
+        }
+        all
+    }
+
+    /// A database as the version before imported sessions left it, with rows in every table that
+    /// the rebuild could lose.
+    async fn filled_before_imports() -> SqlitePool {
+        let options = SqliteConnectOptions::from_str("sqlite::memory:")
+            .unwrap()
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations")
+            .run_to(14, &pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO servers (id, name, transport, created_at, updated_at) \
+               VALUES ('a', 'A', 'stdio', 1, 1), ('b', 'B', 'http', 1, 1);
+             INSERT INTO sessions VALUES \
+               ('s1', 'a', 'studio', 10, 20, '2025-06-18', '{}', '{}'), \
+               ('s2', 'b', 'proxy', 30, NULL, NULL, NULL, NULL);
+             INSERT INTO spans (id, trace_id, kind, name, started_at) \
+               VALUES ('root', 's1', 'session', 'A', 10);
+             INSERT INTO spans (id, trace_id, parent_id, kind, name, started_at) \
+               VALUES ('call', 's1', 'root', 'tool', 'echo', 11);
+             INSERT INTO messages (session_id, span_id, direction, jsonrpc_id, method, payload, bytes, tokens, token_source, ts, is_error) VALUES \
+               ('s1', 'call', 'out', '1', 'tools/call', '{}', 2, 1, 'estimate', 11, 0), \
+               ('s1', 'call', 'in', '1', NULL, '{}', 2, 1, 'exact', 12, 1), \
+               ('s2', NULL, 'out', NULL, 'ping', '{}', 2, NULL, NULL, 31, 0), \
+               ('s2', NULL, 'out', NULL, 'gone', '{}', 2, NULL, NULL, 32, 0);
+             DELETE FROM messages WHERE method = 'gone';",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn the_migration_for_imported_sessions_keeps_every_row() {
+        let pool = filled_before_imports().await;
+        let before = contents(&pool).await;
+        assert_eq!(
+            before.iter().map(Vec::len).collect::<Vec<_>>(),
+            [2, 2, 3, 2]
+        );
+
+        let db = Db::migrate(pool).await.unwrap();
+
+        assert_eq!(contents(db.pool()).await, before);
+        let broken: Vec<String> =
+            sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_check")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert!(broken.is_empty(), "{broken:?}");
+        let indexes: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'index' \
+             AND tbl_name IN ('sessions', 'messages') AND sql IS NOT NULL ORDER BY name",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            indexes,
+            [
+                "messages_errors",
+                "messages_method",
+                "messages_session",
+                "sessions_server"
+            ]
+        );
+
+        // The id of the deleted message is not given out again.
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO messages (session_id, direction, payload, bytes, ts) \
+             VALUES ('s2', 'in', '{}', 2, 40) RETURNING id",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(id, 5);
+
+        // The messages still go with their session, and the session with its server.
+        sqlx::query("DELETE FROM servers WHERE id = 'a'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(dump(db.pool(), "sessions", "id").await.len(), 1);
+        assert_eq!(dump(db.pool(), "messages", "id").await.len(), 2);
+
+        // Only an imported session is without a server.
+        for (origin, server, allowed) in [
+            ("imported", None, true),
+            ("imported", Some("b"), false),
+            ("studio", None, false),
+            ("other", Some("b"), false),
+        ] {
+            let inserted = sqlx::query(
+                "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, ?, 0)",
+            )
+            .bind(new_id())
+            .bind(server)
+            .bind(origin)
+            .execute(db.pool())
+            .await;
+            assert_eq!(inserted.is_ok(), allowed, "{origin} {server:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_migration_for_imported_sessions_changes_nothing() {
+        let pool = filled_before_imports().await;
+        let before = contents(&pool).await;
+        let migrator = sqlx::migrate!("./migrations");
+        let migration = migrator.iter().find(|m| m.version == 15).unwrap();
+        assert!(!migration.no_tx, "the migration must run in a transaction");
+
+        // All of it runs, but the transaction is never committed.
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        drop(tx);
+
+        assert_eq!(contents(&pool).await, before);
+        // A later start applies it.
+        let db = Db::migrate(pool).await.unwrap();
+        assert_eq!(contents(db.pool()).await, before);
+    }
 
     async fn table_names(db: &Db) -> Vec<String> {
         sqlx::query_scalar(

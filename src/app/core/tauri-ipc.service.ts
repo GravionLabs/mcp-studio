@@ -1,6 +1,12 @@
 import type { Signal } from "@angular/core";
 import { Injectable, inject, signal } from "@angular/core";
 import type {
+  BaselineComparison,
+  CallOffer,
+  CallPlan,
+  ConfirmedCalls,
+  SaveCall,
+  SaveReport,
   AppInfo,
   CollectionNode,
   CollectionTree,
@@ -15,6 +21,7 @@ import type {
   FlowValidation,
   FlowRun,
   CountingStatus,
+  DefinitionChanges,
   Decision,
   HistoryEntry,
   HistoryFilter,
@@ -28,8 +35,10 @@ import type {
   EnvironmentInput,
   LogEvent,
   MessageFilter,
+  Mock,
   MessageRecord,
   ProxyInfo,
+  ResponseCheck,
   RetentionPolicy,
   StorageInfo,
   WorkspaceChanges,
@@ -61,6 +70,10 @@ import type {
   ClientRequest,
   CompletionTarget,
   Completions,
+  MaskedCounts,
+  SessionExportPreview,
+  MaskingRules,
+  SessionSummary,
   SessionState,
   SamplingSuggestion,
   GeneratedFlow,
@@ -382,6 +395,14 @@ export class TauriIpcService {
     return this.call("test_suite_delete", { id });
   }
 
+  testSuiteExport(id: string, path: string): Promise<void> {
+    return this.call("test_suite_export", { id, path });
+  }
+
+  testSuiteImport(path: string): Promise<TestSuite> {
+    return this.call("test_suite_import", { path });
+  }
+
   /**
    * Asks a model for variants of the prompt and tool descriptions of a suite, aimed at the cases
    * that currently fail. Sends the tool definitions and those cases to the model's provider.
@@ -411,9 +432,12 @@ export class TauriIpcService {
     return this.call("variants_run", request);
   }
 
-  /** Checks tool definitions for vague descriptions, missing `required` fields, overlap and size. */
-  toolsLint(tools: ToolInfo[]): Promise<LintReport> {
-    return this.call("tools_lint", { tools });
+  /**
+   * Checks tool definitions for vague descriptions, missing `required` fields, overlap and size,
+   * and the history of the server for results without a declared output schema.
+   */
+  toolsLint(serverId: string, tools: ToolInfo[]): Promise<LintReport> {
+    return this.call("tools_lint", { serverId, tools });
   }
 
   priceList(): Promise<Price[]> {
@@ -433,8 +457,65 @@ export class TauriIpcService {
     return this.call("tools_context_cost", { tools, model });
   }
 
+  /** The sessions of a server, or all of them with the imported ones; newest first. */
+  sessionList(serverId: string | null): Promise<SessionSummary[]> {
+    return this.call("session_list", { serverId });
+  }
+
+  mockList(): Promise<Mock[]> {
+    return this.call("mock_list");
+  }
+
+  /** Copies the answered requests of a session into a new mock. */
+  mockCreate(sessionId: string, name: string): Promise<Mock> {
+    return this.call("mock_create", { sessionId, name });
+  }
+
+  mockRemove(id: string): Promise<void> {
+    return this.call("mock_remove", { id });
+  }
+
+  /** Stores the session of a file as a new, imported session. */
+  sessionImport(path: string): Promise<SessionSummary> {
+    return this.call("session_import", { path });
+  }
+
+  /** Removes one imported session and its messages. */
+  sessionRemove(sessionId: string): Promise<void> {
+    return this.call("session_remove", { sessionId });
+  }
+
+  /** The patterns and paths of the last export. */
+  sessionExportRules(): Promise<MaskingRules> {
+    return this.call("session_export_rules");
+  }
+
+  /** What exporting a session would mask. Writes nothing. */
+  sessionExportPreview(sessionId: string, rules: MaskingRules): Promise<SessionExportPreview> {
+    return this.call("session_export_preview", { sessionId, rules });
+  }
+
+  sessionExport(
+    sessionId: string,
+    lastMessageId: number,
+    path: string,
+    rules: MaskingRules,
+  ): Promise<MaskedCounts> {
+    return this.call("session_export", { sessionId, lastMessageId, path, rules });
+  }
+
   sessionUsage(sessionId: string, model: string | null): Promise<SessionUsage> {
     return this.call("session_usage", { sessionId, model });
+  }
+
+  /** The servers whose tool definitions changed and that the user has not seen. */
+  toolDefinitionChanges(): Promise<DefinitionChanges[]> {
+    return this.call("tool_definition_changes");
+  }
+
+  /** `shown` is the field of the changes the user was looking at. */
+  toolDefinitionsSeen(id: string, shown: string): Promise<void> {
+    return this.call("tool_definitions_seen", { id, shown });
   }
 
   serverList(): Promise<ServerDefinition[]> {
@@ -481,6 +562,11 @@ export class TauriIpcService {
     return this.call("environment_remove", { id });
   }
 
+  /** Checks a recorded `tools/call` response against the schema listed in its session. */
+  messageOutputCheck(messageId: number): Promise<ResponseCheck> {
+    return this.call("message_output_check", { messageId });
+  }
+
   messagesQuery(filter: Partial<MessageFilter> = {}): Promise<MessageRecord[]> {
     return this.call("messages_query", { filter });
   }
@@ -499,6 +585,33 @@ export class TauriIpcService {
 
   serverDetails(id: string): Promise<ServerDetails> {
     return this.call("server_details", { id });
+  }
+
+  baselineCallOffers(id: string): Promise<CallOffer[]> {
+    return this.call("baseline_call_offers", { id });
+  }
+
+  baselineSave(
+    id: string,
+    path: string,
+    calls: SaveCall[],
+    ignore: string[],
+    environmentId: string | null,
+  ): Promise<SaveReport> {
+    return this.call("baseline_save", { id, path, calls, ignore, environmentId });
+  }
+
+  baselineCalls(id: string, path: string): Promise<CallPlan> {
+    return this.call("baseline_calls", { id, path });
+  }
+
+  baselineCompare(
+    id: string,
+    path: string,
+    confirmed: ConfirmedCalls | null,
+    environmentId: string | null,
+  ): Promise<BaselineComparison> {
+    return this.call("baseline_compare", { id, path, confirmed, environmentId });
   }
 
   toolsList(id: string): Promise<ToolInfo[]> {

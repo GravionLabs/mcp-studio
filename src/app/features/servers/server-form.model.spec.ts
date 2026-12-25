@@ -8,6 +8,8 @@ import {
   isRoot,
   parseArgs,
   parseRoots,
+  PROTOCOL_VERSIONS,
+  protocolOptions,
   validateForm,
 } from "./server-form.model";
 
@@ -76,8 +78,35 @@ describe("form conversion", () => {
       oauthCallbackPort: 3118,
       azureCredentials: false,
       roots: ["/home/me/app", "file:///srv/data"],
+      protocolVersion: "2025-06-18",
     };
     expect(formToInput(inputToForm(input))).toEqual(input);
+  });
+});
+
+describe("protocol version", () => {
+  const form = { ...emptyForm(), name: "n", command: "c" };
+
+  it("maps Automatic to no value", () => {
+    expect(protocolOptions("")[0]).toEqual({ value: "", label: "Automatic (newest)" });
+    expect(formToInput(form).protocolVersion).toBeNull();
+    expect(inputToForm(formToInput(form)).protocolVersion).toBe("");
+  });
+
+  it("offers the known versions, newest first, and keeps a chosen one", () => {
+    const values = protocolOptions("").map((o) => o.value);
+    expect(values).toEqual(["", ...PROTOCOL_VERSIONS]);
+    expect(PROTOCOL_VERSIONS).toEqual([...PROTOCOL_VERSIONS].sort().reverse());
+    expect(formToInput({ ...form, protocolVersion: "2025-03-26" }).protocolVersion).toBe(
+      "2025-03-26",
+    );
+  });
+
+  it("keeps a stored version that is not known visible", () => {
+    expect(protocolOptions("1999-01-01").at(-1)).toEqual({
+      value: "1999-01-01",
+      label: "1999-01-01 (unknown)",
+    });
   });
 });
 

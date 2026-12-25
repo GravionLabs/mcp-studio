@@ -1,14 +1,20 @@
 import { Injectable, computed, inject, signal } from "@angular/core";
-import type { MessageFilter, MessageRecord } from "../../core/bindings";
+import type {
+  MessageFilter,
+  MessageRecord,
+  ResponseCheck,
+  SessionSummary,
+} from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import type { MessageFilterState } from "./inspector.model";
-import { NO_FILTER, matchesFilter } from "./inspector.model";
+import { NO_FILTER, matchesFilter, mayBeToolResult } from "./inspector.model";
 
 /** Newest messages kept in memory; older ones stay in the database. */
 export const MAX_MESSAGES = 5000;
 
 function toBackend(filter: MessageFilterState): MessageFilter {
   return {
+    sessionId: filter.sessionId || null,
     serverId: filter.serverId || null,
     method: filter.method || null,
     direction: filter.direction || null,
@@ -26,13 +32,21 @@ export class InspectorStore {
   private readonly _messages = signal<MessageRecord[]>([]);
   private readonly _filter = signal<MessageFilterState>(NO_FILTER);
   private readonly _selected = signal<number[]>([]);
+  private readonly _imported = signal<ReadonlyMap<string, SessionSummary>>(new Map());
+  private readonly _outputChecks = signal<ReadonlyMap<number, ResponseCheck>>(new Map());
   private live: Promise<() => void> | null = null;
+  /** Ids whose check was asked for; a recorded message always gets the same answer. */
+  private readonly checked = new Set<number>();
 
   /** `sessionId:jsonrpcId` -> request method, for responses that do not carry one. */
   private readonly methods = new Map<string, string>();
 
   readonly messages = this._messages.asReadonly();
   readonly filter = this._filter.asReadonly();
+  /** The `outputSchema` checks of the messages that were shown, by message id. */
+  readonly outputChecks = this._outputChecks.asReadonly();
+  /** The imported sessions by id, to mark their messages. */
+  readonly imported = this._imported.asReadonly();
   /** Ids selected in the list, at most two (the last two clicked). */
   readonly selectedIds = this._selected.asReadonly();
   readonly selected = computed(() => {
@@ -53,6 +67,19 @@ export class InspectorStore {
     return message.method ?? this.methods.get(this.key(message.sessionId, message.jsonrpcId));
   }
 
+  /** Checks a message that is shown, once. A check that failed is asked for again next time. */
+  async checkOutput(message: MessageRecord): Promise<void> {
+    if (this.checked.has(message.id)) return;
+    if (!mayBeToolResult(message)) return;
+    this.checked.add(message.id);
+    try {
+      const check = await this.ipc.messageOutputCheck(message.id);
+      this._outputChecks.update((checks) => new Map(checks).set(message.id, check));
+    } catch {
+      this.checked.delete(message.id);
+    }
+  }
+
   async load(): Promise<void> {
     const rows = await this.ipc.messagesQuery(toBackend(this._filter()));
     this.methods.clear();
@@ -62,8 +89,38 @@ export class InspectorStore {
   }
 
   async setFilter(partial: Partial<MessageFilterState>): Promise<void> {
-    this._filter.update((f) => ({ ...f, ...partial }));
+    // A session and a chosen server can exclude each other: an imported one has no server.
+    const leave = partial.serverId ? { sessionId: "" } : {};
+    this._filter.update((f) => ({ ...f, ...leave, ...partial }));
     await this.load();
+  }
+
+  async loadImported(): Promise<void> {
+    const sessions = await this.ipc.sessionList(null);
+    this._imported.set(
+      new Map(sessions.filter((s) => s.origin === "imported").map((s) => [s.id, s])),
+    );
+  }
+
+  /** Shows the messages of one session, without any other filter. */
+  async openSession(sessionId: string): Promise<void> {
+    await this.setFilter({ ...NO_FILTER, sessionId });
+  }
+
+  /** Imports the file and shows its session. */
+  async importSession(path: string): Promise<SessionSummary> {
+    const session = await this.ipc.sessionImport(path);
+    this._imported.update((all) => new Map(all).set(session.id, session));
+    await this.openSession(session.id);
+    return session;
+  }
+
+  /** Removes an imported session; a view of it goes back to all messages. */
+  async removeSession(sessionId: string): Promise<void> {
+    await this.ipc.sessionRemove(sessionId);
+    this._imported.update((all) => new Map([...all].filter(([id]) => id !== sessionId)));
+    if (this._filter().sessionId === sessionId) await this.setFilter({ sessionId: "" });
+    else await this.load();
   }
 
   /** Empties the view (the recorded data is kept). New messages continue to arrive. */

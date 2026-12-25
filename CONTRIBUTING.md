@@ -4,7 +4,8 @@ Thanks for helping! This guide covers the setup, the workflow, and what a good p
 
 ## Setup
 
-You need Node.js (see `.nvmrc`), pnpm, and a current stable Rust toolchain.
+You need Node.js (see `.nvmrc`), pnpm, and Rust through
+[rustup](https://rustup.rs): it installs the version pinned in `rust-toolchain.toml` (1.100.1).
 
 On Linux, Tauri needs system libraries:
 
@@ -29,7 +30,7 @@ code.
 
 A command without an answer fails and its name is added to `window.__demoFailures`. When a view
 starts to call a new command, answer it in `src/demo/answers.ts`. Commands that would change stored
-data or reach the network are left unanswered.
+data or reach the network are left unanswered; `baseline_save` is the exception and writes nothing.
 
 ## Screenshots
 
@@ -75,7 +76,8 @@ Before a release, try an installed build (or `pnpm tauri build --debug`), not on
 | `src/`                          | Angular frontend (`core/`, `features/`, `ui/`)                                |
 | `src-tauri/`                    | Thin Tauri layer: commands, events, plugins                                   |
 | `crates/mcp-studio-core/`       | Domain logic without Tauri: registry, sessions, recording, proxies, storage   |
-| `crates/mcp-studio-llm/`        | LLM provider abstraction (later milestones)                                   |
+| `crates/mcp-studio-llm/`        | LLM providers: Anthropic, OpenAI-compatible and Ollama                        |
+| `crates/mcp-studio-cli/`        | Command-line program: flows, test suites, baselines (`<command> --help`)      |
 | `crates/mcp-studio-proxy/`      | Program a client starts to reach a server through MCP Studio                  |
 | `crates/mcp-studio-testserver/` | Deterministic reference MCP server (stdio and HTTP) used by integration tests |
 | `docs/`                         | Product spec, architecture, data model, and architecture decision records     |
@@ -92,6 +94,10 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
+
+`pnpm test` runs two Vitest projects: `node` for every spec, and `dom` for `*.component.spec.ts`,
+which renders components with `TestBed` in happy-dom (`scripts/vitest/angular-jit.mjs` compiles them;
+styles are left out). A component spec fakes the backend with `fakeIpc` of `src/testing/fake-ipc.ts`.
 
 Integration tests are one binary per crate: `tests/it/main.rs` declares one `mod` per topic, so a new
 test is a module there, not a new file directly under `tests/`. Run one topic with
@@ -122,29 +128,30 @@ Work is tracked as Epic → Feature → PBI → Task using GitHub sub-issues.
 The title of an issue starts with its level: `[Epic]`, `[Feature]`, `[PBI]`, `[Task]` or `[Bug]`, then the summary (`[PBI] feat: short summary`).
 
 1. Pick an open PBI (or a bug) and create a branch named `<type>/<issue>-<short-description>` from
-   the epic's release branch (see [Releases](#releases)).
+   `release/next` (see [Releases](#releases)).
 2. Write tests with the change: happy path, edge cases, and error cases. Logic that does not need
    Angular or Tauri belongs in plain functions or in `mcp-studio-core`, where it is easy to test.
 3. Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, ...);
    the changelog is generated from them.
-4. Open one pull request per PBI, **against the epic's release branch**. Reference the PBI and its
-   tasks with `Closes #N`.
+4. Open one pull request per PBI, **against `release/next`**, with a Conventional Commit as its
+   title. Reference the PBI and its tasks with `Closes #N`; they are closed when the pull request is
+   merged into `release/next`.
 
 ## Releases
 
-Releases are cut per epic, not per pull request. There is one pipeline (`.github/workflows/ci.yml`):
+There is one rolling release branch, `release/next`, and one pipeline (`.github/workflows/ci.yml`):
 every pull request runs the lint, test, and Rust checks, and every merge to `main` runs the same
 checks, then builds installers for all platforms, then publishes a GitHub release. A failing check
-stops the release. The version comes from GitVersion. So `main` only receives finished epics:
+stops the release. The version comes from GitVersion. So `main` only receives releases:
 
-- Each epic has a **release branch** named `epic/<issue>-<short-description>`, created from `main`.
-- **Every pull request targets the release branch**, not `main`. CI runs on all pull requests.
-- When all PBIs of the epic are merged, open one pull request from the release branch into `main`
-  and merge it with a **merge commit** (not squash) so the conventional commits reach the
-  changelog. That merge publishes the release.
+- **Every pull request targets `release/next`**, not `main`. CI runs on all pull requests.
+- The **release PR** `release/next` → `main` is generated and kept up to date by
+  `.github/workflows/release-branch.yml`; nobody opens it by hand. Merge it with a **merge commit**
+  (not squash) so the conventional commits reach the changelog. That merge publishes the release.
+- Merging the release PR deletes `release/next`; the pipeline recreates it at the released commit.
+- **Renovate pull requests** target `release/next` too and are merged by a person after CI is green
+  (no automerge), security updates first. `.github/renovate.json5` says how they are grouped.
 - Put `+semver: major` (or `minor`) in a commit message to bump that part.
-- Merge `main` into the release branch if `main` changed in the meantime, and delete the release
-  branch once it is merged.
 - The text of the GitHub release is the changelog entry of that version, made by the same git-cliff
   configuration (`cliff.toml`), so the release page and `CHANGELOG.md` list the same items.
 - `CHANGELOG.md` is generated (`pnpm changelog`, git-cliff). After each release the pipeline

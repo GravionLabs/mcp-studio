@@ -1,4 +1,8 @@
 use mcp_studio_core::{
+    baseline::{
+        calls::{self, CallOffer, CallPlan, CallRunner, ConfirmedCalls, SaveCall, SaveReport},
+        Baseline, BaselineComparison,
+    },
     client_formats::{self, ClientSource},
     client_import::{self, ConfigSource, ImportCandidate, ImportSummary},
     client_requests::{self, ClientAnswer, ClientRequest, SamplingSuggestion},
@@ -16,6 +20,7 @@ use mcp_studio_core::{
     },
     flow::{self, Flow, FlowValidation, ToolCatalog},
     flow_gen::{self, GeneratedFlow},
+    flow_live::{ConfiguredModels, SessionTools},
     flow_replay::ReplayTools,
     flow_run::{self, Decision, FlowEngine, RunRequest, ToolPolicy},
     flow_runs::{FlowRun, RunSummary},
@@ -27,8 +32,11 @@ use mcp_studio_core::{
         CompletionRequest, Message, ProviderSettings, ProviderStatus, ProviderTestResult,
         OPENAI_KEY_NAME,
     },
-    message_store::{query_messages, MessageFilter, RetentionPolicy},
+    message_store::{
+        check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
+    },
     metering::{self, ContextCost, SessionUsage},
+    mock::{self, Mock},
     model::{AppInfo, JsonValue},
     oauth,
     otlp::{ExportConfig, ExportStatus},
@@ -37,9 +45,11 @@ use mcp_studio_core::{
     registry::{ServerDefinition, ServerInput},
     secrets::{self, references_in},
     session::{SessionState, ToolCallRequest, ToolCallResult},
+    session_file::{self, MaskedCounts, MaskingRules, SessionExportPreview, SessionSummary},
     storage::{self, StorageInfo},
     test_suites::{TestSuite, TestSuiteInput},
     tokens::{self, CountingStatus},
+    tool_definitions::DefinitionChanges,
     trace::{query_spans, Span, SpanFilter},
     update::UpdateInfo,
     workspace::{self, WorkspaceChanges},
@@ -382,7 +392,7 @@ pub async fn flow_run_start(
     if state.running_flows.lock().unwrap().contains_key(&run_id) {
         return Err(CommandError("this run is already going".into()));
     }
-    let tools = Arc::new(crate::flow_runtime::SessionTools {
+    let tools = Arc::new(SessionTools {
         sessions: state.sessions.clone(),
         registry: state.registry.clone(),
         environment_id,
@@ -421,9 +431,13 @@ async fn spawn_run(
     let engine = FlowEngine::new(
         state.db.clone(),
         tools,
-        Arc::new(crate::flow_runtime::ConfiguredModels {
+        Arc::new(ConfiguredModels {
             settings,
             secrets: state.secrets.clone(),
+            resolver: |settings, secrets, model| {
+                mcp_studio_llm::resolve(settings, secrets, model)
+                    .map(|resolved| (resolved.provider, resolved.model))
+            },
         }),
         Arc::new(crate::flow_runtime::AskInWebview {
             app: app.clone(),
@@ -474,7 +488,7 @@ pub async fn flow_run_replay(
         source.flow.clone()
     };
     // Servers that are still around describe their tools; otherwise the record does.
-    let live = Arc::new(crate::flow_runtime::SessionTools {
+    let live = Arc::new(SessionTools {
         sessions: state.sessions.clone(),
         registry: state.registry.clone(),
         environment_id,
@@ -566,10 +580,8 @@ pub async fn flow_validate(
             catalog.insert(name, Vec::new());
             continue;
         };
-        if let Ok(peer) = state.sessions.peer(&server.id) {
-            if let Ok(tools) = explorer::list_tools(&peer).await {
-                catalog.insert(name, tools);
-            }
+        if let Ok(tools) = state.sessions.list_tools(&server.id).await {
+            catalog.insert(name, tools);
         }
     }
     Ok(flow::validate_available(&flow, &catalog))
@@ -681,6 +693,28 @@ pub async fn test_suite_delete(state: State<'_, AppState>, id: String) -> Comman
     Ok(state.test_suites.delete(&id).await?)
 }
 
+/// Writes a test suite as a YAML file.
+#[tauri::command]
+pub async fn test_suite_export(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    let yaml = state.test_suites.export_yaml(&id).await?;
+    std::fs::write(&path, yaml).map_err(|e| CommandError(format!("could not write {path}: {e}")))
+}
+
+/// Adds the test suite in a YAML file to the server the file names.
+#[tauri::command]
+pub async fn test_suite_import(
+    state: State<'_, AppState>,
+    path: String,
+) -> CommandResult<TestSuite> {
+    let yaml = std::fs::read_to_string(&path)
+        .map_err(|e| CommandError(format!("could not read {path}: {e}")))?;
+    Ok(state.test_suites.import_yaml(&yaml).await?)
+}
+
 /// The tools of the server of a suite, connecting the server when needed.
 async fn suite_tools(
     state: &AppState,
@@ -688,8 +722,7 @@ async fn suite_tools(
     environment_id: Option<&str>,
 ) -> CommandResult<Vec<ToolInfo>> {
     state.sessions.connect(server_id, environment_id).await?;
-    let peer = state.sessions.peer(server_id)?;
-    Ok(explorer::list_tools(&peer).await?)
+    Ok(state.sessions.list_tools(server_id).await?)
 }
 
 fn resolve_model(
@@ -805,10 +838,23 @@ pub async fn variants_run(
 }
 
 /// Checks tool definitions for vague descriptions, missing `required` fields, overlapping tools and
-/// oversized definitions. Pure computation on the given tools; nothing is sent anywhere.
+/// oversized definitions, the recorded history of the server for results without a declared output
+/// schema, and the stored definitions of the other servers for tools of the same name. Nothing is sent
+/// anywhere.
 #[tauri::command]
-pub fn tools_lint(tools: Vec<ToolInfo>) -> LintReport {
-    lint::lint_tools(&tools)
+pub async fn tools_lint(
+    state: State<'_, AppState>,
+    server_id: String,
+    tools: Vec<ToolInfo>,
+) -> CommandResult<LintReport> {
+    let sessions = &state.sessions;
+    Ok(lint::lint_server(
+        sessions.history(),
+        sessions.tool_definitions(),
+        &server_id,
+        &tools,
+    )
+    .await?)
 }
 
 #[tauri::command]
@@ -940,6 +986,28 @@ pub async fn client_request_suggest(
     })
 }
 
+/// The servers whose tool definitions changed and that the user has not seen.
+#[tauri::command]
+pub async fn tool_definition_changes(
+    state: State<'_, AppState>,
+) -> CommandResult<Vec<DefinitionChanges>> {
+    Ok(state.sessions.tool_definitions().changes().await?)
+}
+
+/// Stores the shown definitions as seen.
+#[tauri::command]
+pub async fn tool_definitions_seen(
+    state: State<'_, AppState>,
+    id: String,
+    shown: String,
+) -> CommandResult<()> {
+    Ok(state
+        .sessions
+        .tool_definitions()
+        .mark_seen(&id, &shown)
+        .await?)
+}
+
 #[tauri::command]
 pub async fn server_remove(state: State<'_, AppState>, id: String) -> CommandResult<()> {
     let existing = state.registry.get(&id).await?;
@@ -1021,6 +1089,97 @@ pub async fn messages_query(
     Ok(query_messages(&state.db, &filter).await?)
 }
 
+/// Checks a recorded `tools/call` response against the `outputSchema` listed in its session.
+#[tauri::command]
+pub async fn message_output_check(
+    state: State<'_, AppState>,
+    message_id: u32,
+) -> CommandResult<ResponseCheck> {
+    Ok(check_response(&state.db, &state.schemas, i64::from(message_id)).await?)
+}
+
+#[tauri::command]
+pub async fn session_list(
+    state: State<'_, AppState>,
+    server_id: Option<String>,
+) -> CommandResult<Vec<SessionSummary>> {
+    Ok(session_file::sessions(&state.db, server_id.as_deref()).await?)
+}
+
+#[tauri::command]
+pub async fn mock_list(state: State<'_, AppState>) -> CommandResult<Vec<Mock>> {
+    Ok(state.http_proxy.mocks().await?)
+}
+
+/// Copies the answered requests of a session into a new mock.
+#[tauri::command]
+pub async fn mock_create(
+    state: State<'_, AppState>,
+    session_id: String,
+    name: String,
+) -> CommandResult<Mock> {
+    let mut created = mock::create(&state.db, &session_id, &name).await?;
+    created.url = state.http_proxy.mock_url(&created.name);
+    Ok(created)
+}
+
+#[tauri::command]
+pub async fn mock_remove(state: State<'_, AppState>, id: String) -> CommandResult<()> {
+    Ok(mock::remove(&state.db, &id).await?)
+}
+
+/// Stores the session of a file as a new, imported session.
+#[tauri::command]
+pub async fn session_import(
+    state: State<'_, AppState>,
+    path: String,
+) -> CommandResult<SessionSummary> {
+    Ok(session_file::import(&state.db, std::path::Path::new(&path)).await?)
+}
+
+/// Removes one imported session and its messages.
+#[tauri::command]
+pub async fn session_remove(state: State<'_, AppState>, session_id: String) -> CommandResult<()> {
+    Ok(session_file::remove_imported(&state.db, &session_id).await?)
+}
+
+/// The patterns and paths of the last export.
+#[tauri::command]
+pub async fn session_export_rules(state: State<'_, AppState>) -> CommandResult<MaskingRules> {
+    Ok(session_file::remembered_rules(&state.db).await?)
+}
+
+/// What exporting a session would mask. Writes nothing.
+#[tauri::command]
+pub async fn session_export_preview(
+    state: State<'_, AppState>,
+    session_id: String,
+    rules: MaskingRules,
+) -> CommandResult<SessionExportPreview> {
+    Ok(session_file::preview(&state.db, state.secrets.as_ref(), &session_id, &rules).await?)
+}
+
+/// Writes one session as a file with secrets and the matches of `rules` masked, up to the message
+/// the preview ended with.
+#[tauri::command]
+pub async fn session_export(
+    state: State<'_, AppState>,
+    session_id: String,
+    last_message_id: i64,
+    path: String,
+    rules: MaskingRules,
+) -> CommandResult<MaskedCounts> {
+    Ok(session_file::export(
+        &state.db,
+        state.secrets.as_ref(),
+        &session_id,
+        Some(last_message_id),
+        std::path::Path::new(&path),
+        &rules,
+    )
+    .await?)
+}
+
 #[tauri::command]
 pub async fn server_connect(
     state: State<'_, AppState>,
@@ -1047,12 +1206,12 @@ pub fn server_logs(state: State<'_, AppState>, id: String) -> Vec<LogEvent> {
 
 #[tauri::command]
 pub fn server_details(state: State<'_, AppState>, id: String) -> CommandResult<ServerDetails> {
-    Ok(explorer::details(&state.sessions.peer(&id)?)?)
+    Ok(state.sessions.details(&id)?)
 }
 
 #[tauri::command]
 pub async fn tools_list(state: State<'_, AppState>, id: String) -> CommandResult<Vec<ToolInfo>> {
-    Ok(explorer::list_tools(&state.sessions.peer(&id)?).await?)
+    Ok(state.sessions.list_tools(&id).await?)
 }
 
 #[tauri::command]
@@ -1077,6 +1236,80 @@ pub async fn prompts_list(
     id: String,
 ) -> CommandResult<Vec<PromptInfo>> {
     Ok(explorer::list_prompts(&state.sessions.peer(&id)?).await?)
+}
+
+/// The saved requests that can become calls of a baseline of the server.
+#[tauri::command]
+pub async fn baseline_call_offers(
+    state: State<'_, AppState>,
+    id: String,
+) -> CommandResult<Vec<CallOffer>> {
+    let runner = call_runner(&state, &id, None);
+    Ok(runner.offers(&state.collections).await?)
+}
+
+/// Writes the definitions of a connected server to a baseline file, after running the selected
+/// requests for their responses.
+#[tauri::command]
+pub async fn baseline_save(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    calls: Vec<SaveCall>,
+    ignore: Vec<String>,
+    environment_id: Option<String>,
+) -> CommandResult<SaveReport> {
+    let runner = call_runner(&state, &id, environment_id.as_deref());
+    let baseline = runner.baseline(&state.collections, &calls, ignore).await?;
+    baseline.write(path.as_ref())?;
+    Ok(SaveReport {
+        calls: baseline.calls.len() as u32,
+        failed: baseline.calls.iter().filter(|c| c.failed).count() as u32,
+    })
+}
+
+/// The calls of the baseline file at `path`, for the user to confirm.
+#[tauri::command]
+pub async fn baseline_calls(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<CallPlan> {
+    let before = Baseline::read(path.as_ref())?;
+    let tools = if before.calls.is_empty() {
+        vec![]
+    } else {
+        state.sessions.list_tools(&id).await?
+    };
+    Ok(calls::plan(&before, &tools)?)
+}
+
+/// Compares a connected server with the baseline file at `path`; of its calls, only the confirmed
+/// ones run. A refused file is reported before the server is asked for anything.
+#[tauri::command]
+pub async fn baseline_compare(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    confirmed: Option<ConfirmedCalls>,
+    environment_id: Option<String>,
+) -> CommandResult<BaselineComparison> {
+    let before = Baseline::read(path.as_ref())?;
+    let runner = call_runner(&state, &id, environment_id.as_deref());
+    Ok(BaselineComparison::run(&runner, before, confirmed.as_ref()).await?)
+}
+
+fn call_runner<'a>(
+    state: &'a AppState,
+    server_id: &'a str,
+    environment_id: Option<&'a str>,
+) -> CallRunner<'a> {
+    CallRunner {
+        sessions: &state.sessions,
+        server_id,
+        environment_id,
+        timeout: calls::CALL_TIMEOUT,
+    }
 }
 
 #[tauri::command]

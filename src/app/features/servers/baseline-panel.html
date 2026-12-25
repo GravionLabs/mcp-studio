@@ -1,0 +1,154 @@
+<div class="actions">
+  <button type="button" [disabled]="busy()" (click)="save()">Save baseline…</button>
+  <button type="button" [disabled]="busy()" (click)="compare()">Compare with baseline…</button>
+</div>
+
+@if (pending(); as p) {
+  <form
+    class="calls"
+    aria-label="Calls of the baseline"
+    (submit)="$event.preventDefault(); confirm()"
+  >
+    <p>
+      The selected calls are run now, one after the other, against the server. Calls marked
+      <strong>not read-only</strong> may change something.
+    </p>
+    <ul>
+      @for (row of p.rows; track row.key) {
+        <li>
+          <label>
+            <input
+              type="checkbox"
+              [checked]="row.selected"
+              (change)="change(row.key, { selected: $any($event.target).checked })"
+            />
+            {{ row.name }} <span class="mono muted">{{ row.tool }} {{ row.arguments }}</span>
+          </label>
+          @if (row.marked) {
+            <span class="marked">⚠ not read-only</span>
+          }
+          @if (p.mode === "save" && row.selected) {
+            <div class="options">
+              <label>
+                <input
+                  type="checkbox"
+                  [checked]="row.exact"
+                  (change)="change(row.key, { exact: $any($event.target).checked })"
+                />
+                Compare exact values
+              </label>
+              <label>
+                Paths to ignore
+                <textarea
+                  rows="1"
+                  [value]="row.ignore"
+                  (input)="change(row.key, { ignore: $any($event.target).value })"
+                ></textarea>
+              </label>
+            </div>
+          }
+        </li>
+      }
+    </ul>
+    @if (p.mode === "save") {
+      <label>
+        Paths to ignore in every call
+        <textarea
+          rows="2"
+          placeholder="/content/*/text"
+          [value]="p.ignore"
+          (input)="ignoreInAll($any($event.target).value)"
+        ></textarea>
+      </label>
+      <p class="muted">One JSON pointer into the response per line; * stands for one level.</p>
+    }
+    <div class="actions">
+      <button type="submit" [disabled]="busy()">
+        {{ p.mode === "save" ? "Run and save…" : "Run and compare" }}
+      </button>
+      <button type="button" [disabled]="busy()" (click)="cancel()">Cancel</button>
+    </div>
+  </form>
+}
+
+@if (error(); as message) {
+  <p class="failed" role="alert">{{ message }}</p>
+}
+
+@if (view(); as v) {
+  @if (v.callsNotRun.length > 0) {
+    <p role="status">Calls not run: {{ v.callsNotRun.join(", ") }}</p>
+  }
+  @if (v.groups.length === 0) {
+    <p role="status">No changes: the server matches the baseline.</p>
+  }
+  @for (group of v.groups; track group.impact) {
+    <section [class]="group.impact" [attr.aria-label]="group.title">
+      <h3>
+        <span aria-hidden="true">{{ group.icon }}</span> {{ group.title }}
+      </h3>
+      @for (change of group.changes; track $index) {
+        <details open>
+          <summary>
+            {{ change.target }} — {{ change.message }}
+            @if (change.path) {
+              <span class="mono muted">{{ change.path }}</span>
+            }
+          </summary>
+          @if (change.rows.length > 0) {
+            <table class="diff">
+              <thead>
+                <tr>
+                  <th>Field</th>
+                  <th>Baseline</th>
+                  <th>Now</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of change.rows; track row.path) {
+                  <tr>
+                    <td class="mono">{{ row.path }}</td>
+                    <td class="text">{{ row.before }}</td>
+                    <td class="text">{{ row.after }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        </details>
+      }
+    </section>
+  }
+
+  <section aria-label="Tokens">
+    <h3>Tokens of the tool definitions</h3>
+    <table class="tokens">
+      <thead>
+        <tr>
+          <th>Tool</th>
+          <th>Baseline</th>
+          <th>Now</th>
+          <th>Difference</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of v.tools; track $index) {
+          <tr>
+            <td class="mono">{{ row.name }}</td>
+            <td>{{ row.before }}</td>
+            <td>{{ row.after }}</td>
+            <td>{{ row.delta }}</td>
+          </tr>
+        }
+      </tbody>
+      <tfoot>
+        <tr>
+          <th scope="row">{{ v.server.name }}</th>
+          <td>{{ v.server.before }}</td>
+          <td>{{ v.server.after }}</td>
+          <td>{{ v.server.delta }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </section>
+}

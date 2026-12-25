@@ -1,6 +1,17 @@
-import type { MessageRecord } from "../../core/bindings";
+import type {
+  MaskedCounts,
+  MessageRecord,
+  ResponseCheck,
+  SessionSummary,
+  MaskingRules,
+  RuleCheck,
+  SessionExportPreview,
+} from "../../core/bindings";
+import { describeOutputCheck, type OutputCheckSummary } from "../results/result.model";
 
 export interface MessageFilterState {
+  /** Only the messages of this session; empty for all of them. */
+  sessionId: string;
   serverId: string;
   method: string;
   direction: "" | "out" | "in";
@@ -9,6 +20,7 @@ export interface MessageFilterState {
 }
 
 export const NO_FILTER: MessageFilterState = {
+  sessionId: "",
   serverId: "",
   method: "",
   direction: "",
@@ -23,6 +35,7 @@ export function matchesFilter(
   requestMethodOf: (jsonrpcId: string | null, sessionId: string) => string | undefined = () =>
     undefined,
 ): boolean {
+  if (filter.sessionId && message.sessionId !== filter.sessionId) return false;
   if (filter.serverId && message.serverId !== filter.serverId) return false;
   if (filter.direction && message.direction !== filter.direction) return false;
   if (filter.errorsOnly && !message.isError) return false;
@@ -34,6 +47,50 @@ export function matchesFilter(
     return false;
   }
   return true;
+}
+
+/** An action of the detail of a message. None of them sends anything to an MCP server. */
+export type DetailAction = "copy" | "countExactly";
+
+/**
+ * What the detail offers for a message. An imported one belongs to no server, so an action that
+ * needs one, such as sending it again or subscribing, must not be added without looking at that.
+ */
+export function detailActions(message: MessageRecord): DetailAction[] {
+  return message.tokens !== null && message.tokenSource !== "exact"
+    ? ["countExactly", "copy"]
+    : ["copy"];
+}
+
+/** How an imported session is marked: with the name of its file and of its server. */
+export function importedMark(session: SessionSummary): string {
+  return `imported from ${session.fileName ?? ""} · server ${session.serverName}`;
+}
+
+/**
+ * Whether the message can be a successful `tools/call` response. The backend finds its request, which
+ * may not be loaded and may share its id with a request from the other side.
+ */
+export function mayBeToolResult(message: MessageRecord): boolean {
+  return message.method === null && message.jsonrpcId !== null && !message.isError;
+}
+
+/** The text that marks the row of a response that breaks its `outputSchema`. */
+export function outputMark(check: ResponseCheck | undefined): string | null {
+  return check?.status === "violations" ? "invalid output" : null;
+}
+
+/** What the detail says about the `outputSchema` of a response; `null` says nothing. */
+export function describeResponseCheck(check: ResponseCheck | undefined): OutputCheckSummary | null {
+  if (!check) return null;
+  if (check.status === "unknownSchema") {
+    return {
+      valid: true,
+      text: "Output schema: unknown, no recorded tools/list names this tool",
+      violations: [],
+    };
+  }
+  return describeOutputCheck(check);
 }
 
 /** `HH:MM:SS.mmm` in local time. */
@@ -106,4 +163,67 @@ export function prettyPayload(payload: string): string {
   } catch {
     return payload;
   }
+}
+
+/** One session in the export dialog. */
+export function sessionLabel(session: SessionSummary): string {
+  const start = new Date(session.startedAt).toLocaleString();
+  const end =
+    session.endedAt === null ? "still open" : new Date(session.endedAt).toLocaleTimeString();
+  const count = `${session.messages} ${session.messages === 1 ? "message" : "messages"}`;
+  const origins: Record<string, string> = { proxy: "through the proxy", imported: "imported" };
+  const origin = origins[session.origin] ?? "from the app";
+  return `${start} – ${end} · ${origin} · ${count}`;
+}
+
+/** What was masked, one line per kind that occurred. */
+export function maskedLines(masked: MaskedCounts): string[] {
+  const kinds: [number, string, string][] = [
+    [masked.secrets, "value of a server secret", "values of server secrets"],
+    [
+      masked.headers,
+      "Authorization, Cookie or API key header",
+      "Authorization, Cookie or API key headers",
+    ],
+    [masked.bearerTokens, "bearer token", "bearer tokens"],
+    [masked.namedValues, "value under a secret name", "values under secret names"],
+  ];
+  return kinds
+    .filter(([count]) => count > 0)
+    .map(([count, one, many]) => `${count} ${count === 1 ? one : many}`);
+}
+
+/** A pattern or path of the export dialog with what the preview says about it. */
+export interface RuleRow {
+  value: string;
+  /** Empty without a preview, for an empty field and for a rule that cannot be used. */
+  hits: string;
+  error: string;
+}
+
+export function ruleRows(values: string[], checks: RuleCheck[] | undefined): RuleRow[] {
+  return values.map((value, index) => {
+    const check = value ? checks?.[index] : undefined;
+    const error = check?.error ?? "";
+    const hits = check && !error ? `${check.hits} ${check.hits === 1 ? "hit" : "hits"}` : "";
+    return { value, hits, error };
+  });
+}
+
+/** What the export dialog shows of the own rules, and whether they allow the export. */
+export function describeRules(rules: MaskingRules, preview: SessionExportPreview | null) {
+  const patterns = ruleRows(rules.patterns, preview?.patterns);
+  const paths = ruleRows(rules.paths, preview?.paths);
+  return {
+    patterns,
+    paths,
+    sample: preview?.sample ?? "",
+    blocked: [...patterns, ...paths].some((row) => row.error !== ""),
+  };
+}
+
+/** The proposed name of the file of a session, without the extension. */
+export function sessionFileTitle(serverName: string, session: SessionSummary): string {
+  const day = new Date(session.startedAt).toISOString().slice(0, 10);
+  return `${serverName} session ${day}`;
 }

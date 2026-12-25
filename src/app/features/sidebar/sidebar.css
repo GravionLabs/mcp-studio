@@ -78,6 +78,12 @@ li a {
   }
 }
 
+.changed {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--warn);
+}
+
 .empty {
   padding: 4px 12px;
 }

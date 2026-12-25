@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
-import type { MessageRecord } from "../../core/bindings";
+import type { MessageRecord, SessionSummary } from "../../core/bindings";
 import {
   NO_FILTER,
+  describeResponseCheck,
+  detailActions,
+  importedMark,
+  mayBeToolResult,
+  outputMark,
   formatBytes,
   formatClock,
   formatTokens,
   tokenSourceHint,
   labelFor,
+  maskedLines,
+  describeRules,
+  sessionFileTitle,
+  sessionLabel,
   matchesFilter,
   prettyPayload,
 } from "./inspector.model";
@@ -115,5 +124,145 @@ describe("formatTokens", () => {
   it("explains the source", () => {
     expect(tokenSourceHint("estimate")).toContain("Estimated");
     expect(tokenSourceHint("exact")).toContain("Exact");
+  });
+});
+
+describe("session export", () => {
+  const session = { id: "s", origin: "studio", startedAt: 0, endedAt: null, messages: 1 };
+
+  it("labels an open and an ended session", () => {
+    expect(sessionLabel(session)).toContain("still open · from the app · 1 message");
+    const ended = sessionLabel({ ...session, origin: "proxy", endedAt: 1000, messages: 2 });
+    expect(ended).toContain("through the proxy · 2 messages");
+    expect(ended).not.toContain("still open");
+  });
+
+  it("lists only the kinds that were masked", () => {
+    expect(maskedLines({ secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 })).toEqual([]);
+    expect(maskedLines({ secrets: 2, headers: 0, bearerTokens: 1, namedValues: 0 })).toEqual([
+      "2 values of server secrets",
+      "1 bearer token",
+    ]);
+  });
+
+  it("names the file after the server and the day", () => {
+    expect(sessionFileTitle("Weather", session)).toBe("Weather session 1970-01-01");
+  });
+});
+
+describe("output schema checks", () => {
+  const violations = {
+    status: "violations" as const,
+    violations: [{ pointer: "/total", message: '"five" is not of type "integer"' }],
+  };
+
+  it("marks a violating response with a text and lists the violations", () => {
+    expect(outputMark(violations)).toBe("invalid output");
+    expect(describeResponseCheck(violations)).toEqual({
+      valid: false,
+      text: "Output schema: 1 violation",
+      violations: [{ path: "/total", message: '"five" is not of type "integer"' }],
+    });
+  });
+
+  it("has no mark and says that the schema is unknown without a recorded one", () => {
+    const check = { status: "unknownSchema" as const };
+    expect(outputMark(check)).toBeNull();
+    expect(describeResponseCheck(check)?.text).toMatch(/^Output schema: unknown/);
+  });
+
+  it("has no mark for a valid, unchecked or not yet checked response", () => {
+    for (const check of [
+      { status: "valid" as const },
+      { status: "notChecked" as const },
+      undefined,
+    ]) {
+      expect(outputMark(check)).toBeNull();
+    }
+    expect(describeResponseCheck({ status: "notChecked" })).toBeNull();
+    expect(describeResponseCheck(undefined)).toBeNull();
+  });
+
+  it("asks only for successful responses", () => {
+    const response = { ...message({ method: null, direction: "in" }), tokens: null };
+    const record = { ...response, tokenSource: null, spanId: null };
+    expect(mayBeToolResult(record)).toBe(true);
+    expect(mayBeToolResult({ ...record, isError: true })).toBe(false);
+    expect(mayBeToolResult({ ...record, method: "tools/call" })).toBe(false);
+    expect(mayBeToolResult({ ...record, jsonrpcId: null })).toBe(false);
+  });
+});
+
+describe("an imported session", () => {
+  const session: SessionSummary = {
+    id: "i",
+    origin: "imported",
+    startedAt: 0,
+    endedAt: 1000,
+    messages: 1,
+    serverName: "<b>Weather</b>",
+    fileName: "<i>given</i>.json",
+  };
+  const record: MessageRecord = {
+    ...message({ sessionId: "i", serverId: "" }),
+    tokens: 3,
+    tokenSource: "estimate",
+    spanId: null,
+  };
+
+  it("is marked with the names of the file and of the server, as they are", () => {
+    expect(importedMark(session)).toBe("imported from <i>given</i>.json · server <b>Weather</b>");
+    expect(sessionLabel(session)).toContain(" · imported · 1 message");
+  });
+
+  it("offers for a message what a recorded one offers, and nothing that needs a server", () => {
+    expect(detailActions(record)).toEqual(["countExactly", "copy"]);
+    expect(detailActions({ ...record, serverId: "srv" })).toEqual(detailActions(record));
+    expect(detailActions({ ...record, tokenSource: "exact" })).toEqual(["copy"]);
+    expect(detailActions({ ...record, tokens: null })).toEqual(["copy"]);
+  });
+
+  it("can be shown alone", () => {
+    const filter = { ...NO_FILTER, sessionId: "i" };
+    expect(matchesFilter(record, filter)).toBe(true);
+    expect(matchesFilter({ ...record, sessionId: "other" }, filter)).toBe(false);
+  });
+});
+
+describe("own masking rules", () => {
+  const rules = { patterns: ["acme", "(", ""], paths: ["/a"] };
+  const preview = {
+    masked: { secrets: 0, headers: 0, bearerTokens: 0, namedValues: 0 },
+    messages: 1,
+    lastMessageId: 1,
+    open: false,
+    patterns: [
+      { hits: 2, error: null },
+      { hits: 0, error: "unclosed group" },
+      { hits: 0, error: null },
+    ],
+    paths: [{ hits: 1, error: null }],
+    sample: '{"a": "masked"}',
+  };
+
+  it("shows the hits per pattern and path and a masked message", () => {
+    expect(describeRules(rules, preview)).toEqual({
+      patterns: [
+        { value: "acme", hits: "2 hits", error: "" },
+        { value: "(", hits: "", error: "unclosed group" },
+        { value: "", hits: "", error: "" },
+      ],
+      paths: [{ value: "/a", hits: "1 hit", error: "" }],
+      sample: '{"a": "masked"}',
+      blocked: true,
+    });
+  });
+
+  it("has no hits without a preview, and nothing blocks", () => {
+    const shown = describeRules(rules, null);
+
+    expect(shown.patterns.map((row) => row.hits)).toEqual(["", "", ""]);
+    expect(shown.sample).toBe("");
+    expect(shown.blocked).toBe(false);
   });
 });

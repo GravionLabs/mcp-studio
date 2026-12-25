@@ -1,7 +1,7 @@
 //! A client reaches OAuth and Azure-login servers through the HTTP proxy: the proxy signs the
 //! requests with the user's token, like a direct connection does.
 
-use crate::support::{command, server_binary};
+use crate::support::{command, server_binary, wait_until};
 use std::{
     collections::BTreeMap,
     process::Stdio,
@@ -114,6 +114,7 @@ async fn add_server(h: &Harness, name: &str, oauth: bool, azure: bool) -> String
             oauth_callback_port: None,
             azure_credentials: azure,
             roots: vec![],
+            protocol_version: None,
         })
         .await
         .unwrap()
@@ -193,6 +194,32 @@ async fn a_signed_in_oauth_server_works_through_the_proxy_and_the_token_is_refre
         .await
         .unwrap();
     assert!(stats["refreshes"].as_u64().unwrap() >= 1, "{stats}");
+}
+
+#[tokio::test]
+async fn a_refresh_through_the_proxy_sends_the_granted_scopes() {
+    let h = harness().await;
+    let id = add_server(&h, "Protected", true, false).await;
+    let mut input = h.registry.get(&id).await.unwrap().input;
+    input.oauth_scopes = Some("api://x/.default offline_access".into());
+    h.registry.update(&id, input).await.unwrap();
+    h.manager.sign_in(&id, &browser()).await.expect("sign in");
+
+    wait_until("a refresh of the expired token", || async {
+        assert_eq!(client_through_proxy(&h, "protected").await.unwrap(), "42");
+        let stats: serde_json::Value = reqwest::get(format!("{}/_stats", h.base))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        if stats["refreshes"].as_u64().unwrap() == 0 {
+            return false;
+        }
+        assert_eq!(stats["lastRefreshScope"], "api://x/read", "{stats}");
+        true
+    })
+    .await;
 }
 
 #[tokio::test]

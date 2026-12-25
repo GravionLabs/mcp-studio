@@ -1,4 +1,19 @@
 <div class="result" [class.is-error]="result().isError">
+  @if (check(); as c) {
+    <div class="check" [class.is-invalid]="!c.valid">
+      <p role="status">{{ c.text }}</p>
+      @if (c.violations.length > 0) {
+        <ul aria-label="Output schema violations">
+          @for (violation of c.violations; track $index) {
+            <li>
+              <span class="mono">{{ violation.path }}</span
+              >: {{ violation.message }}
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
   @for (block of result().blocks; track trackBlock($index, block)) {
     @switch (block.kind) {
       @case ("text") {
