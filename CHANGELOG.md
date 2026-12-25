@@ -5,6 +5,54 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.4.0] — 2026-12-25
+
+### Bug Fixes
+- **tests**: End the whole process tree of the everything server (#455)
+- **http-proxy**: Record stateless clients separately and store the protocol version (#456)
+- **baseline**: A baseline holds calls whose responses are compared (#480)
+
+
+### Documentation
+- Update specs, policies and comments for 1.0 (#460)
+- README for users with install steps and screenshots (#461)
+- **lint**: Report structuredContent without an outputSchema (#468)
+- **cli**: Compare a server with a baseline file and fail on a breaking change (#483)
+
+
+### Features
+- **core**: A secret store that reads environment variables (#433)
+- **suites**: Export a test suite to a file and import it (#450)
+- **session**: Connect with server/discover and fall back to initialize (#453)
+- **cli**: Run a flow file from the command line (#454)
+- **ui**: Show the lifecycle of a session and know server/discover in the inspector (#463)
+- **servers**: Choose the protocol version a server is connected with (#464)
+- **cli**: JSON output for run and a README section on flows in CI (#465)
+- **cli**: Run a test suite file and report each case (#466)
+- **lint**: Report structuredContent without an outputSchema (#468)
+- **playground**: Check the result of a tool call against its outputSchema (#467)
+- **core**: Save the tool definitions of a server as a baseline and compare it (#471)
+- **lint**: Find hidden instructions and invisible text in tool definitions (#469)
+- **servers**: Show changed tool definitions until the user has seen them (#470)
+- **inspector**: A recorded session is exported as a file with secrets masked (#472)
+- **cli**: Write a JUnit report for flow and suite runs (#473)
+- **inspector**: Mark messages that violate the outputSchema, also for proxied sessions (#475)
+- **flows**: A tool step can fail when the result violates the outputSchema (#476)
+- **session**: Answer the input requests of 2026-07-28 servers (#474)
+- **servers**: Save a baseline and compare a server with it in the app (#477)
+- **lint**: Tools that write or delete without the matching hint are found (#478)
+- **inspector**: Own patterns and JSON paths are masked in an exported session (#479)
+- **lint**: A tool name that another server uses too is reported (#482)
+- **inspector**: An exported session is opened again, read-only and marked as imported (#481)
+- **baseline**: A baseline holds calls whose responses are compared (#480)
+- **cli**: Compare a server with a baseline file and fail on a breaking change (#483)
+- **mock**: Serve a recorded session again as a mock over HTTP (#500)
+
+
+### Refactoring
+- **core**: Move the live flow runtime from the Tauri crate into the core (#452)
+
+
 ## [1.3.1] — 2026-12-24
 
 ### Refactoring
