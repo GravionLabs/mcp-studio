@@ -10,7 +10,7 @@ export interface DefinitionRow {
 }
 
 /** A text as it is, so line breaks and quotes are readable; anything else as JSON. */
-function asText(value: unknown): string {
+export function asText(value: unknown): string {
   if (value === undefined) return "";
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
@@ -31,6 +31,7 @@ export type ServerTab =
   | "context"
   | "quality"
   | "docs"
+  | "baseline"
   | "settings"
   | "client"
   | "logs";
@@ -47,6 +48,7 @@ export const SERVER_TABS: readonly ServerTabInfo[] = [
   { id: "context", label: "Context cost", needsConnection: true },
   { id: "quality", label: "Tool quality", needsConnection: true },
   { id: "docs", label: "Documentation", needsConnection: true },
+  { id: "baseline", label: "Baseline", needsConnection: true },
   { id: "settings", label: "Settings", needsConnection: false },
   { id: "client", label: "Record a client", needsConnection: false },
   { id: "logs", label: "Logs", needsConnection: false },

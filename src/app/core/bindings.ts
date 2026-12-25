@@ -18,6 +18,13 @@ export type Baseline = {
 	prompts: PromptInfo[],
 };
 
+/**  A comparison together with both sides, so that a view can show what differs. */
+export type BaselineComparison = {
+	before: Baseline,
+	after: Baseline,
+	comparison: Comparison,
+};
+
 export type BaselineServer = {
 	name: string,
 	version: string,

@@ -8,7 +8,8 @@ use specta_typescript::Typescript;
 
 use crate::{
     baseline::{
-        Baseline, BaselineServer, Change, ChangeKind, ChangeSubject, Comparison, Impact, ToolTokens,
+        Baseline, BaselineComparison, BaselineServer, Change, ChangeKind, ChangeSubject,
+        Comparison, Impact, ToolTokens,
     },
     client_formats::{ClientFormat, ClientSource},
     client_import::{ConfigSource, ImportCandidate, ImportSummary},
@@ -200,6 +201,7 @@ pub fn ipc_types() -> Types {
         .register::<Change>()
         .register::<ToolTokens>()
         .register::<Comparison>()
+        .register::<BaselineComparison>()
 }
 
 /// Renders the TypeScript bindings file.

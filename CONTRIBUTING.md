@@ -29,7 +29,7 @@ code.
 
 A command without an answer fails and its name is added to `window.__demoFailures`. When a view
 starts to call a new command, answer it in `src/demo/answers.ts`. Commands that would change stored
-data or reach the network are left unanswered.
+data or reach the network are left unanswered; `baseline_save` is the exception and writes nothing.
 
 ## Screenshots
 

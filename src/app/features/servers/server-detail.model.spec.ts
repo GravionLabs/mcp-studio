@@ -14,6 +14,7 @@ describe("visibleTabs", () => {
       "context",
       "quality",
       "docs",
+      "baseline",
       "settings",
       "client",
       "logs",

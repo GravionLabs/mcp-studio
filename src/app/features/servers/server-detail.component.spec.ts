@@ -60,6 +60,11 @@ describe("ServerDetail", () => {
     expect(textOf(page)).toContain("Get forecast");
     expect(button(page, "Logs 1")).toBeTruthy();
 
+    button(page, "Baseline").click();
+    await settle(fixture);
+    expect(button(page, "Save baseline…")).toBeTruthy();
+    expect(button(page, "Compare with baseline…")).toBeTruthy();
+
     button(page, "Settings").click();
     await settle(fixture);
     expect(textOf(page.querySelector("dl")!)).toContain("URLhttps://weather.example.com/mcp");
