@@ -40,6 +40,46 @@
       </div>
     }
 
+    @if (own(); as rows) {
+      @for (kind of ruleKinds; track kind.key) {
+        <fieldset>
+          <legend>{{ kind.title }}</legend>
+          @for (row of rows[kind.key]; track $index) {
+            <div class="rule">
+              <input
+                type="text"
+                spellcheck="false"
+                autocomplete="off"
+                [attr.aria-label]="kind.name + ' ' + ($index + 1)"
+                [attr.aria-invalid]="row.error ? true : null"
+                [value]="row.value"
+                (input)="editRule(kind.key, $index, $event)"
+              />
+              <span class="muted">{{ row.hits }}</span>
+              <button
+                type="button"
+                [attr.aria-label]="'Remove ' + kind.name.toLowerCase() + ' ' + ($index + 1)"
+                (click)="removeRule(kind.key, $index)"
+              >
+                ✕
+              </button>
+            </div>
+            @if (row.error) {
+              <p class="problem rule-error" role="alert">{{ row.error }}</p>
+            }
+          }
+          <button type="button" (click)="addRule(kind.key)">{{ kind.add }}</button>
+        </fieldset>
+      }
+      <p class="muted">
+        What they match is masked in the arguments of requests and the results of responses, and
+        where the file repeats the names of server and client.
+      </p>
+    }
+
+    @if (rulesProblem()) {
+      <p class="problem" role="alert">{{ rulesProblem() }}</p>
+    }
     @if (problem()) {
       <p class="problem" role="alert">{{ problem() }}</p>
     }
@@ -55,6 +95,10 @@
         } @else {
           <p>No secret was found to mask.</p>
         }
+        @if (own()?.sample; as sample) {
+          <p>A message as it is written:</p>
+          <pre tabindex="0" aria-label="Masked message">{{ sample }}</pre>
+        }
         @if (p.open) {
           <p>
             This session is still open. The file holds the messages stored so far and is marked as
@@ -64,13 +108,18 @@
       </div>
     }
     <p class="muted">
-      Message contents can be confidential. Only known kinds of secrets are masked, so read the file
-      before you pass it on.
+      Message contents can be confidential. Only known kinds of secrets and what your patterns and
+      paths match are masked, so read the file before you pass it on.
     </p>
 
     <div class="actions">
       <button type="button" (click)="close()">Cancel</button>
-      <button type="button" class="primary" [disabled]="!preview() || saving()" (click)="save()">
+      <button
+        type="button"
+        class="primary"
+        [disabled]="!preview() || own()?.blocked || saving()"
+        (click)="save()"
+      >
         Save file…
       </button>
     </div>

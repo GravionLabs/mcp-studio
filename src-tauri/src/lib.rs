@@ -268,6 +268,7 @@ pub fn run() {
             commands::messages_query,
             commands::message_output_check,
             commands::session_list,
+            commands::session_export_rules,
             commands::session_export_preview,
             commands::session_export,
             commands::secret_set,
