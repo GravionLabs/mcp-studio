@@ -538,8 +538,39 @@ enum Kind {
     Named,
 }
 
-/// The fields of a schema that hold values of the parameter it describes.
-const SCHEMA_VALUES: [&str; 4] = ["default", "const", "examples", "enum"];
+/// The fields of a schema that hold values of the parameter it describes (`example` in OpenAPI).
+const SCHEMA_VALUES: [&str; 5] = ["default", "const", "example", "examples", "enum"];
+
+/// What a value is, as far as JSON schemas matter. `Some`: it belongs to the schema of a parameter
+/// named like a header or a secret, at any depth.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Not a schema: what stands under a name is its value.
+    Data,
+    /// A schema or a list of schemas: the keys are keywords.
+    Schema(Option<Kind>),
+    /// The keys name parameters, and what stands under them describes them.
+    Parameters(Option<Kind>),
+}
+
+impl Place {
+    /// The place of what stands under `key`. Under a keyword that holds no schemas, such as
+    /// `default`, and under an unknown one stands data.
+    fn under(self, key: &str) -> Self {
+        match self {
+            Self::Parameters(kind) => Self::Schema(kind),
+            Self::Schema(kind) if is_schema(key) || holds_schemas(key) => Self::Schema(kind),
+            Self::Schema(kind) if holds_parameters(key) => Self::Parameters(kind),
+            Self::Data if is_schema(key) => Self::Schema(None),
+            Self::Data | Self::Schema(_) => Self::Data,
+        }
+    }
+
+    /// Whether `key` holds a list in which a value does not belong to the name before it.
+    fn lists_names(self, key: &str) -> bool {
+        matches!(self, Self::Schema(_)) && matches!(key, "required" | "enum")
+    }
+}
 
 impl Masker {
     fn new(known: Vec<String>) -> Self {
@@ -550,14 +581,20 @@ impl Masker {
     }
 
     fn mask(&mut self, value: &mut Value) {
-        self.walk(value, false);
+        self.walk(value, Place::Data);
     }
 
-    /// `in_schema`: inside a JSON schema, where the keys under `properties` name parameters and
-    /// what stands under them describes them.
-    fn walk(&mut self, value: &mut Value, in_schema: bool) {
+    fn walk(&mut self, value: &mut Value, place: Place) {
         match value {
-            Value::String(text) => self.text(text, in_schema),
+            // Text or a number where the schema of a secret belongs does not describe it.
+            Value::String(_) | Value::Number(_)
+                if holds_something(value)
+                    && let Place::Schema(Some(kind)) | Place::Parameters(Some(kind)) = place =>
+            {
+                self.count(kind);
+                *value = MASK.into();
+            }
+            Value::String(text) => self.text(text, place),
             Value::Number(number) => {
                 let number = number.to_string();
                 if self.known.secrets().contains(&number) {
@@ -574,40 +611,43 @@ impl Masker {
                         self.counts.headers += 1;
                         *item = MASK.into();
                     } else {
-                        self.walk(item, in_schema);
+                        self.walk(item, place);
                     }
                     // Judged before masking: in a list of names, the next item is still a value.
                     after_header = header;
                 }
             }
-            Value::Object(map) => self.object(map, in_schema, None),
+            Value::Object(map) => self.object(map, place),
             Value::Null | Value::Bool(_) => {}
         }
     }
 
-    /// `described`: the map is the schema of a parameter named like a header or a secret.
-    fn object(&mut self, map: &mut Map<String, Value>, in_schema: bool, described: Option<Kind>) {
+    fn object(&mut self, map: &mut Map<String, Value>, place: Place) {
         let names = header_names(map);
         let entries = std::mem::take(map);
         for (mut key, mut value) in entries {
-            let schema = in_schema || is_schema(&key);
-            let of_schema = described
-                .filter(|_| SCHEMA_VALUES.contains(&key.as_str()) && holds_something(&value));
-            let kind = of_schema
-                .or_else(|| kind_of(&key, &value))
-                .or_else(|| kind_of_pair(&names, &key, &value));
+            let own = kind_of(&key, &value).or_else(|| kind_of_pair(&names, &key, &value));
+            let kind = match place {
+                Place::Schema(of_schema) if SCHEMA_VALUES.contains(&key.as_str()) => {
+                    of_schema.filter(|_| holds_something(&value))
+                }
+                Place::Parameters(outer) => own.or(outer.filter(|_| holds_something(&value))),
+                Place::Data | Place::Schema(_) => own,
+            };
             match (kind, &mut value) {
-                (Some(kind), Value::Object(schema)) if in_schema && of_schema.is_none() => {
-                    self.object(schema, true, Some(kind));
+                (Some(kind), Value::Object(schema)) if matches!(place, Place::Parameters(_)) => {
+                    self.object(schema, Place::Schema(Some(kind)));
                 }
                 (Some(kind), value) => {
                     self.count(kind);
                     *value = MASK.into();
                 }
-                (None, Value::Array(items)) if in_schema && lists_names(&key) => {
-                    items.iter_mut().for_each(|item| self.walk(item, true));
+                (None, Value::Array(items)) if place.lists_names(&key) => {
+                    for item in items {
+                        self.walk(item, Place::Data);
+                    }
                 }
-                (None, value) => self.walk(value, schema),
+                (None, value) => self.walk(value, place.under(&key)),
             }
             // A secret can be a key too.
             key = redact(&key, self.known.secrets());
@@ -620,14 +660,14 @@ impl Masker {
         }
     }
 
-    fn text(&mut self, text: &mut String, in_schema: bool) {
+    fn text(&mut self, text: &mut String, place: Place) {
         // Known secrets first: one may itself be a JSON document.
         let redacted = redact(text, self.known.secrets());
         // JSON inside a string, such as the text of a tool result.
         if redacted.trim_start().starts_with(['{', '[']) {
             if let Ok(mut inner) = parse_masked(&redacted) {
                 let before = inner.clone();
-                self.walk(&mut inner, in_schema);
+                self.walk(&mut inner, place);
                 *text = if inner == before {
                     redacted
                 } else {
@@ -636,7 +676,7 @@ impl Masker {
                 return;
             }
         }
-        let shaped = self.embedded(&redacted, in_schema).unwrap_or(redacted);
+        let shaped = self.embedded(&redacted, place).unwrap_or(redacted);
         let (redacted, headers) = mask_header_lines(&shaped);
         let (redacted, named) = mask_named_values(&redacted);
         let (redacted, bearer) = mask_bearer_tokens(&redacted);
@@ -653,7 +693,7 @@ impl Masker {
     /// of headers, `name` and `value` pairs, header values that are not text, and secrets that are
     /// numbers. What is counted here is left as [`MASKED`], a secret as [`MASK`], which
     /// [`Self::text`] counts. `None` when there is nothing of this kind.
-    fn embedded(&mut self, text: &str, in_schema: bool) -> Option<String> {
+    fn embedded(&mut self, text: &str, place: Place) -> Option<String> {
         let source = quote_bare_masks(text);
         let mut out = String::new();
         let (mut copied, mut end) = (0, 0);
@@ -666,7 +706,7 @@ impl Masker {
                 continue;
             };
             end = at + documents.byte_offset();
-            if self.shapes(&mut document, in_schema) {
+            if self.shapes(&mut document, place) {
                 out.push_str(&source[copied..at]);
                 out.push_str(&document.to_string());
                 copied = end;
@@ -676,12 +716,13 @@ impl Masker {
     }
 
     /// The part of [`Self::walk`] that needs the structure of a document. Returns whether anything
-    /// was masked.
-    fn shapes(&mut self, value: &mut Value, in_schema: bool) -> bool {
+    /// was masked. The passes over the text mask an object under a secret or header name as a whole,
+    /// also in a schema, so whose schema it is does not matter here.
+    fn shapes(&mut self, value: &mut Value, place: Place) -> bool {
         let mut changed = false;
         match value {
             Value::String(text) => {
-                if let Some(masked) = self.embedded(text, in_schema) {
+                if let Some(masked) = self.embedded(text, place) {
                     *text = masked;
                     changed = true;
                 }
@@ -695,7 +736,7 @@ impl Masker {
                         *item = MASKED.into();
                         changed = true;
                     } else {
-                        changed |= self.shapes(item, in_schema);
+                        changed |= self.shapes(item, place);
                     }
                     after_header = header;
                 }
@@ -703,10 +744,10 @@ impl Masker {
             Value::Object(map) => {
                 let names = header_names(map);
                 for (key, value) in map {
-                    let schema = in_schema || is_schema(key);
                     let paired = kind_of_pair(&names, key, value);
                     // A header in a text value is left to the passes over the text.
-                    let listed = (value.is_array() || value.is_object() && !in_schema)
+                    let describes = matches!(place, Place::Parameters(_));
+                    let listed = (value.is_array() || value.is_object() && !describes)
                         && is_header_key(key)
                         && holds_something(value);
                     let kind = paired.or(listed.then_some(Kind::Header));
@@ -717,12 +758,12 @@ impl Masker {
                             changed = true;
                         }
                         None => match value {
-                            Value::Array(items) if in_schema && lists_names(key) => {
+                            Value::Array(items) if place.lists_names(key) => {
                                 for item in items {
-                                    changed |= self.shapes(item, true);
+                                    changed |= self.shapes(item, Place::Data);
                                 }
                             }
-                            value => changed |= self.shapes(value, schema),
+                            value => changed |= self.shapes(value, place.under(key)),
                         },
                     }
                 }
@@ -771,9 +812,40 @@ fn is_schema(key: &str) -> bool {
     matches!(key, "inputSchema" | "outputSchema" | "requestedSchema")
 }
 
-/// The lists of a schema in which a value does not belong to the name before it.
-fn lists_names(key: &str) -> bool {
-    matches!(key, "required" | "enum")
+/// The keywords of a schema with one or more schemas for the same value or for parts of it.
+fn holds_schemas(key: &str) -> bool {
+    matches!(
+        key,
+        "anyOf"
+            | "oneOf"
+            | "allOf"
+            | "not"
+            | "if"
+            | "then"
+            | "else"
+            | "items"
+            | "prefixItems"
+            | "additionalItems"
+            | "unevaluatedItems"
+            | "contains"
+            | "additionalProperties"
+            | "unevaluatedProperties"
+            | "propertyNames"
+            | "contentSchema"
+    )
+}
+
+/// The keywords of a schema with a schema for each name.
+fn holds_parameters(key: &str) -> bool {
+    matches!(
+        key,
+        "properties"
+            | "patternProperties"
+            | "dependentSchemas"
+            | "dependencies"
+            | "$defs"
+            | "definitions"
+    )
 }
 
 fn holds_something(value: &Value) -> bool {
@@ -1824,6 +1896,141 @@ mod tests {
                 bearer_tokens: 0,
             }
         );
+    }
+
+    #[tokio::test]
+    async fn the_values_a_schema_holds_are_masked_like_any_data() {
+        for field in ["default", "const", "example", "x-sample"] {
+            for (name, headers) in [("password", 0), ("Authorization", 1)] {
+                for key in ["inputSchema", "outputSchema", "requestedSchema"] {
+                    let f = fixture().await;
+                    let (message, masked) = f
+                        .mask(json!({key: {field: {"deep": [{name: {"a": "LEAK"}}]}}}))
+                        .await;
+
+                    assert_eq!(
+                        message,
+                        json!({key: {field: {"deep": [{name: MASK}]}}}),
+                        "{field} {name}"
+                    );
+                    assert_eq!(
+                        masked,
+                        MaskedCounts {
+                            headers,
+                            named_values: 1 - headers,
+                            ..MaskedCounts::default()
+                        },
+                        "{field} {name}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn lists_of_values_in_a_schema_are_masked_like_any_data() {
+        let f = fixture().await;
+        let (message, masked) = f
+            .mask(json!({"inputSchema": {"properties": {"login": {
+                "examples": [{"password": {"a": "LEAK"}}],
+                "enum": [{"Cookie": {"a": "LEAK"}}, ["Cookie", "sid=LEAK"]],
+                "default": {"required": ["Cookie", "sid=LEAK"]},
+            }}}}))
+            .await;
+
+        assert_eq!(
+            message["inputSchema"]["properties"]["login"],
+            json!({
+                "examples": [{"password": MASK}],
+                "enum": [{"Cookie": MASK}, ["Cookie", MASK]],
+                "default": {"required": ["Cookie", MASK]},
+            })
+        );
+        assert_eq!((masked.headers, masked.named_values), (3, 1));
+    }
+
+    #[tokio::test]
+    async fn values_at_any_depth_of_the_schema_of_a_secret_are_masked() {
+        for (name, headers) in [("password", 0), ("Authorization", 1)] {
+            for (schema, expected) in [
+                (
+                    json!({"anyOf": [{"default": "LEAK"}, {"type": "null"}]}),
+                    json!({"anyOf": [{"default": MASK}, {"type": "null"}]}),
+                ),
+                (
+                    json!({"oneOf": [{"type": "string", "const": "LEAK"}]}),
+                    json!({"oneOf": [{"type": "string", "const": MASK}]}),
+                ),
+                (
+                    json!({"allOf": [{"anyOf": [{"enum": ["LEAK"]}]}]}),
+                    json!({"allOf": [{"anyOf": [{"enum": MASK}]}]}),
+                ),
+                (
+                    json!({"type": "array", "items": {"examples": ["LEAK"]}}),
+                    json!({"type": "array", "items": {"examples": MASK}}),
+                ),
+                (
+                    json!({"properties": {"value": {"title": "Value", "default": 1234}}}),
+                    json!({"properties": {"value": {"title": "Value", "default": MASK}}}),
+                ),
+                (json!({"items": ["LEAK"]}), json!({"items": [MASK]})),
+            ] {
+                let f = fixture().await;
+                let (message, masked) = f
+                    .mask(json!({"inputSchema": {"properties": {name: schema}}}))
+                    .await;
+
+                assert_eq!(
+                    message["inputSchema"]["properties"][name], expected,
+                    "{name}"
+                );
+                assert_eq!(
+                    masked,
+                    MaskedCounts {
+                        headers,
+                        named_values: 1 - headers,
+                        ..MaskedCounts::default()
+                    },
+                    "{name} {expected}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn parameters_named_like_a_keyword_are_described_too() {
+        let f = fixture().await;
+        let payload = json!({"inputSchema": {
+            "properties": {
+                "default": {"properties": {"password": {"type": "string"}}},
+                "enum": {"anyOf": [{"properties": {"token": {"description": "of the user"}}}]},
+            },
+            "$defs": {"Login": {"properties": {"api_key": {"type": "string"}}}},
+        }});
+
+        let (message, masked) = f.mask(payload.clone()).await;
+
+        assert_eq!(message, payload);
+        assert_eq!(masked, MaskedCounts::default());
+    }
+
+    #[tokio::test]
+    async fn values_of_a_schema_in_running_text_are_masked() {
+        for schema in [
+            json!({"default": {"password": {"a": "LEAK"}}}),
+            json!({"default": {"Authorization": {"a": "LEAK"}}}),
+            json!({"default": {"required": ["Cookie", "sid=LEAK"]}}),
+            json!({"enum": [["Cookie", "sid=LEAK"]]}),
+            json!({"properties": {"password": {"anyOf": [{"default": "LEAK"}]}}}),
+            json!({"properties": {"Cookie": {"items": {"default": "LEAK"}}}}),
+        ] {
+            let f = fixture().await;
+            let text = format!("Tool: {}", json!({"inputSchema": schema}));
+            let (message, masked) = f.mask(json!({"text": text})).await;
+
+            assert!(!message.to_string().contains("LEAK"), "{message}");
+            assert_eq!(masked.headers + masked.named_values, 1, "{message}");
+        }
     }
 
     #[tokio::test]
