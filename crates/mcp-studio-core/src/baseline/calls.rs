@@ -5,7 +5,7 @@
 //! as saved, with their `{{variables}}`; responses are masked like every file that can be shared.
 
 use std::{
-    collections::{hash_map::DefaultHasher, BTreeMap, BTreeSet},
+    collections::{hash_map::DefaultHasher, BTreeSet},
     hash::{Hash, Hasher},
     time::Duration,
 };
