@@ -124,6 +124,7 @@ export const TOOLS: Record<string, ToolInfo[]> = {
     {
       name: "search_issues",
       description: "Searches the issues of a project by text.",
+      ui: { resourceUri: "ui://issues/results", visibility: ["model", "app"] },
       inputSchema: {
         type: "object",
         properties: { query: { type: "string", description: "Words to search for" } },

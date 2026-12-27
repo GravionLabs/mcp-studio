@@ -150,6 +150,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
+            commands::mcp_registry_list,
+            commands::mcp_registry_open_link,
             commands::update_check,
             commands::update_install,
             commands::spans_query,

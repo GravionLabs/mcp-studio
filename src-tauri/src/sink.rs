@@ -48,7 +48,8 @@ impl EventSink for TauriSink {
     }
 }
 
-/// Opens URLs (the OAuth authorization page) in the user's default browser.
+/// Opens URLs (the OAuth authorization page, a repository of the MCP Registry) in the user's default
+/// browser.
 pub struct BrowserOpener {
     pub app: AppHandle,
 }

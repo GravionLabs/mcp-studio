@@ -621,7 +621,21 @@ async fn explorer_lists_tools_resources_prompts_and_details() {
     assert_eq!(add.description.as_deref(), Some("Add two integers"));
     assert_eq!(add.input_schema.0["properties"]["a"]["type"], "integer");
 
+    assert_eq!(add.ui, None);
+    let dashboard = tools.iter().find(|t| t.name == "dashboard").unwrap();
+    let ui = dashboard.ui.as_ref().expect("the UI of the dashboard tool");
+    assert_eq!(ui.resource_uri, "ui://mcp-studio/dashboard");
+    assert_eq!(ui.visibility, ["model", "app"]);
+    let content = explorer::read_resource(&session, &ui.resource_uri)
+        .await
+        .unwrap();
+    assert!(content.0["contents"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("<title>Dashboard</title>"));
+
     let resources = explorer::list_resources(&session.peer).await.unwrap();
+    assert!(!resources.iter().any(|r| r.uri == ui.resource_uri));
     assert_eq!(resources[0].uri, "test://greeting");
     assert_eq!(resources[0].mime_type.as_deref(), Some("text/plain"));
 

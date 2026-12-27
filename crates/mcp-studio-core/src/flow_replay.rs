@@ -75,6 +75,7 @@ impl ReplayTools {
                 input_schema: JsonValue(json!({ "type": "object" })),
                 output_schema: output_schema.cloned(),
                 annotations: None,
+                ui: None,
             })
             .collect()
     }

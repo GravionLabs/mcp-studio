@@ -1,0 +1,217 @@
+import { TestBed } from "@angular/core/testing";
+import { provideRouter } from "@angular/router";
+import { describe, expect, it } from "vitest";
+import { fakeIpc } from "../../../testing/fake-ipc";
+import type { CannedAnswers } from "../../../testing/fake-ipc";
+import { button, settle, textOf } from "../../../testing/screen";
+import { App } from "../../app";
+import { routes } from "../../app.routes";
+import type { McpRegistryServer } from "../../core/bindings";
+import { IpcError } from "../../core/ipc-error";
+import { McpRegistryPage } from "./mcp-registry-page";
+
+const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
+  name: "io.github.acme/weather",
+  title: "Acme Weather",
+  description: "Forecasts",
+  version: "2.1.0",
+  packages: [
+    { registryType: "npm", identifier: "@acme/weather", version: "2.1.0", transport: "stdio" },
+  ],
+  remotes: [{ transport: "streamable-http", url: "https://acme.example/mcp" }],
+  repositoryUrl: "https://github.com/acme/weather",
+  deprecated: false,
+  statusMessage: null,
+  ...over,
+});
+
+async function open(canned: CannedAnswers) {
+  const ipc = fakeIpc(canned);
+  TestBed.configureTestingModule({ providers: [...ipc.providers] });
+  const fixture = TestBed.createComponent(McpRegistryPage);
+  await settle(fixture);
+  const page = fixture.nativeElement as HTMLElement;
+  const press = async (element: HTMLElement) => {
+    element.click();
+    await settle(fixture);
+  };
+  const entry = () => page.querySelector(".entry") as HTMLElement;
+  return { ipc, page, press, entry };
+}
+
+const listing = (...servers: McpRegistryServer[]): CannedAnswers => ({
+  mcpRegistryList: { servers, nextCursor: null },
+});
+
+describe("Browse registry", () => {
+  it("shows the detail of a server without a further request", async () => {
+    const { ipc, page, press, entry } = await open(listing(server()));
+    expect(textOf(entry())).toContain("Forecasts");
+
+    await press(entry());
+
+    const detail = textOf(page.querySelector(".detail")!);
+    for (const text of [
+      "Acme Weather",
+      "io.github.acme/weather",
+      "Forecasts",
+      "Version 2.1.0",
+      "npm · @acme/weather · 2.1.0 · stdio",
+      "streamable-http · https://acme.example/mcp",
+      "https://github.com/acme/weather",
+    ]) {
+      expect(detail).toContain(text);
+    }
+    expect(detail).not.toContain("deprecated");
+    expect(ipc.calls.map((call) => call.command)).toEqual(["mcpRegistryList"]);
+  });
+
+  it("marks a deprecated server and shows its status message", async () => {
+    const old = server({ deprecated: true, statusMessage: "Use acme/climate instead" });
+    const { page, press, entry } = await open(listing(old));
+    expect(textOf(entry())).toContain("deprecated");
+
+    await press(entry());
+
+    expect(textOf(page.querySelector(".deprecated")!)).toBe("deprecated Use acme/climate instead");
+  });
+
+  it("copes with a server without title, packages, remotes and repository", async () => {
+    const bare = server({ title: null, packages: [], remotes: [], repositoryUrl: null });
+    const { page, press, entry } = await open(listing(bare));
+
+    await press(entry());
+
+    expect(page.querySelector("h3")?.textContent).toBe("io.github.acme/weather");
+    expect(textOf(page.querySelector(".packages")!)).toBe("None");
+    expect(textOf(page.querySelector(".remotes")!)).toBe("None");
+    expect(textOf(page.querySelector(".repository")!)).toBe("None");
+  });
+
+  it("shows texts of the registry as text and loads no image", async () => {
+    const markup = '<img src="https://evil.example/x.png"><b>bold</b>';
+    const hostile = server({ title: markup, description: markup, deprecated: true });
+    const { page, press, entry } = await open(listing({ ...hostile, statusMessage: markup }));
+
+    await press(entry());
+
+    expect(page.querySelector("img, b, a")).toBeNull();
+    expect(page.querySelector("h3")?.textContent).toBe(markup);
+  });
+
+  it("opens an https repository link in the browser", async () => {
+    const { ipc, page, press, entry } = await open({
+      ...listing(server()),
+      mcpRegistryOpenLink: undefined,
+    });
+    await press(entry());
+
+    await press(button(page, "https://github.com/acme/weather"));
+
+    expect(ipc.calls.at(-1)).toEqual({
+      command: "mcpRegistryOpenLink",
+      args: ["https://github.com/acme/weather"],
+    });
+  });
+
+  it.each(["http://github.com/a/b", "javascript:alert(1)", "file:///etc/passwd"])(
+    "shows %s without a way to open it",
+    async (url) => {
+      const { page, press, entry } = await open(listing(server({ repositoryUrl: url })));
+
+      await press(entry());
+
+      const repository = page.querySelector(".repository")!;
+      expect(textOf(repository)).toBe(url);
+      expect(repository.querySelector("button, a")).toBeNull();
+    },
+  );
+
+  it.each([
+    "no connection",
+    "no answer within 10 seconds",
+    "it answered HTTP 500",
+    "the answer is not valid JSON",
+    "the answer is larger than 10 MB",
+  ])("names the registry and offers to try again: %s", async (detail) => {
+    let fail = true;
+    const { page, press } = await open({
+      mcpRegistryList: () => {
+        if (fail) throw new IpcError("mcp_registry_list", detail);
+        return { servers: [server()], nextCursor: null };
+      },
+    });
+    const alerts = page.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(textOf(alerts[0])).toContain(
+      `The MCP Registry (registry.modelcontextprotocol.io) could not be read: ${detail}.`,
+    );
+    expect(textOf(page)).not.toContain("Loading");
+
+    fail = false;
+    await press(button(page, "Try again"));
+
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(page.querySelectorAll(".entry")).toHaveLength(1);
+  });
+
+  it("says that no server was found only after an answer said so", async () => {
+    const { page } = await open(listing());
+    expect(textOf(page)).toContain("No server found.");
+
+    const input = page.querySelector("input")!;
+    for (const value of ["ab", "abc"]) {
+      input.value = value;
+      input.dispatchEvent(new Event("input"));
+    }
+    TestBed.tick();
+
+    // The search for "abc" has not gone out yet.
+    expect(textOf(page)).not.toContain("No server found.");
+  });
+
+  it("says that three characters are needed", async () => {
+    const { page } = await open(listing(server()));
+    const input = page.querySelector("input")!;
+
+    input.value = "ab";
+    input.dispatchEvent(new Event("input"));
+    await new Promise((resolve) => setTimeout(resolve));
+    TestBed.tick();
+
+    expect(textOf(page)).toContain("Type at least 3 characters to search.");
+    expect(textOf(page)).not.toContain("No server found.");
+  });
+
+  it("offers further pages while there is a cursor", async () => {
+    const { ipc, page, press } = await open({
+      mcpRegistryList: (_search, cursor) =>
+        cursor
+          ? { servers: [server({ name: "b" })], nextCursor: null }
+          : { servers: [server({ name: "a" })], nextCursor: "next" },
+    });
+
+    await press(button(page, "Load more"));
+
+    expect(ipc.calls.at(-1)?.args).toEqual([null, "next"]);
+    expect(page.querySelectorAll(".entry")).toHaveLength(2);
+    expect(textOf(page)).not.toContain("Load more");
+  });
+});
+
+describe("the MCP Registry before its page is opened", () => {
+  it("is not asked by the shell, the sidebar or the start page", async () => {
+    const ipc = fakeIpc({});
+    TestBed.configureTestingModule({ providers: [provideRouter(routes), ...ipc.providers] });
+    const fixture = TestBed.createComponent(App);
+    await TestBed.inject((await import("@angular/router")).Router).navigateByUrl("/");
+    await settle(fixture);
+    const page = fixture.nativeElement as HTMLElement;
+
+    // The shell, the sidebar and the start page are there and did ask the backend.
+    expect(page.querySelector("app-welcome")).not.toBeNull();
+    expect(ipc.calls.map((call) => call.command)).toContain("serverList");
+    expect(page.querySelectorAll('a[href="/servers/registry"]').length).toBeGreaterThan(1);
+    expect(ipc.calls.filter((call) => call.command.startsWith("mcpRegistry"))).toEqual([]);
+  });
+});

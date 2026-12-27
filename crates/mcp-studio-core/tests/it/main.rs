@@ -12,6 +12,7 @@ mod http_proxy_auth;
 mod input_requests;
 mod lifecycle;
 mod lint;
+mod mcp_registry;
 mod oauth;
 mod proxy;
 mod rmcp_spike;

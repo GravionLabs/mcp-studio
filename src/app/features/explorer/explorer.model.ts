@@ -1,3 +1,4 @@
+import type { ResourceInfo, ToolInfo } from "../../core/bindings";
 import type { JsonSchema } from "../playground/schema-form.model";
 import { kindOf, resolve } from "../playground/schema-form.model";
 
@@ -72,4 +73,33 @@ export function fillTemplate(template: string, values: Record<string, string>): 
   return template.replace(/\{([^}]*)\}/g, (_, name: string) =>
     encodeURIComponent(values[name] ?? ""),
   );
+}
+
+/** The `ui://` address a tool names; `null` when it names none or one that is not a UI address. */
+export function uiAddress(tool: ToolInfo): string | null {
+  return tool.ui && !tool.ui.problem ? tool.ui.resourceUri : null;
+}
+
+export interface ResourceEntry {
+  uri: string;
+  /** `null` when only tools name the resource. */
+  listed: ResourceInfo | null;
+  /** Names of the tools that use the resource as their UI. */
+  tools: string[];
+}
+
+/** The listed resources, then the `ui://` resources that only tools name, each of those once. */
+export function resourceEntries(resources: ResourceInfo[], tools: ToolInfo[]): ResourceEntry[] {
+  const users = new Map<string, string[]>();
+  for (const tool of tools) {
+    const uri = uiAddress(tool);
+    if (uri !== null) users.set(uri, [...(users.get(uri) ?? []), tool.name]);
+  }
+  const listed = new Set(resources.map((r) => r.uri));
+  return [
+    ...resources.map((r) => ({ uri: r.uri, listed: r, tools: users.get(r.uri) ?? [] })),
+    ...[...users]
+      .filter(([uri]) => !listed.has(uri))
+      .map(([uri, names]) => ({ uri, listed: null, tools: names })),
+  ];
 }

@@ -222,7 +222,9 @@ Rotation (the certificate is valid for five years; the API key until revoked):
 
 - **Local first**: no telemetry, no network calls except to the servers and LLM providers the user
   configured, the update check the user starts themselves, the OpenTelemetry export the user turns
-  on, and the exact token counts the user asks Anthropic for.
+  on, the exact token counts the user asks Anthropic for, and the MCP Registry
+  (`registry.modelcontextprotocol.io`), asked when the user opens **Browse registry** and while they
+  use that page.
 - **Secrets stay in the OS keyring**: the database and logs only ever contain `keyring:` references or
   masked values.
 - **Rust owns connections**: the webview never spawns processes or sees credentials.

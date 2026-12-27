@@ -28,6 +28,7 @@ pub mod http_proxy;
 mod lifecycle;
 pub mod lint;
 pub mod llm;
+pub mod mcp_registry;
 pub mod message_store;
 pub mod metering;
 pub mod mock;

@@ -11,13 +11,14 @@ use rmcp::model::{LoggingLevel, SetLevelRequestParams};
 use rmcp::{
     model::{
         ArgumentInfo, CompleteRequestParams, CompletionContext, GetPromptRequestParams,
-        ReadResourceRequestParams, Reference, SubscribeRequestParams, UnsubscribeRequestParams,
+        ReadResourceRequestParams, Reference, SubscribeRequestParams, Tool,
+        UnsubscribeRequestParams,
     },
     service::Peer,
     RoleClient,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use specta::Type;
 
 use crate::{
@@ -41,6 +42,57 @@ pub struct ToolInfo {
     pub output_schema: Option<JsonValue>,
     #[serde(default)]
     pub annotations: Option<JsonValue>,
+    /// The UI the tool names in its `_meta`; [`list_tools`] fills it in.
+    #[serde(default)]
+    pub ui: Option<ToolUi>,
+}
+
+/// The UI a tool names in its `_meta` (MCP Apps, SEP-1865).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolUi {
+    /// The address as the server wrote it; only a `ui://` address names a UI, see `problem`.
+    pub resource_uri: String,
+    /// Who may call the tool: `model`, `app`.
+    pub visibility: Vec<String>,
+    /// The address is in the old key `_meta["ui/resourceUri"]`.
+    #[serde(default)]
+    pub deprecated: bool,
+    /// Why the address names no UI.
+    #[serde(default)]
+    pub problem: Option<String>,
+}
+
+impl ToolUi {
+    /// `None` when the `_meta` of a tool names no address. `_meta.ui.resourceUri` counts before
+    /// the old key.
+    pub fn from_meta(meta: &Map<String, Value>) -> Option<Self> {
+        let ui = meta.get("ui");
+        let present = |value: Option<&Value>| value.filter(|v| !v.is_null()).cloned();
+        let current = present(ui.and_then(|ui| ui.get("resourceUri")));
+        let deprecated = current.is_none();
+        let address = current.or_else(|| present(meta.get("ui/resourceUri")))?;
+        let (resource_uri, problem) = match address {
+            Value::String(uri) if uri.starts_with("ui://") => (uri, None),
+            Value::String(uri) => (uri, Some("the address does not start with ui://")),
+            other => (other.to_string(), Some("the address is not a string")),
+        };
+        let visibility = ui
+            .and_then(|ui| ui.get("visibility"))
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_else(|| vec!["model".to_owned(), "app".to_owned()]);
+        Some(Self {
+            resource_uri,
+            visibility,
+            deprecated,
+            problem: problem.map(str::to_owned),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -162,13 +214,24 @@ pub fn details(peer: &Peer<RoleClient>) -> DbResult<ServerDetails> {
     })
 }
 
+fn tool_info(tool: &Tool) -> DbResult<ToolInfo> {
+    let mut info: ToolInfo = convert(tool)?;
+    info.ui = tool.meta.as_ref().and_then(|meta| ToolUi::from_meta(meta));
+    Ok(info)
+}
+
 /// Lists are only requested when the server advertises the capability; asking anyway makes many
 /// servers answer with "method not found".
 pub async fn list_tools(peer: &Peer<RoleClient>) -> DbResult<Vec<ToolInfo>> {
     if !details(peer)?.has_tools {
         return Ok(vec![]);
     }
-    convert_all(&peer.list_all_tools().await.map_err(service_error)?)
+    peer.list_all_tools()
+        .await
+        .map_err(service_error)?
+        .iter()
+        .map(tool_info)
+        .collect()
 }
 
 pub async fn list_resources(peer: &Peer<RoleClient>) -> DbResult<Vec<ResourceInfo>> {
@@ -383,6 +446,47 @@ mod tests {
         assert_eq!(tool.title, None);
         assert_eq!(tool.input_schema.0["type"], "object");
         assert!(tool.annotations.is_some());
+    }
+
+    fn ui_of(meta: Value) -> Option<ToolUi> {
+        let tool: Tool = serde_json::from_value(
+            json!({"name": "t", "inputSchema": {"type": "object"}, "_meta": meta}),
+        )
+        .unwrap();
+        tool_info(&tool).unwrap().ui
+    }
+
+    #[test]
+    fn a_tool_names_its_ui_and_who_may_call_it() {
+        let ui = ui_of(json!({"ui": {"resourceUri": "ui://a/b"}})).unwrap();
+        assert_eq!(ui.resource_uri, "ui://a/b");
+        assert_eq!(ui.visibility, ["model", "app"]);
+        assert!(!ui.deprecated && ui.problem.is_none());
+        let ui = ui_of(json!({"ui": {"resourceUri": "ui://a", "visibility": ["app"]}})).unwrap();
+        assert_eq!(ui.visibility, ["app"]);
+        assert_eq!(ui_of(json!({"ui": {"visibility": ["app"]}})), None);
+        assert_eq!(ui_of(json!({"other": 1})), None);
+    }
+
+    #[test]
+    fn the_old_key_works_and_the_new_one_counts() {
+        let old = ui_of(json!({"ui/resourceUri": "ui://old"})).unwrap();
+        assert_eq!(old.resource_uri, "ui://old");
+        assert!(old.deprecated);
+        let both = ui_of(json!({"ui/resourceUri": "ui://old", "ui": {"resourceUri": "ui://new"}}))
+            .unwrap();
+        assert_eq!(both.resource_uri, "ui://new");
+        assert!(!both.deprecated);
+    }
+
+    #[test]
+    fn an_address_that_is_not_a_ui_address_has_a_problem() {
+        let ui = ui_of(json!({"ui": {"resourceUri": "https://example.com"}})).unwrap();
+        assert_eq!(ui.resource_uri, "https://example.com");
+        assert!(ui.problem.unwrap().contains("ui://"));
+        let ui = ui_of(json!({"ui": {"resourceUri": 7}})).unwrap();
+        assert_eq!(ui.resource_uri, "7");
+        assert!(ui.problem.unwrap().contains("not a string"));
     }
 
     #[test]
