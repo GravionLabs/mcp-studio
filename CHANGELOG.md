@@ -5,6 +5,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.5.0] — 2026-12-27
+
+### Features
+- **registry**: Browse and search the MCP Registry (#501)
+- **explorer**: Mark tools with a UI and list their ui:// resources (#502)
+
+
 ## [1.4.0] — 2026-12-25
 
 ### Bug Fixes
