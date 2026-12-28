@@ -27,12 +27,16 @@ fn enabled() -> bool {
 }
 
 /// A process together with all it starts (`npx` starts a shell, which starts `node`). Dropping it,
-/// also while a failed assertion unwinds, ends the whole tree and waits until it is gone.
+/// also while a failed assertion unwinds, ends the whole tree and waits until it is gone. When the
+/// test process is killed or interrupted, nothing is dropped: on Unix a watchdog ends the tree then,
+/// on Windows the system does, which closes the job with its last handle.
 struct ProcessTree {
     child: Box<dyn ChildWrapper>,
     /// The process group, named after its leader. Read before the leader is reaped.
     #[cfg(unix)]
     group: nix::unistd::Pid,
+    #[cfg(unix)]
+    watchdog: Option<std::process::Child>,
 }
 
 impl ProcessTree {
@@ -40,16 +44,28 @@ impl ProcessTree {
         let mut command = CommandWrap::from(command);
         #[cfg(unix)]
         command.wrap(process_wrap::tokio::ProcessGroup::leader());
+        // `JobObject` kills the job on close only next to `KillOnDrop`.
         #[cfg(windows)]
-        command.wrap(process_wrap::tokio::JobObject);
+        command
+            .wrap(process_wrap::tokio::KillOnDrop)
+            .wrap(process_wrap::tokio::JobObject);
         let child = command.spawn()?;
         #[cfg(unix)]
         let group = nix::unistd::Pid::from_raw(child.id().expect("a running child") as i32);
-        Ok(Self {
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut tree = Self {
             child,
             #[cfg(unix)]
             group,
-        })
+            #[cfg(unix)]
+            watchdog: None,
+        };
+        // Set afterwards: if it cannot start, dropping the tree still ends it.
+        #[cfg(unix)]
+        {
+            tree.watchdog = Some(watchdog(group)?);
+        }
+        Ok(tree)
     }
 
     fn ended(&mut self) -> bool {
@@ -77,7 +93,30 @@ impl Drop for ProcessTree {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        // The group is gone, so its number is free to be used again: the watchdog must not fire.
+        #[cfg(unix)]
+        if let Some(mut watchdog) = self.watchdog.take() {
+            let _ = watchdog.kill();
+            let _ = watchdog.wait();
+        }
     }
+}
+
+/// A shell that kills the process group once its input ends. Only the test process holds the other
+/// end of that pipe, so this happens however the test process ends. The shell has a group of its
+/// own: what stops the tests, such as Ctrl+C in the terminal, does not stop it.
+#[cfg(unix)]
+fn watchdog(group: nix::unistd::Pid) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+
+    std::process::Command::new("sh")
+        .args(["-c", r#"read -r _; kill -s KILL -- "-$1""#, "watchdog"])
+        .arg(group.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
 }
 
 struct Harness {
@@ -310,4 +349,103 @@ async fn a_process_tree_ends_when_the_test_panics() {
         nix::sys::signal::kill(grandchild, None),
         Err(nix::errno::Errno::ESRCH)
     );
+}
+
+/// Set for the run of this test binary that `a_process_tree_ends_when_the_test_process_is_killed`
+/// kills.
+#[cfg(unix)]
+const HOLD_A_TREE: &str = "MCP_STUDIO_TEST_HOLD_A_TREE";
+
+/// Printed in front of the process ID that the held tree reports.
+#[cfg(unix)]
+const HELD: &str = "held process ";
+
+/// Not a test of its own: does nothing unless `HOLD_A_TREE` is set.
+#[cfg(unix)]
+#[tokio::test]
+async fn hold_a_process_tree() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    if std::env::var_os(HOLD_A_TREE).is_none() {
+        return;
+    }
+    let mut shell = command("sh");
+    shell
+        .args(["-c", "sleep 300 & echo $!; wait"])
+        .stdout(Stdio::piped());
+    let mut tree = ProcessTree::spawn(shell).expect("sh");
+    let stdout = tree.child.stdout().take().expect("piped");
+    let line = BufReader::new(stdout).lines().next_line().await.unwrap();
+    println!("{HELD}{}", line.expect("a pid"));
+    // Until killed. The input also ends when the outer test is gone, so this one never stays.
+    std::io::Read::read_to_end(&mut std::io::stdin(), &mut Vec::new()).unwrap();
+}
+
+/// This test binary, running only the test `name`.
+#[cfg(unix)]
+fn test_run(name: &str) -> tokio::process::Command {
+    let mut run = command(std::env::current_exe().expect("the test binary"));
+    run.args(["--exact", name, "--nocapture"])
+        .stdout(Stdio::piped());
+    run
+}
+
+/// Nothing is dropped in a killed process, so this is what the watchdog is for.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_process_tree_ends_when_the_test_process_is_killed() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    // Somebody else's process, which must be left alone.
+    let mut sleep = command("sleep");
+    sleep.arg("300");
+    let mut bystander = ProcessTree::spawn(sleep).expect("sleep");
+
+    let mut run = test_run("everything::hold_a_process_tree");
+    run.env(HOLD_A_TREE, "1").stdin(Stdio::piped());
+    let mut run = ProcessTree::spawn(run).expect("the test binary");
+    let stdout = run.child.stdout().take().expect("piped");
+    let mut lines = BufReader::new(stdout).lines();
+    let held = loop {
+        let line = lines.next_line().await.unwrap().expect("a held process");
+        if let Some((_, pid)) = line.split_once(HELD) {
+            break nix::unistd::Pid::from_raw(pid.parse().unwrap());
+        }
+    };
+    assert_eq!(nix::sys::signal::kill(held, None), Ok(()));
+
+    run.child.start_kill().expect("kill the test process");
+
+    wait_until("the tree of the killed test process to end", async || {
+        nix::sys::signal::kill(held, None) == Err(nix::errno::Errno::ESRCH)
+    })
+    .await;
+    assert!(!bystander.ended());
+}
+
+/// The app starts the server over stdio in the process group of the test, so an empty group after a
+/// run shows that the run left nothing behind.
+#[cfg(unix)]
+#[tokio::test]
+async fn server_everything_over_stdio_leaves_no_process_behind() {
+    if !enabled() {
+        eprintln!("skipped: set MCP_STUDIO_EVERYTHING=1 to run");
+        return;
+    }
+    let mut run = test_run("everything::server_everything_over_stdio");
+    run.env("MCP_STUDIO_EVERYTHING", "1");
+    let mut run = ProcessTree::spawn(run).expect("the test binary");
+    let mut stdout = run.child.stdout().take().expect("piped");
+    let mut output = String::new();
+    tokio::io::AsyncReadExt::read_to_string(&mut stdout, &mut output)
+        .await
+        .unwrap();
+    let status = run.child.wait().await.unwrap();
+    assert!(status.success() && output.contains("1 passed"), "{output}");
+
+    wait_until("the processes of the test run to end", || {
+        let ended = run.ended();
+        async move { ended }
+    })
+    .await;
 }
