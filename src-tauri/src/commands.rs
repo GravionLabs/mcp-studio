@@ -37,7 +37,7 @@ use mcp_studio_core::{
         check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
     },
     metering::{self, ContextCost, SessionUsage},
-    mock::{self, Mock},
+    mock::{self, Mock, MockOptions},
     model::{AppInfo, JsonValue},
     oauth,
     otlp::{ExportConfig, ExportStatus},
@@ -1163,6 +1163,16 @@ pub async fn mock_create(
     let mut created = mock::create(&state.db, &session_id, &name).await?;
     created.url = state.http_proxy.mock_url(&created.name);
     Ok(created)
+}
+
+/// Changes the options of a mock, also for the clients that are connected to it.
+#[tauri::command]
+pub async fn mock_set_options(
+    state: State<'_, AppState>,
+    id: String,
+    options: MockOptions,
+) -> CommandResult<()> {
+    Ok(mock::set_options(&state.db, &id, options).await?)
 }
 
 #[tauri::command]

@@ -87,9 +87,21 @@ export function sessionActions(session: SessionSummary): SessionAction[] {
   return session.origin === "imported" ? ["open", "createMock", "remove"] : ["open", "createMock"];
 }
 
-/** The text that marks a request the mock had no recorded response for. */
-export function matchMark(message: MessageRecord): string | null {
-  return message.mark === "noMatch" ? "no match" : null;
+/** What marks a request the mock had no recorded response for, and what it got instead. */
+export function matchMark(message: MessageRecord): { text: string; hint: string } | null {
+  switch (message.mark) {
+    case null:
+      return null;
+    case "noMatch":
+      return { text: "no match", hint: "the mock holds no recorded response for this request" };
+    case "noMatchFallback":
+      return {
+        text: "no match, fallback",
+        hint:
+          "the mock holds no recorded response for this request; the fallback answered with the " +
+          "first one of the same tool, resource or prompt",
+      };
+  }
 }
 
 /**

@@ -272,8 +272,14 @@ describe("sessions of a mock", () => {
   });
 
   it("mark only the requests without a recorded response", () => {
-    expect(matchMark(message({ serverId: "", mark: "noMatch" }))).toBe("no match");
+    expect(matchMark(message({ serverId: "", mark: "noMatch" }))?.text).toBe("no match");
     expect(matchMark(message({ serverId: "" }))).toBeNull();
+  });
+
+  it("say when the fallback answered a request without a match", () => {
+    const mark = matchMark(message({ serverId: "", mark: "noMatchFallback" }));
+    expect(mark?.text).toBe("no match, fallback");
+    expect(mark?.hint).toContain("the fallback answered");
   });
 });
 

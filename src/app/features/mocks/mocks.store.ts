@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from "@angular/core";
-import type { Mock } from "../../core/bindings";
+import type { Mock, MockOptions } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 
 /** The mocks, shared so that one made in the inspector shows up on an open Mocks page. */
@@ -20,6 +20,13 @@ export class MocksStore {
     // The mock exists; a list that cannot be loaded is reported by the page that shows it.
     await this.load().catch(() => undefined);
     return mock;
+  }
+
+  async setOptions(id: string, options: MockOptions): Promise<void> {
+    await this.ipc.mockSetOptions(id, options);
+    this._mocks.update(
+      (list) => list?.map((mock) => (mock.id === id ? { ...mock, options } : mock)) ?? null,
+    );
   }
 
   async remove(id: string): Promise<void> {

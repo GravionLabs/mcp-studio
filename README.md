@@ -141,7 +141,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   imported ones. The history retention applies to the imported messages too, by their own times.
 - **Mock a server**: **Create mock…** under **Sessions…** copies the answered requests of a session
   and serves them over stdio and at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without
-  the real server. The **Mocks** page lists and removes them (see [Mock a server](#mock-a-server)).
+  the real server. The **Mocks** page lists and removes them and has their options (see
+  [Mock a server](#mock-a-server)).
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 
@@ -192,8 +193,9 @@ A mock answers from a recorded session, so a client can be tried without the rea
 
 The inspector shows what clients ask a mock, live and with one session per client; **Sessions…** lists
 them under the name of the mock. A request the mock had no recorded response for is marked **no
-match**, so you see what the recording lacks. These sessions cannot be exported or made into another
-mock. The history retention applies to them, and removing the mock removes them.
+match**, so you see what the recording lacks; **no match, fallback** says that the fallback answered
+it. These sessions cannot be exported or made into another mock. The history retention applies to
+them, and removing the mock removes them.
 
 The mock keeps its own copy, so it stays when the history retention removes the session. It answers a
 request with the response recorded for the same method and parameters (the order of keys and
@@ -204,6 +206,15 @@ other capabilities or another name or version of itself than the recorded one ge
 **Mocks** page says which handshake a mock holds. Secrets are masked in recordings, so a request
 that carries one does not match. Requests the server sent on its own (sampling, progress, list
 changes) are not replayed.
+
+**Options** of a mock on the **Mocks** page change two things, from the next request on, also for a
+client that is connected already:
+
+- **Unmatched requests get** an error (the default), or the first response: a `tools/call`,
+  `resources/read` or `prompts/get` with other parameters gets the first recorded response of the same
+  tool, URI or prompt. Without one, and for every other method, it still gets the error.
+- **Answers take as long as recorded**, at most 60 seconds (off by default). Other requests are
+  answered meanwhile, and a client that goes away gets no more answer.
 
 ## Run flows in CI
 

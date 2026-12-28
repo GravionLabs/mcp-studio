@@ -97,7 +97,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `history_list`, `history_clear`                                                             | Request history                             |
 | Command | `messages_query`, `message_output_check`                                                    | Inspector                                   |
 | Command | `session_list`, `session_export_preview`, `session_export`, `session_export_rules`          | Export of a recorded session                |
-| Command | `mock_list`, `mock_create`, `mock_remove`                                                   | Mocks of recorded sessions                  |
+| Command | `mock_list`, `mock_create`, `mock_set_options`, `mock_remove`                               | Mocks of recorded sessions                  |
 | Command | `proxy_info`, `proxy_set_environment`                                                       | Proxy mode                                  |
 | Event   | `mcp://status`                                                                              | Connection state per server                 |
 | Event   | `mcp://message`                                                                             | Each recorded JSON-RPC message              |
@@ -203,6 +203,10 @@ comes from `mock.rs`, which knows no transport.
 Over stdio a client starts `mcp-studio-proxy --mock <name>` (see [Proxy mode](#proxy-mode)). The app
 reads its newline-delimited messages in `proxy.rs`, writes the answers of `mock.rs`, starts no
 process. The connection ends when the client closes its input.
+
+With the latency of a mock, `mock.rs` says how long an answer waits and the transports wait before
+they send it. Other requests are answered meanwhile, over stdio on the same connection too. An answer
+that still waits is dropped when its client goes away.
 
 Both record the traffic as sessions of the mock (`sessions.origin = 'mock'`), in a task that gets the
 messages through a channel, so a slow or failing write never delays or fails an answer. How requests

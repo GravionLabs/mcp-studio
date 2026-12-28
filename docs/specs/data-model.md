@@ -15,10 +15,10 @@ versioned migrations. Secrets are stored only as keyring references.
 | `requests`              | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                                                                                    |
 | `history`               | id, server_id, method, target, arguments (JSON, as entered), is_error, cancelled, duration_ms, result (JSON, secrets masked; large results replaced by a marker), error, ts                                                                                                 |
 | `sessions`              | id, server_id, mock_id, origin (`studio` \| `proxy` \| `imported` \| `mock`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON), imported_file, imported_server — `studio` and `proxy` have a server_id, `mock` a mock_id, `imported` neither |
-| `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts, mark (`no_match`, or `NULL`)                                                                                     |
+| `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts, mark (`no_match`, `no_match_fallback`, or `NULL`)                                                                |
 | `spans`                 | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                                     |
 | `flows`                 | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                                                 |
-| `mocks`                 | id, name, name_key (the name in lowercase, unique), created_at — see Mocks below                                                                                                                                                                                            |
+| `mocks`                 | id, name, name_key (the name in lowercase, unique), created_at, unmatched (`error` \| `first_response`), latency — see Mocks below                                                                                                                                          |
 | `mock_responses`        | mock_id, position, method, params (without `_meta`, keys sorted), result or error (JSON), duration_ms                                                                                                                                                                       |
 | `prices`                | model, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, currency                                                                                                                                                                                 |
 
@@ -40,12 +40,19 @@ A mock (`mock.rs`) is a copy of the answered requests of one session: each reque
 does not refer to the session, so retention and removing a session leave it alone. It is stored in
 one transaction and is not part of the workspace export. A request matches a row with the same method
 and `params`; the first by position is the answer. The payloads are those of `messages`, so secrets
-are masked in them. The duration is stored for a later latency option and not used yet.
+are masked in them.
+
+Two columns of `mocks` hold its options, which are read for every request. `unmatched` says what a
+request without a match gets: `error`, or `first_response`, the first row by position of the same
+tool, resource or prompt (`tools/call`, `resources/read`, `prompts/get`), and the error without one.
+With `latency` an answer waits for the `duration_ms` of its row, at most 60 seconds. The defaults
+(`error`, 0) are what a mock did before it had options.
 
 The sessions of the clients of a mock have the origin `mock` and refer to it, so they and their
 messages go with it; the spans stay until retention removes them, as for a server. `messages.mark` is
-set on a request of such a client that found no recorded response (`no_match`); it is text without a
-`CHECK`, so that another mark needs no rebuild of the table. Such a session is not exported.
+set on a request of such a client that found no recorded response (`no_match`, or `no_match_fallback`
+when the fallback answered it); it is text without a `CHECK`, so that another mark needs no rebuild
+of the table. Such a session is not exported.
 
 ## Export and import
 
@@ -140,6 +147,7 @@ the file. It runs the calls only with `--allow-tools`, without an environment, s
 | `0015_imported_sessions`        | Sessions without a server (origin `imported`)  |
 | `0016_mocks`                    | `mocks`, `mock_responses`                      |
 | `0017_mock_sessions`            | Sessions of mocks (`mock_id`), `messages.mark` |
+| `0018_mock_options`             | `mocks.unmatched`, `mocks.latency`             |
 
 ## Routing clients
 

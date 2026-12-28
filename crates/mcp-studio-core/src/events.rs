@@ -59,8 +59,7 @@ pub struct MessageRecord {
     pub token_source: Option<TokenSource>,
     /// The span this message belongs to: its tool call, or the session.
     pub span_id: Option<String>,
-    /// What the mock found for this request; empty when a recorded response matched, and for every
-    /// other message.
+    /// Set on a request to a mock that matches no recorded one; empty for every other message.
     pub mark: Option<MessageMark>,
 }
 

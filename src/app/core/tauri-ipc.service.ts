@@ -37,6 +37,7 @@ import type {
   LogEvent,
   MessageFilter,
   Mock,
+  MockOptions,
   MessageRecord,
   ProxyInfo,
   ResponseCheck,
@@ -490,6 +491,11 @@ export class TauriIpcService {
   /** Copies the answered requests of a session into a new mock. */
   mockCreate(sessionId: string, name: string): Promise<Mock> {
     return this.call("mock_create", { sessionId, name });
+  }
+
+  /** The options apply to the next request, also of a client that is connected already. */
+  mockSetOptions(id: string, options: MockOptions): Promise<void> {
+    return this.call("mock_set_options", { id, options });
   }
 
   mockRemove(id: string): Promise<void> {

@@ -668,10 +668,15 @@ export type MessageFilter = {
 	limit?: number | null,
 };
 
-/**  What a mock found for a request, when it did not answer with a recorded response. */
+/**  What a mock did with a request that matches no recorded one. */
 export type MessageMark = 
-/**  The mock holds no recorded response for the request. */
-"noMatch";
+/**  The mock holds no recorded response for the request and answered with an error. */
+"noMatch" | 
+/**
+ *  The mock holds no recorded response for the request; the fallback answered it with the first
+ *  one of the same tool, resource or prompt.
+ */
+"noMatchFallback";
 
 /**  A recorded JSON-RPC message as stored, sent to the UI live and returned by queries. */
 export type MessageRecord = {
@@ -696,10 +701,7 @@ export type MessageRecord = {
 	tokenSource: TokenSource | null,
 	/**  The span this message belongs to: its tool call, or the session. */
 	spanId: string | null,
-	/**
-	 *  What the mock found for this request; empty when a recorded response matched, and for every
-	 *  other message.
-	 */
+	/**  Set on a request to a mock that matches no recorded one; empty for every other message. */
 	mark: MessageMark | null,
 };
 
@@ -721,6 +723,7 @@ export type Mock = {
 	responses: number,
 	/**  The handshakes it can answer with a result. */
 	handshakes: MockHandshake[],
+	options: MockOptions,
 };
 
 /**  One recorded `initialize` or `server/discover`. */
@@ -730,6 +733,13 @@ export type MockHandshake = {
 	protocolVersion: string | null,
 	/**  Name and version of the client that sent `initialize`. */
 	client: string | null,
+};
+
+/**  How a mock answers. The default is what a mock did before it had options. */
+export type MockOptions = {
+	unmatched: Unmatched,
+	/**  Whether an answer takes as long as recorded, at most 60 seconds. */
+	latency: boolean,
 };
 
 /**  The outcome of checking a tool result against the `outputSchema` of the tool. */
@@ -1357,6 +1367,11 @@ export type ToolUi = {
 
 /**  How a server is reached. */
 export type TransportKind = "stdio" | "http";
+
+/**  What a request gets that matches no recorded one. */
+export type Unmatched = "error" | 
+/**  The first recorded response of the same tool, resource or prompt; the error without one. */
+"firstResponse";
 
 /**  A configuration file that could not be read, so none of its servers are listed. */
 export type UnreadableFile = {

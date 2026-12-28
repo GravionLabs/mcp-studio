@@ -1,10 +1,12 @@
 import { TestBed } from "@angular/core/testing";
+import { provideRouter } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
 import { button, settle, textOf } from "../../../testing/screen";
 import type { Mock, ProxyInfo } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
+import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
 import { MocksPage } from "./mocks-page";
 
 const shop: Mock = {
@@ -14,6 +16,7 @@ const shop: Mock = {
   createdAt: 1,
   responses: 3,
   handshakes: [{ method: "server/discover", protocolVersion: null, client: null }],
+  options: { unmatched: "error", latency: false },
 };
 
 const proxy: ProxyInfo = {
@@ -34,6 +37,7 @@ async function open(canned: CannedAnswers, confirm = true) {
   const ipc = fakeIpc({ proxyInfo: proxy, ...canned });
   TestBed.configureTestingModule({
     providers: [
+      provideRouter([]),
       ...ipc.providers,
       { provide: DialogService, useValue: { confirm: () => Promise.resolve(confirm) } },
     ],
@@ -61,6 +65,12 @@ describe("the Mocks page", () => {
     expect(row).toContain("Shop");
     expect(row).toContain(shop.url);
     expect(row).toContain("server/discover");
+  });
+
+  it("leads to the options of a mock", async () => {
+    const { page } = await open({ mockList: [shop] });
+
+    expect(button(page, "Options").getAttribute("href")).toBe("/mocks/m1");
   });
 
   it("shows the client configuration of a mock for stdio and for HTTP", async () => {
@@ -104,9 +114,13 @@ describe("the Mocks page", () => {
       },
     });
 
+    const tabs = TestBed.inject(WorkspaceTabsService);
+    tabs.open({ id: "mock:m1", title: "Mock Shop", route: "/mocks/m1" });
+
     await press("Remove");
 
     expect(called("mockRemove")[0]?.args).toEqual(["m1"]);
+    expect(tabs.tabs().map((tab) => tab.id)).toEqual(["mocks"]);
     expect(textOf(page)).toContain("There is no mock.");
   });
 

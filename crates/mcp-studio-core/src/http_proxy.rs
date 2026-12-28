@@ -12,8 +12,9 @@
 //!
 //! The same endpoint serves the mocks of [`crate::mock`] at `/mock/<name>`, with the same checks of
 //! `Host` and `Origin`. A mock takes `POST` only, answers with JSON and assigns no session id. Its
-//! traffic is recorded after the answer, by a task of its own, so that a slow or failing write never
-//! delays or fails the answer.
+//! traffic is recorded by a task of its own, so that a slow or failing write never delays or fails the
+//! answer. A client that goes away while its answer waits (the latency of a mock) gets none, and its
+//! request is recorded without one.
 //!
 //! What goes into one recording, of a server and of a mock: a client with a session (`initialize`,
 //! `Mcp-Session-Id`) has one per session. A stateless client (2026-07-28) has neither, so it has one
@@ -174,13 +175,43 @@ struct ProxySession {
 
 /// What the task that records the mocks is told, in the order it happened.
 enum MockTraffic {
-    Exchange {
+    Requests {
+        exchange: String,
         owner: SessionOwner,
         facts: RequestFacts,
         messages: Vec<RecordedMessage>,
     },
-    /// Everything before this is recorded when the sender is answered.
-    Flush(oneshot::Sender<()>),
+    /// Ends an exchange; without messages when nothing was answered.
+    Answers {
+        exchange: String,
+        messages: Vec<RecordedMessage>,
+    },
+    /// Everything before this is recorded when the sender is answered, and nothing after it.
+    End(oneshot::Sender<()>),
+}
+
+/// A recorded request to a mock whose answer is still to come. It ends when this is dropped, also
+/// when the client goes away before the answer.
+struct OpenExchange {
+    id: String,
+    traffic: mpsc::UnboundedSender<MockTraffic>,
+    answers: Vec<RecordedMessage>,
+}
+
+impl OpenExchange {
+    fn answered(mut self, answer: &serde_json::Value) {
+        self.answers = mock::record_answers(answer);
+    }
+}
+
+impl Drop for OpenExchange {
+    fn drop(&mut self) {
+        // Nothing is recorded any more once the app ends.
+        let _ = self.traffic.send(MockTraffic::Answers {
+            exchange: std::mem::take(&mut self.id),
+            messages: std::mem::take(&mut self.answers),
+        });
+    }
 }
 
 struct Inner {
@@ -301,12 +332,7 @@ impl HttpProxy {
     /// Ends all sessions (app shutdown).
     pub async fn shutdown(&self) {
         let (done, flushed) = oneshot::channel();
-        if self
-            .inner
-            .mock_traffic
-            .send(MockTraffic::Flush(done))
-            .is_ok()
-        {
+        if self.inner.mock_traffic.send(MockTraffic::End(done)).is_ok() {
             let _ = flushed.await;
         }
         let sessions: Vec<ProxySession> = self
@@ -472,13 +498,20 @@ async fn handle_mock(
     let (parts, body) = request.into_parts();
     let body = read_body(body).await?;
     let received = now_ms();
-    let record = |message: &serde_json::Value, marks: &[_], answer: Option<&serde_json::Value>| {
-        // The task ends only with the endpoint.
-        let _ = inner.mock_traffic.send(MockTraffic::Exchange {
+    let record = |message: &serde_json::Value, marks: &[_]| {
+        let id = new_id();
+        // Nothing is recorded any more once the app ends.
+        let _ = inner.mock_traffic.send(MockTraffic::Requests {
+            exchange: id.clone(),
             owner: owner.clone(),
             facts: RequestFacts::read(&parts.headers, mock::messages_of(message), peer),
-            messages: mock::exchange(received, message, marks, answer),
+            messages: mock::record_requests(received, message, marks),
         });
+        OpenExchange {
+            id,
+            traffic: inner.mock_traffic.clone(),
+            answers: Vec::new(),
+        }
     };
     let json = |status: StatusCode, value: &serde_json::Value| {
         Response::builder()
@@ -491,17 +524,24 @@ async fn handle_mock(
         let value =
             mock::error_response(&serde_json::Value::Null, mock::PARSE_ERROR, "invalid JSON");
         let text = String::from_utf8_lossy(&body).into_owned();
-        record(&serde_json::Value::String(text), &[], Some(&value));
+        record(&serde_json::Value::String(text), &[]).answered(&value);
         return Ok(json(StatusCode::BAD_REQUEST, &value));
     };
     let answer = match mock::answer(&inner.db, &owner.id, &message).await {
         Ok(answer) => answer,
         Err(error) => {
-            record(&message, &[], None);
+            record(&message, &[]);
             return Err(internal(error));
         }
     };
-    record(&message, &answer.marks, answer.message.as_ref());
+    let exchange = record(&message, &answer.marks);
+    if !answer.wait.is_zero() {
+        // Dropped with this request when the client goes away.
+        tokio::time::sleep(answer.wait).await;
+    }
+    if let Some(answer) = &answer.message {
+        exchange.answered(answer);
+    }
     Ok(match answer.message {
         None => Response::builder()
             .status(StatusCode::ACCEPTED)
@@ -511,44 +551,57 @@ async fn handle_mock(
     })
 }
 
-/// Records the exchanges with mocks until the endpoint is gone.
+/// Records the exchanges with mocks until the endpoint is gone or the app ends.
 async fn record_mocks(inner: Weak<Inner>, mut traffic: mpsc::UnboundedReceiver<MockTraffic>) {
+    // The recorders of the requests whose answers are still to come.
+    let mut open: HashMap<String, Arc<dyn Recorder>> = HashMap::new();
     while let Some(next) = traffic.recv().await {
         match next {
-            MockTraffic::Flush(done) => {
+            MockTraffic::End(done) => {
+                // A recording ends only without these, and must not wait for an answer.
+                drop(open);
                 let _ = done.send(());
+                return;
             }
-            MockTraffic::Exchange {
+            MockTraffic::Requests {
+                exchange,
                 owner,
                 facts,
                 messages,
             } => {
                 let Some(inner) = inner.upgrade() else { break };
-                if let Err((_, error)) = record_exchange(&inner, &owner, &facts, messages).await {
-                    eprintln!(
+                match record_requests(&inner, &owner, &facts, messages).await {
+                    Ok(recorder) => {
+                        open.insert(exchange, recorder);
+                    }
+                    Err((_, error)) => eprintln!(
                         "mcp-studio: failed to record the mock \"{}\": {error}",
                         owner.name
-                    );
+                    ),
+                }
+            }
+            MockTraffic::Answers { exchange, messages } => {
+                if let Some(recorder) = open.remove(&exchange) {
+                    for message in messages {
+                        recorder.record(message);
+                    }
                 }
             }
         }
     }
 }
 
-async fn record_exchange(
+/// Records what a client asked a mock and returns the recorder for the answers.
+async fn record_requests(
     inner: &Inner,
     owner: &SessionOwner,
     facts: &RequestFacts,
     messages: Vec<RecordedMessage>,
-) -> Result<(), (StatusCode, String)> {
+) -> Result<Arc<dyn Recorder>, (StatusCode, String)> {
     // The mock knows no secret: those of the recorded server are masked in its responses.
     let redactor = Redactor::default();
     let (session_id, recorder) = session_recorder(inner, owner, &redactor, facts).await?;
-    let requests = messages
-        .iter()
-        .filter(|m| m.direction == Direction::Out)
-        .map(|m| &m.payload);
-    let ids = describing_ids(requests);
+    let ids = describing_ids(messages.iter().map(|m| &m.payload));
     let recorder = describing(inner, recorder, ids, &session_id, &redactor);
     for message in messages {
         recorder.record(message);
@@ -558,7 +611,7 @@ async fn record_exchange(
         let key = (owner.id.clone(), ClientKey::Handshake(facts.peer));
         rekey(inner, &session_id, key).await;
     }
-    Ok(())
+    Ok(recorder)
 }
 
 async fn read_body(body: Body) -> Result<Bytes, (StatusCode, String)> {

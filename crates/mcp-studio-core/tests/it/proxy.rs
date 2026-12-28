@@ -7,7 +7,8 @@ use mcp_studio_core::{
     db::Db,
     environments::Environments,
     events::CollectingSink,
-    mock,
+    message_store::{query_messages, MessageFilter},
+    mock::{self, MockOptions, Unmatched},
     proxy::{discovery_path, Discovery, ProxyService},
     recording::{Direction, MessageMark},
     registry::{Registry, ServerInput, TransportKind},
@@ -323,6 +324,75 @@ async fn a_mock_answers_over_stdio_without_a_session_to_record_into() {
         .await
         .unwrap();
     assert_eq!(output.lines().count(), 3, "{output}");
+}
+
+#[tokio::test]
+async fn a_changed_option_applies_to_the_next_request_of_a_connected_client() {
+    let h = harness().await;
+    sqlx::raw_sql(
+        r#"INSERT INTO mocks (id, name, name_key, created_at) VALUES ('m', 'm', 'm', 1);
+        INSERT INTO mock_responses (mock_id, position, method, params, result, duration_ms)
+        VALUES ('m', 0, 'tools/call', '{"name":"add"}', '{"sum":3}', 0);"#,
+    )
+    .execute(h.db.pool())
+    .await
+    .unwrap();
+    let info = read_discovery(&h.discovery);
+    let stream = TcpStream::connect(("127.0.0.1", info.port)).await.unwrap();
+    let (read, mut write) = stream.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let hello = serde_json::json!({"token": info.token, "mock": "m"});
+    write
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .unwrap();
+    lines.next_line().await.unwrap().unwrap();
+    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "add", "arguments": {"a": 1}}});
+    let mut ask = async || {
+        write
+            .write_all(format!("{call}\n").as_bytes())
+            .await
+            .unwrap();
+        let line = lines.next_line().await.unwrap().unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let set = |unmatched| {
+        let options = MockOptions {
+            unmatched,
+            latency: false,
+        };
+        mock::set_options(&h.db, "m", options)
+    };
+
+    assert_eq!(ask().await["error"]["code"], -32602);
+    set(Unmatched::FirstResponse).await.unwrap();
+    assert_eq!(ask().await["result"]["sum"], 3);
+    set(Unmatched::Error).await.unwrap();
+    assert_eq!(ask().await["error"]["code"], -32602);
+
+    wait_for_row(
+        h.db.pool(),
+        "the exchanges to be stored",
+        "SELECT COUNT(*) = 6 FROM messages",
+    )
+    .await;
+    let stored = query_messages(&h.db, &MessageFilter::default())
+        .await
+        .unwrap();
+    let marks: Vec<_> = stored
+        .iter()
+        .filter(|m| m.direction == Direction::Out)
+        .map(|m| m.mark)
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            Some(MessageMark::NoMatch),
+            Some(MessageMark::NoMatchFallback),
+            Some(MessageMark::NoMatch)
+        ]
+    );
 }
 
 #[tokio::test]
