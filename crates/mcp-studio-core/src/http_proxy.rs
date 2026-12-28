@@ -15,9 +15,10 @@
 //! traffic is recorded after the answer, by a task of its own, so that a slow or failing write never
 //! delays or fails the answer.
 //!
-//! What goes into one recording, of a server and of a mock: a client with a session (`initialize`, `Mcp-Session-Id`) has one per
-//! session. A stateless client (2026-07-28) has neither, so it has one per client info and peer
-//! address. A recording ends on `DELETE` or after 15 minutes without a request.
+//! What goes into one recording, of a server and of a mock: a client with a session (`initialize`,
+//! `Mcp-Session-Id`) has one per session. A stateless client (2026-07-28) has neither, so it has one
+//! per client info and peer address. A recording ends on `DELETE` or after 15 minutes without a
+//! request.
 
 use std::{
     collections::{hash_map::Entry, HashMap},
