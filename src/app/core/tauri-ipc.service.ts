@@ -468,6 +468,16 @@ export class TauriIpcService {
     return this.call("mcp_registry_list", { search, cursor });
   }
 
+  /** The address of the registry that is asked. */
+  mcpRegistryAddress(): Promise<string> {
+    return this.call("mcp_registry_address");
+  }
+
+  /** Stores that address, or the official one for an empty text. Sends no request. */
+  mcpRegistrySetAddress(address: string): Promise<string> {
+    return this.call("mcp_registry_set_address", { address });
+  }
+
   /** Opens a repository link in the browser; the core refuses all but `https`. */
   mcpRegistryOpenLink(url: string): Promise<void> {
     return this.call("mcp_registry_open_link", { url });

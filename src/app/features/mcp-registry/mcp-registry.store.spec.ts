@@ -178,6 +178,47 @@ describe("McpRegistryStore", () => {
     expect(names()).toEqual(["a", "b"]);
   });
 
+  it("drops the results and the cursor when the registry changes, and repeats the search", async () => {
+    const { store, calls, names } = create();
+    store.useRegistry("https://old.example");
+    store.setQuery("git");
+    await pause();
+    await calls[0].answer(page(["a"], "c1"));
+
+    store.useRegistry("https://old.example");
+    expect(calls).toHaveLength(1);
+    store.useRegistry("https://new.example");
+
+    expect(store.registry()).toBe("https://new.example");
+    expect(names()).toEqual([]);
+    expect(store.nextCursor()).toBeNull();
+    expect([calls[1].search, calls[1].cursor]).toEqual(["git", null]);
+  });
+
+  it("drops an answer of the old registry that arrives after the change", async () => {
+    const { store, calls, names } = create();
+    store.useRegistry("https://old.example");
+    void store.open();
+    store.useRegistry("https://new.example");
+
+    await calls[1].answer(page(["new"]));
+    await calls[0].answer(page(["old"], "c"));
+
+    expect(names()).toEqual(["new"]);
+    expect(store.nextCursor()).toBeNull();
+  });
+
+  it("keeps the first list when the registry is named after the request", async () => {
+    const { store, calls, names } = create();
+    void store.open();
+    await calls[0].answer(page(["a"]));
+
+    store.useRegistry("https://old.example");
+
+    expect(calls).toHaveLength(1);
+    expect(names()).toEqual(["a"]);
+  });
+
   it("sends no pending search after the page was left", async () => {
     const { store, calls, destroy } = create();
     store.setQuery("weather");

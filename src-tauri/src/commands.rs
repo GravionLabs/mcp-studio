@@ -75,11 +75,30 @@ pub fn app_info() -> AppInfo {
 /// One page of the MCP Registry. Only the **Browse registry** page calls it.
 #[tauri::command]
 pub async fn mcp_registry_list(
+    state: State<'_, AppState>,
     search: Option<String>,
     cursor: Option<String>,
 ) -> CommandResult<McpRegistryPage> {
-    McpRegistryClient::default()
+    let address = mcp_registry::load_address(&state.settings).await?;
+    McpRegistryClient::new(&address)
         .list(search.as_deref(), cursor.as_deref())
+        .await
+        .map_err(|e| CommandError(e.to_string()))
+}
+
+/// The address of the registry that is asked.
+#[tauri::command]
+pub async fn mcp_registry_address(state: State<'_, AppState>) -> CommandResult<String> {
+    Ok(mcp_registry::load_address(&state.settings).await?)
+}
+
+/// Stores the address of the registry; an empty one brings the official one back. Sends no request.
+#[tauri::command]
+pub async fn mcp_registry_set_address(
+    state: State<'_, AppState>,
+    address: String,
+) -> CommandResult<String> {
+    mcp_registry::save_address(&state.settings, &address)
         .await
         .map_err(|e| CommandError(e.to_string()))
 }

@@ -16,6 +16,7 @@ import { TraceExportSettings } from "../traces/trace-export-settings";
 import { KeyValueEditor } from "../../ui/key-value-editor/key-value-editor";
 import { BackupPreview } from "./backup-preview";
 import { BackupSettings } from "./backup-settings";
+import { McpRegistrySettings } from "./mcp-registry-settings";
 import { RetentionSettings } from "./retention-settings";
 import {
   loadCollapsedGroups,
@@ -45,6 +46,7 @@ export class SettingsPage implements OnInit, AfterViewInit {
   private readonly retention = inject(RetentionSettings);
   private readonly backup = inject(BackupSettings);
   protected readonly traceExport = inject(TraceExportSettings);
+  private readonly mcpRegistry = inject(McpRegistrySettings);
   private readonly backupPreview = viewChild.required<TemplateRef<unknown>>("backupPreview");
   private readonly traceExportHeaders =
     viewChild.required<TemplateRef<unknown>>("traceExportHeaders");
@@ -60,6 +62,7 @@ export class SettingsPage implements OnInit, AfterViewInit {
   ngOnInit(): void {
     this.retention.load();
     void this.traceExport.load();
+    void this.mcpRegistry.load();
   }
 
   ngAfterViewInit(): void {
@@ -70,6 +73,7 @@ export class SettingsPage implements OnInit, AfterViewInit {
         backupPreview: this.backupPreview(),
         traceExport: this.traceExport,
         traceExportHeaders: this.traceExportHeaders(),
+        mcpRegistry: this.mcpRegistry,
         hasEmptyNumberField: () =>
           [...this.host.nativeElement.querySelectorAll<HTMLInputElement>("hx-input-number input")]
             .map((input) => input.value.trim())

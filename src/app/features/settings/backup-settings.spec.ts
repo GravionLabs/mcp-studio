@@ -9,6 +9,7 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { TraceExportSettings } from "../traces/trace-export-settings";
 import { BackupSettings } from "./backup-settings";
+import type { McpRegistrySettings } from "./mcp-registry-settings";
 import type { RetentionSettings } from "./retention-settings";
 import {
   SETTINGS_GROUP_DATA,
@@ -57,6 +58,11 @@ function open() {
     backupPreview: template,
     traceExport: injector.get(TraceExportSettings),
     traceExportHeaders: template,
+    mcpRegistry: {
+      address: () => null,
+      busy: () => false,
+      dirty: () => false,
+    } as unknown as McpRegistrySettings,
     hasEmptyNumberField: () => false,
   });
   return { backup, registry, ipc, files, toasts };

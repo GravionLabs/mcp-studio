@@ -450,6 +450,7 @@ export function createDemoBackend(): DemoBackend {
     test_suite_list: (a) => SUITES.filter((s) => s.serverId === a["serverId"]),
 
     // Settings, providers, prices, clients and import
+    mcp_registry_address: () => "https://registry.modelcontextprotocol.io",
     retention_get: () => ({ maxAgeDays: 30, maxMessages: 100_000 }),
     storage_info: () => ({
       databaseBytes: 4_194_304,

@@ -47,7 +47,8 @@ Out of scope:
 
 MCP Studio is local first: it sends no telemetry and only contacts the servers and providers you
 configure, plus what you ask for: the update check, the OpenTelemetry export, exact token counts and
-the MCP Registry (`registry.modelcontextprotocol.io`). The registry is contacted when you open
-**Browse registry** and while you use that page; it receives your search text. Secrets belong in the OS keyring; the database and logs should only ever contain
-`keyring:` references or masked values. If you find a place where this does not hold, that is a
+the MCP Registry (`registry.modelcontextprotocol.io`, or the address set under **Settings > MCP
+Registry**). The registry is contacted when you open **Browse registry** and while you use that
+page; it receives your search text. Secrets belong in the OS keyring; the database and logs should
+only ever contain `keyring:` references or masked values. If you find a place where this does not hold, that is a
 vulnerability, so please report it.
