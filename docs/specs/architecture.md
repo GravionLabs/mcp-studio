@@ -197,12 +197,17 @@ Angular 22 with standalone components, signals, and zoneless change detection; s
 
 The local HTTP endpoint also serves `http://127.0.0.1:<port>/mock/<name>` (`http_proxy.rs`), with
 the same checks of `Host` and `Origin` as `/mcp/<server>`. It takes `POST`, answers with
-`application/json` (a notification with 202), assigns no session id and records nothing. The answer
-to a message comes from `mock.rs`, which knows no transport.
+`application/json` (a notification with 202), assigns no session id. The answer to a message
+comes from `mock.rs`, which knows no transport.
 
 Over stdio a client starts `mcp-studio-proxy --mock <name>` (see [Proxy mode](#proxy-mode)). The app
 reads its newline-delimited messages in `proxy.rs`, writes the answers of `mock.rs`, starts no
-process and records nothing. The connection ends when the client closes its input.
+process. The connection ends when the client closes its input.
+
+Both record the traffic as sessions of the mock (`sessions.origin = 'mock'`), in a task that gets the
+messages through a channel, so a slow or failing write never delays or fails an answer. How requests
+are grouped into sessions is in
+[Recording](recording-and-observability.md#mocks).
 
 ## Proxy mode
 

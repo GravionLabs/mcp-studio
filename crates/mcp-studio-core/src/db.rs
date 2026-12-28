@@ -163,6 +163,126 @@ mod tests {
         pool
     }
 
+    /// A database as the version before the sessions of mocks left it: also with an imported session
+    /// and a mock.
+    async fn filled_before_mock_sessions() -> SqlitePool {
+        let pool = filled_before_imports().await;
+        sqlx::migrate!("./migrations")
+            .run_to(16, &pool)
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO sessions (id, origin, started_at, ended_at, imported_file, imported_server) \
+               VALUES ('s3', 'imported', 50, 60, 'given.json', 'Theirs');
+             INSERT INTO messages (session_id, direction, payload, bytes, ts) \
+               VALUES ('s3', 'out', '{}', 2, 51), ('s3', 'in', '{}', 2, 52);
+             DELETE FROM messages WHERE ts = 52;
+             INSERT INTO mocks (id, name, name_key, created_at) VALUES ('m', 'M', 'm', 1);
+             INSERT INTO mock_responses (mock_id, position, method, params, result, duration_ms) \
+               VALUES ('m', 0, 'tools/list', '{}', '{}', 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool
+    }
+
+    /// [`contents`], with what the migrations 15 and 16 added.
+    async fn contents_with_mocks(pool: &SqlitePool) -> Vec<Vec<String>> {
+        let mut all = contents(pool).await;
+        for (table, columns) in [
+            ("sessions", "id, imported_file, imported_server"),
+            ("mocks", "id, name, name_key, created_at"),
+            (
+                "mock_responses",
+                "mock_id, position, method, params, result",
+            ),
+        ] {
+            all.push(dump(pool, table, columns).await);
+        }
+        all
+    }
+
+    #[tokio::test]
+    async fn the_migration_for_mock_sessions_keeps_every_row() {
+        let pool = filled_before_mock_sessions().await;
+        let before = contents_with_mocks(&pool).await;
+        assert_eq!(
+            before.iter().map(Vec::len).collect::<Vec<_>>(),
+            [2, 3, 4, 2, 3, 1, 1]
+        );
+
+        let db = Db::migrate(pool).await.unwrap();
+
+        assert_eq!(contents_with_mocks(db.pool()).await, before);
+        let broken: Vec<String> =
+            sqlx::query_scalar("SELECT \"table\" FROM pragma_foreign_key_check")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert!(broken.is_empty(), "{broken:?}");
+        // The id of the deleted message is not given out again.
+        let (id, mark): (i64, Option<String>) = sqlx::query_as(
+            "INSERT INTO messages (session_id, direction, payload, bytes, ts) \
+             VALUES ('s3', 'in', '{}', 2, 53) RETURNING id, mark",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!((id, mark), (7, None));
+
+        // A session belongs to a server, to a mock, or to a file.
+        for (origin, server, mock, allowed) in [
+            ("mock", None, Some("m"), true),
+            ("mock", None, None, false),
+            ("mock", Some("b"), Some("m"), false),
+            ("mock", None, Some("missing"), false),
+            ("studio", Some("b"), None, true),
+            ("proxy", Some("b"), Some("m"), false),
+            ("proxy", None, None, false),
+            ("imported", None, None, true),
+            ("imported", None, Some("m"), false),
+        ] {
+            let inserted = sqlx::query(
+                "INSERT INTO sessions (id, server_id, mock_id, origin, started_at) \
+                 VALUES (?, ?, ?, ?, 0)",
+            )
+            .bind(new_id())
+            .bind(server)
+            .bind(mock)
+            .bind(origin)
+            .execute(db.pool())
+            .await;
+            assert_eq!(inserted.is_ok(), allowed, "{origin} {server:?} {mock:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_interrupted_migration_for_mock_sessions_changes_nothing() {
+        let pool = filled_before_mock_sessions().await;
+        let before = contents_with_mocks(&pool).await;
+
+        interrupt(&pool, 17).await;
+
+        assert_eq!(contents_with_mocks(&pool).await, before);
+        // A later start applies it.
+        let db = Db::migrate(pool).await.unwrap();
+        assert_eq!(contents_with_mocks(db.pool()).await, before);
+    }
+
+    /// Runs all of a migration in a transaction that is never committed.
+    async fn interrupt(pool: &SqlitePool, version: i64) {
+        let migrator = sqlx::migrate!("./migrations");
+        let migration = migrator.iter().find(|m| m.version == version).unwrap();
+        assert!(!migration.no_tx, "the migration must run in a transaction");
+        let mut tx = pool.begin().await.unwrap();
+        sqlx::raw_sql(migration.sql.clone())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        drop(tx);
+    }
+
     #[tokio::test]
     async fn the_migration_for_imported_sessions_keeps_every_row() {
         let pool = filled_before_imports().await;
@@ -194,6 +314,7 @@ mod tests {
                 "messages_errors",
                 "messages_method",
                 "messages_session",
+                "sessions_mock",
                 "sessions_server"
             ]
         );
@@ -239,17 +360,8 @@ mod tests {
     async fn an_interrupted_migration_for_imported_sessions_changes_nothing() {
         let pool = filled_before_imports().await;
         let before = contents(&pool).await;
-        let migrator = sqlx::migrate!("./migrations");
-        let migration = migrator.iter().find(|m| m.version == 15).unwrap();
-        assert!(!migration.no_tx, "the migration must run in a transaction");
 
-        // All of it runs, but the transaction is never committed.
-        let mut tx = pool.begin().await.unwrap();
-        sqlx::raw_sql(migration.sql.clone())
-            .execute(&mut *tx)
-            .await
-            .unwrap();
-        drop(tx);
+        interrupt(&pool, 15).await;
 
         assert_eq!(contents(&pool).await, before);
         // A later start applies it.

@@ -14,12 +14,12 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { describeError } from "../../core/ipc-error";
 import { MocksStore } from "../mocks/mocks.store";
-import { importedMark, sessionLabel } from "./inspector.model";
+import { sessionActions, sessionLabel, sessionSource } from "./inspector.model";
 import { InspectorStore } from "./inspector.store";
 
 /**
- * All sessions, recorded and imported: opens one in the inspector, makes a mock of one, removes an
- * imported one.
+ * All sessions, recorded, imported and of mocks: opens one in the inspector, makes a mock of one,
+ * removes an imported one.
  */
 @Component({
   selector: "app-session-list",
@@ -42,7 +42,8 @@ export class SessionList implements OnInit {
   protected readonly sessions = signal<SessionSummary[] | null>(null);
   protected readonly problem = signal("");
   protected readonly label = sessionLabel;
-  protected readonly mark = importedMark;
+  protected readonly source = sessionSource;
+  protected readonly actions = sessionActions;
 
   constructor() {
     afterNextRender(() => this.dialog().nativeElement.focus());

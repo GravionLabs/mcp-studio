@@ -9,8 +9,10 @@ use mcp_studio_core::{
     events::CollectingSink,
     mock,
     proxy::{discovery_path, Discovery, ProxyService},
+    recording::{Direction, MessageMark},
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
+    session_file,
 };
 use rmcp::{
     model::{CallToolRequestParams, ClientConfig},
@@ -25,6 +27,7 @@ use tokio::{
 struct Harness {
     db: Db,
     proxy: ProxyService,
+    sink: Arc<CollectingSink>,
     discovery: PathBuf,
     server_name: String,
     _dir: tempfile::TempDir,
@@ -57,12 +60,13 @@ async fn harness() -> Harness {
         .await
         .unwrap();
     let discovery = discovery_path(dir.path());
+    let sink = Arc::new(CollectingSink::default());
     let proxy = ProxyService::start(
         db.clone(),
         registry,
         Environments::new(db.clone()),
         Arc::new(MemoryStore::default()) as Arc<dyn SecretStore>,
-        Arc::new(CollectingSink::default()),
+        sink.clone(),
         &discovery,
     )
     .await
@@ -70,6 +74,7 @@ async fn harness() -> Harness {
     Harness {
         db,
         proxy,
+        sink,
         discovery,
         server_name,
         _dir: dir,
@@ -246,22 +251,78 @@ async fn the_proxy_program_connects_a_client_to_a_mock_without_a_server() {
     let registry = Registry::new(h.db.clone());
     let server = registry.list().await.unwrap().remove(0);
     registry.delete(&server.id).await.unwrap();
-    let sessions = || async {
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions")
-            .fetch_one(h.db.pool())
-            .await
-            .unwrap()
-    };
-    let sessions_before = sessions().await;
+    h.sink.messages.lock().unwrap().clear();
 
     let client = client_of(["--mock", "my \"shop\""]).await;
     let tools = client.list_tools(None).await.unwrap();
     let sum = client.call_tool(add()).await.unwrap();
+    client.list_prompts(None).await.unwrap_err();
     client.cancel().await.ok();
 
     assert_eq!(tools, recorded_tools);
     assert_eq!(sum, recorded_sum);
-    assert_eq!(sessions().await, sessions_before, "a mock records nothing");
+    wait_for_row(
+        h.db.pool(),
+        "the session of the mock to be closed",
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE origin = 'mock' AND ended_at IS NOT NULL)",
+    )
+    .await;
+    let sessions = session_file::sessions(&h.db, None).await.unwrap();
+    assert_eq!(
+        sessions
+            .iter()
+            .map(|s| s.server_name.as_str())
+            .collect::<Vec<_>>(),
+        ["My \"Shop\""],
+        "one session, named after the mock"
+    );
+    let live = h.sink.messages.lock().unwrap();
+    assert!(live.iter().all(|m| m.session_id == sessions[0].id));
+    let requests: Vec<_> = live
+        .iter()
+        .filter(|m| m.direction == Direction::Out && m.jsonrpc_id.is_some())
+        .map(|m| (m.method.as_deref().unwrap(), m.mark))
+        .collect();
+    assert_eq!(
+        requests,
+        [
+            ("initialize", None),
+            ("tools/list", None),
+            ("tools/call", None),
+            ("prompts/list", Some(MessageMark::NoMatch)),
+        ]
+    );
+    let answers = live.iter().filter(|m| m.direction == Direction::In).count();
+    assert_eq!(answers, 4);
+}
+
+#[tokio::test]
+async fn a_mock_answers_over_stdio_without_a_session_to_record_into() {
+    let h = harness().await;
+    sqlx::raw_sql(
+        "INSERT INTO mocks (id, name, name_key, created_at) VALUES ('m', 'm', 'm', 1);
+         CREATE TRIGGER full BEFORE INSERT ON sessions BEGIN SELECT RAISE(ABORT, 'full'); END;",
+    )
+    .execute(h.db.pool())
+    .await
+    .unwrap();
+    let info = read_discovery(&h.discovery);
+    let stream = TcpStream::connect(("127.0.0.1", info.port)).await.unwrap();
+    let (read, mut write) = stream.into_split();
+    let hello = serde_json::json!({"token": info.token, "mock": "m"});
+    let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+    write
+        .write_all(format!("{hello}\n{ping}\n{ping}\n").as_bytes())
+        .await
+        .unwrap();
+    write.shutdown().await.unwrap();
+
+    let mut output = String::new();
+    BufReader::new(read)
+        .read_to_string(&mut output)
+        .await
+        .unwrap();
+    assert_eq!(output.lines().count(), 3, "{output}");
 }
 
 #[tokio::test]

@@ -60,7 +60,7 @@ use crate::{
     explorer::{self, ServerDetails, ToolInfo},
     history::{History, NewEntry},
     lifecycle::{self, Cancellable, SilentProbe},
-    message_store::MessageWriter,
+    message_store::{MessageWriter, SessionOwner},
     model::JsonValue,
     oauth::{self, KeyringCredentialStore, UrlOpener},
     output_check::{self, OutputCheck},
@@ -869,7 +869,7 @@ impl SessionManager {
         let writer = MessageWriter::spawn(
             self.db.clone(),
             session_id.clone(),
-            server_id.to_owned(),
+            SessionOwner::server(server_id, &server.input.name),
             prepared.redactor.clone(),
             self.sink.clone(),
         );

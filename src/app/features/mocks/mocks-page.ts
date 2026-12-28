@@ -55,10 +55,13 @@ export class MocksPage implements OnInit {
   }
 
   protected async remove(mock: Mock): Promise<void> {
-    const confirmed = await this.dialogs.confirm(`Remove the mock ${mock.name}?`, {
-      confirmLabel: "Remove",
-      danger: true,
-    });
+    const confirmed = await this.dialogs.confirm(
+      `Remove the mock ${mock.name}? The recorded sessions of its clients are removed too.`,
+      {
+        confirmLabel: "Remove",
+        danger: true,
+      },
+    );
     if (!confirmed) return;
     try {
       await this.store.remove(mock.id);

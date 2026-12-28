@@ -51,6 +51,16 @@ sequenceDiagram
   (`.mcp.json`) and Claude Desktop.
 - Proxy sessions are stored with `sessions.origin = 'proxy'`.
 
+## Mocks
+
+- The clients of a mock are recorded like those of a proxy: over HTTP by the same grouping (a mock
+  assigns no session id, so a client with a handshake has one recording per peer address), over stdio
+  one recording per connection. They are stored with `sessions.origin = 'mock'` and named after the
+  mock, also on the Traces page.
+- A request without a matching recorded response is stored with the mark `no_match`, which the
+  inspector shows as **no match**. The answer on the wire is not changed by it.
+- Input that is not JSON is recorded as text, with the error it was answered with.
+
 ## Token metering
 
 Tokens are measured at three points because each answers a different question.

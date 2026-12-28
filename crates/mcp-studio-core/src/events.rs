@@ -5,7 +5,7 @@ use specta::Type;
 
 use crate::{
     client_requests::{ClientRequest, ClientRequestDone},
-    recording::Direction,
+    recording::{Direction, MessageMark},
     tokens::TokenSource,
 };
 
@@ -36,6 +36,7 @@ pub struct MessageRecord {
     #[specta(type = u32)]
     pub id: i64,
     pub session_id: String,
+    /// Empty when the session belongs to no server: an imported one, or one of a mock.
     pub server_id: String,
     pub direction: Direction,
     pub jsonrpc_id: Option<String>,
@@ -58,6 +59,9 @@ pub struct MessageRecord {
     pub token_source: Option<TokenSource>,
     /// The span this message belongs to: its tool call, or the session.
     pub span_id: Option<String>,
+    /// What the mock found for this request; empty when a recorded response matched, and for every
+    /// other message.
+    pub mark: Option<MessageMark>,
 }
 
 /// Where a log line came from.

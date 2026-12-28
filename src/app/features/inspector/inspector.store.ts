@@ -7,7 +7,7 @@ import type {
 } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import type { MessageFilterState } from "./inspector.model";
-import { NO_FILTER, matchesFilter, mayBeToolResult } from "./inspector.model";
+import { NO_FILTER, isServerless, matchesFilter, mayBeToolResult } from "./inspector.model";
 
 /** Newest messages kept in memory; older ones stay in the database. */
 export const MAX_MESSAGES = 5000;
@@ -32,11 +32,14 @@ export class InspectorStore {
   private readonly _messages = signal<MessageRecord[]>([]);
   private readonly _filter = signal<MessageFilterState>(NO_FILTER);
   private readonly _selected = signal<number[]>([]);
-  private readonly _imported = signal<ReadonlyMap<string, SessionSummary>>(new Map());
+  private readonly _serverless = signal<ReadonlyMap<string, SessionSummary>>(new Map());
   private readonly _outputChecks = signal<ReadonlyMap<number, ResponseCheck>>(new Map());
   private live: Promise<() => void> | null = null;
   /** Ids whose check was asked for; a recorded message always gets the same answer. */
   private readonly checked = new Set<number>();
+
+  /** Sessions that were looked up because a message without a server named them. */
+  private readonly lookedUp = new Set<string>();
 
   /** `sessionId:jsonrpcId` -> request method, for responses that do not carry one. */
   private readonly methods = new Map<string, string>();
@@ -45,8 +48,8 @@ export class InspectorStore {
   readonly filter = this._filter.asReadonly();
   /** The `outputSchema` checks of the messages that were shown, by message id. */
   readonly outputChecks = this._outputChecks.asReadonly();
-  /** The imported sessions by id, to mark their messages. */
-  readonly imported = this._imported.asReadonly();
+  /** The sessions without a server (imported, or of a mock) by id, to name them at their messages. */
+  readonly serverless = this._serverless.asReadonly();
   /** Ids selected in the list, at most two (the last two clicked). */
   readonly selectedIds = this._selected.asReadonly();
   readonly selected = computed(() => {
@@ -89,16 +92,19 @@ export class InspectorStore {
   }
 
   async setFilter(partial: Partial<MessageFilterState>): Promise<void> {
-    // A session and a chosen server can exclude each other: an imported one has no server.
+    // A session and a chosen server can exclude each other: an imported one and one of a mock
+    // have no server.
     const leave = partial.serverId ? { sessionId: "" } : {};
     this._filter.update((f) => ({ ...f, ...leave, ...partial }));
     await this.load();
   }
 
-  async loadImported(): Promise<void> {
+  async loadServerless(): Promise<void> {
     const sessions = await this.ipc.sessionList(null);
-    this._imported.set(
-      new Map(sessions.filter((s) => s.origin === "imported").map((s) => [s.id, s])),
+    // Added to the known ones: a session may have been imported while the list was read.
+    this._serverless.update(
+      (known) =>
+        new Map([...known, ...sessions.filter(isServerless).map((s) => [s.id, s] as const)]),
     );
   }
 
@@ -110,7 +116,7 @@ export class InspectorStore {
   /** Imports the file and shows its session. */
   async importSession(path: string): Promise<SessionSummary> {
     const session = await this.ipc.sessionImport(path);
-    this._imported.update((all) => new Map(all).set(session.id, session));
+    this._serverless.update((all) => new Map(all).set(session.id, session));
     await this.openSession(session.id);
     return session;
   }
@@ -118,7 +124,7 @@ export class InspectorStore {
   /** Removes an imported session; a view of it goes back to all messages. */
   async removeSession(sessionId: string): Promise<void> {
     await this.ipc.sessionRemove(sessionId);
-    this._imported.update((all) => new Map([...all].filter(([id]) => id !== sessionId)));
+    this._serverless.update((all) => new Map([...all].filter(([id]) => id !== sessionId)));
     if (this._filter().sessionId === sessionId) await this.setFilter({ sessionId: "" });
     else await this.load();
   }
@@ -148,6 +154,7 @@ export class InspectorStore {
 
   receive(message: MessageRecord): void {
     this.remember(message);
+    this.lookUpSession(message);
     const lookup = (id: string | null, session: string) => this.methods.get(this.key(session, id));
     if (!matchesFilter(message, this._filter(), lookup)) return;
     const withDuration = this.withDuration(message);
@@ -163,6 +170,15 @@ export class InspectorStore {
     this._messages.update((list) =>
       list.map((m) => (m.id === id ? { ...m, tokens, tokenSource: "exact" as const } : m)),
     );
+  }
+
+  /** Reads the sessions again when a client of a mock starts a new one. */
+  private lookUpSession(message: MessageRecord): void {
+    const id = message.sessionId;
+    if (message.serverId || this._serverless().has(id) || this.lookedUp.has(id)) return;
+    this.lookedUp.add(id);
+    // After a failure the next message of the session asks again.
+    this.loadServerless().catch(() => this.lookedUp.delete(id));
   }
 
   private withDuration(message: MessageRecord): MessageRecord {

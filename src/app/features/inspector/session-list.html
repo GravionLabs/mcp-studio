@@ -14,13 +14,15 @@
       <div class="sessions">
         @for (session of list; track session.id) {
           <div class="session">
-            <span>
-              {{ label(session) }} ·
-              {{ session.origin === "imported" ? mark(session) : session.serverName }}
-            </span>
+            <span>{{ label(session) }} · {{ source(session) }}</span>
+            @let offered = actions(session);
             <button type="button" class="ghost" (click)="opened.emit(session.id)">Open</button>
-            <button type="button" class="ghost" (click)="createMock(session)">Create mock…</button>
-            @if (session.origin === "imported") {
+            @if (offered.includes("createMock")) {
+              <button type="button" class="ghost" (click)="createMock(session)">
+                Create mock…
+              </button>
+            }
+            @if (offered.includes("remove")) {
               <button type="button" class="ghost" (click)="remove(session)">Remove</button>
             }
           </div>

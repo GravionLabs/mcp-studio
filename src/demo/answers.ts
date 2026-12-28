@@ -80,7 +80,7 @@ function queryMessages(filter: Partial<MessageFilter>) {
   return MESSAGES.filter((m) => matchesFilter(m, state, methodOf)).slice(-(filter.limit ?? 500));
 }
 
-/** Without a server, the sessions of all of them. The demo has no imported session. */
+/** Without a server, the sessions of all of them. The demo has no session without a server. */
 function sessionsOf(serverId: unknown): SessionSummary[] {
   const messages = MESSAGES.filter((m) => !serverId || m.serverId === serverId);
   return [...new Set(messages.map((m) => m.sessionId))].map((id) => {

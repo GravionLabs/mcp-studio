@@ -1,7 +1,8 @@
 //! Mocks: the answered requests of a session, copied and answered again without the real server.
 //!
 //! [`create`] copies them, [`answer`] answers one JSON-RPC message or a batch from the copy. It
-//! knows no transport; the HTTP endpoint is in [`crate::http_proxy`], stdio in [`crate::proxy`].
+//! knows no transport; the HTTP endpoint is in [`crate::http_proxy`], stdio in [`crate::proxy`]. Both
+//! record what [`exchange`] makes of a request and its answer.
 //!
 //! A request matches a recorded one when method and `params` are equal as JSON. The order of keys
 //! and `params._meta` do not count, and no `params` is the same as empty ones. When a request was
@@ -15,7 +16,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use specta::Type;
 
-use crate::db::{new_id, now_ms, Db, DbError, DbResult};
+use crate::{
+    db::{new_id, now_ms, Db, DbError, DbResult},
+    message_store::SessionOwner,
+    recording::{Direction, MessageMark, RecordedMessage},
+};
 
 pub const PARSE_ERROR: i32 = -32700;
 pub const INTERNAL_ERROR: i32 = -32603;
@@ -255,7 +260,7 @@ fn handshake(method: String, params: &str) -> MockHandshake {
     }
 }
 
-/// Removes a mock with its responses.
+/// Removes a mock with its responses, and with the sessions of its clients and their messages.
 pub async fn remove(db: &Db, id: &str) -> DbResult<()> {
     let removed = sqlx::query("DELETE FROM mocks WHERE id = ?")
         .bind(id)
@@ -268,14 +273,14 @@ pub async fn remove(db: &Db, id: &str) -> DbResult<()> {
     Ok(())
 }
 
-/// The id of the mock with this name, without regard to case.
-pub async fn find(db: &Db, name: &str) -> DbResult<Option<String>> {
-    Ok(
-        sqlx::query_scalar("SELECT id FROM mocks WHERE name_key = ?")
+/// The mock with this name, without regard to case, as the owner of the sessions of its clients.
+pub async fn find(db: &Db, name: &str) -> DbResult<Option<SessionOwner>> {
+    let found: Option<(String, String)> =
+        sqlx::query_as("SELECT id, name FROM mocks WHERE name_key = ?")
             .bind(name.to_lowercase())
             .fetch_optional(db.pool())
-            .await?,
-    )
+            .await?;
+    Ok(found.map(|(id, name)| SessionOwner::mock(&id, &name)))
 }
 
 /// A JSON-RPC error response.
@@ -283,38 +288,91 @@ pub fn error_response(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-/// The answer of a mock to a message of a client, or to a batch of them; `None` when nothing in it
-/// gets an answer (a notification, or a response).
-pub async fn answer(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<Value>> {
-    let messages = match message {
-        Value::Array(messages) if !messages.is_empty() => messages,
-        single => return answer_one(db, mock_id, single).await,
-    };
-    let mut answers = Vec::new();
-    for message in messages {
-        answers.extend(answer_one(db, mock_id, message).await?);
-    }
-    Ok((!answers.is_empty()).then_some(Value::Array(answers)))
+/// What a mock says to a message of a client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Answer {
+    /// The message for the wire; `None` when nothing asked for an answer (a notification, or a
+    /// response).
+    pub message: Option<Value>,
+    /// One per message of [`messages_of`], in their order.
+    pub marks: Vec<Option<MessageMark>>,
 }
 
-async fn answer_one(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<Value>> {
+/// The single messages of what a client sent: those of a batch, or the message itself.
+pub fn messages_of(message: &Value) -> &[Value] {
+    match message {
+        Value::Array(messages) if !messages.is_empty() => messages,
+        single => std::slice::from_ref(single),
+    }
+}
+
+/// The answer of a mock to a message of a client, or to a batch of them.
+pub async fn answer(db: &Db, mock_id: &str, message: &Value) -> DbResult<Answer> {
+    let is_batch = message.as_array().is_some_and(|batch| !batch.is_empty());
+    let mut answers = Vec::new();
+    let mut marks = Vec::new();
+    for message in messages_of(message) {
+        let (answer, mark) = answer_one(db, mock_id, message).await?;
+        answers.extend(answer);
+        marks.push(mark);
+    }
+    let message = if is_batch {
+        (!answers.is_empty()).then_some(Value::Array(answers))
+    } else {
+        answers.pop()
+    };
+    Ok(Answer { message, marks })
+}
+
+/// What is recorded of a message received at `received` and its answer, sent now: the single
+/// messages of both, those of the client with their marks.
+pub fn exchange(
+    received: i64,
+    message: &Value,
+    marks: &[Option<MessageMark>],
+    answer: Option<&Value>,
+) -> Vec<RecordedMessage> {
+    let marks = marks.iter().copied().chain(std::iter::repeat(None));
+    let requests = messages_of(message)
+        .iter()
+        .zip(marks)
+        .map(|(message, mark)| RecordedMessage {
+            mark,
+            ..RecordedMessage::new(Direction::Out, received, message.clone())
+        });
+    let sent = now_ms();
+    let answers = answer
+        .into_iter()
+        .flat_map(messages_of)
+        .map(|answer| RecordedMessage::new(Direction::In, sent, answer.clone()));
+    requests.chain(answers).collect()
+}
+
+/// The answer to one message, and the mark of that message.
+async fn answer_one(
+    db: &Db,
+    mock_id: &str,
+    message: &Value,
+) -> DbResult<(Option<Value>, Option<MessageMark>)> {
     let id = message.get("id");
     let method = message.get("method").and_then(Value::as_str);
     let Some(method) = method else {
         if message.get("result").is_some() || message.get("error").is_some() {
-            return Ok(None);
+            return Ok((None, None));
         }
-        return Ok(Some(error_response(
+        let refusal = error_response(
             id.unwrap_or(&Value::Null),
             INVALID_REQUEST,
             "not a JSON-RPC message",
-        )));
+        );
+        return Ok((Some(refusal), None));
     };
     let Some(id) = id else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if method == "ping" {
-        return Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": {}})));
+        let pong = json!({"jsonrpc": "2.0", "id": id, "result": {}});
+        return Ok((Some(pong), None));
     }
     let params = message.get("params");
     let found: Option<(Option<String>, Option<String>)> = sqlx::query_as(
@@ -335,9 +393,20 @@ async fn answer_one(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<
             .map_err(|e| DbError::Invalid(format!("corrupt mock response: {e}")))?;
         let mut response = json!({"jsonrpc": "2.0", "id": id});
         response[member] = recorded;
-        return Ok(Some(response));
+        return Ok((Some(response), None));
     }
+    let refusal = no_match(db, mock_id, id, method, params).await?;
+    Ok((Some(refusal), Some(MessageMark::NoMatch)))
+}
 
+/// The error for a request the mock holds no recorded response for.
+async fn no_match(
+    db: &Db,
+    mock_id: &str,
+    id: &Value,
+    method: &str,
+    params: Option<&Value>,
+) -> DbResult<Value> {
     let known: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM mock_responses WHERE mock_id = ? AND method = ?)",
     )
@@ -346,11 +415,11 @@ async fn answer_one(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<
     .fetch_one(db.pool())
     .await?;
     if !known {
-        return Ok(Some(error_response(
+        return Ok(error_response(
             id,
             METHOD_NOT_FOUND,
             &format!("the mock holds no recorded {method}"),
-        )));
+        ));
     }
     let target = |key: &str| params.and_then(|p| p[key].as_str());
     let what = match method {
@@ -359,14 +428,14 @@ async fn answer_one(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<
         "prompts/get" => target("name").map(|name| format!(" of the prompt \"{name}\"")),
         _ => None,
     };
-    Ok(Some(error_response(
+    Ok(error_response(
         id,
         INVALID_PARAMS,
         &format!(
             "the mock holds no recorded {method}{} with these params",
             what.unwrap_or_default()
         ),
-    )))
+    ))
 }
 
 #[cfg(test)]
@@ -383,7 +452,7 @@ mod tests {
         .execute(db.pool())
         .await
         .unwrap();
-        // An imported session, and only it, belongs to no server.
+        // An imported session belongs to no server.
         sqlx::query(
             "INSERT INTO sessions (id, server_id, origin, started_at, ended_at) \
              VALUES ('s', CASE ?1 WHEN 'imported' THEN NULL ELSE 'v' END, ?1, 1, 2)",
@@ -423,7 +492,11 @@ mod tests {
 
     async fn ask(db: &Db, mock: &Mock, method: &str, params: Value) -> Value {
         let message = json!({"jsonrpc": "2.0", "id": "mine", "method": method, "params": params});
-        answer(db, &mock.id, &message).await.unwrap().unwrap()
+        answer(db, &mock.id, &message)
+            .await
+            .unwrap()
+            .message
+            .unwrap()
     }
 
     async fn one_call() -> (Db, Mock) {
@@ -584,10 +657,91 @@ mod tests {
             json!({"jsonrpc": "2.0", "method": "ping"}),
             json!({"jsonrpc": "2.0", "id": 4, "result": {}}),
         ] {
-            assert_eq!(answer(&db, &mock.id, &silent).await.unwrap(), None);
+            assert_eq!(answer(&db, &mock.id, &silent).await.unwrap().message, None);
         }
-        let invalid = answer(&db, &mock.id, &json!(7)).await.unwrap().unwrap();
-        assert_eq!(invalid["error"]["code"], -32600);
+        let invalid = answer(&db, &mock.id, &json!(7)).await.unwrap();
+        assert_eq!(invalid.message.unwrap()["error"]["code"], -32600);
+        assert_eq!(invalid.marks, [None]);
+    }
+
+    #[tokio::test]
+    async fn only_requests_without_a_recorded_response_are_recorded_with_a_mark() {
+        let (db, mock) = one_call().await;
+        let message = |id: u32, method: &str, params: Value| request(id, method, params).1;
+        let notification = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let batch = json!([
+            message(1, "tools/call", call("add", json!({"a": 1, "b": 2}))),
+            message(2, "tools/call", call("add", json!({"a": 9}))),
+            notification,
+            message(3, "prompts/list", json!({})),
+            message(4, "ping", json!({})),
+        ]);
+        let answer = answer(&db, &mock.id, &batch).await.unwrap();
+
+        let recorded = exchange(50, &batch, &answer.marks, answer.message.as_ref());
+
+        let no_match = Some(MessageMark::NoMatch);
+        assert_eq!(
+            recorded
+                .iter()
+                .map(|m| (m.direction, m.payload["id"].as_u64(), m.mark))
+                .collect::<Vec<_>>(),
+            [
+                (Direction::Out, Some(1), None),
+                (Direction::Out, Some(2), no_match),
+                (Direction::Out, None, None),
+                (Direction::Out, Some(3), no_match),
+                (Direction::Out, Some(4), None),
+                (Direction::In, Some(1), None),
+                (Direction::In, Some(2), None),
+                (Direction::In, Some(3), None),
+                (Direction::In, Some(4), None),
+            ]
+        );
+        assert!(recorded[..5].iter().all(|m| m.ts == 50));
+    }
+
+    #[test]
+    fn an_empty_batch_and_text_are_recorded_as_one_message() {
+        for message in [json!([]), json!("{broken")] {
+            let recorded = exchange(1, &message, &[], None);
+            assert_eq!(recorded.len(), 1);
+            assert_eq!(recorded[0].payload, message);
+        }
+    }
+
+    #[tokio::test]
+    async fn removing_a_mock_removes_its_sessions_and_their_messages() {
+        let (db, mock) = one_call().await;
+        let other = create(&db, "s", "other").await.unwrap();
+        for (session, mock) in [("gone", &mock), ("kept", &other)] {
+            let owner = SessionOwner::mock(&mock.id, &mock.name);
+            crate::message_store::start_client_session(&db, session, &owner)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO messages (session_id, direction, payload, bytes, ts) \
+                 VALUES (?, 'out', '{}', 2, 1)",
+            )
+            .bind(session)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+
+        remove(&db, &mock.id).await.unwrap();
+
+        let sessions: Vec<String> = sqlx::query_scalar("SELECT id FROM sessions ORDER BY id")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(sessions, ["kept", "s"]);
+        let messages: Vec<String> =
+            sqlx::query_scalar("SELECT session_id FROM messages ORDER BY id")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(messages, ["s", "s", "kept"]);
     }
 
     #[tokio::test]
@@ -736,7 +890,10 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(find(&db, "a").await.unwrap(), Some(first.id.clone()));
+        assert_eq!(
+            find(&db, "a").await.unwrap(),
+            Some(SessionOwner::mock(&first.id, "A"))
+        );
 
         remove(&db, &first.id).await.unwrap();
         assert!(matches!(

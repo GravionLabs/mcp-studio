@@ -37,6 +37,7 @@ describe("InspectorPanel", () => {
       tokens: null,
       tokenSource: null,
       spanId: null,
+      mark: null,
     });
     const ipc = fakeIpc({
       messagesQuery: [row(1, "out", "tools/call"), row(2, "in", null)],
@@ -83,6 +84,7 @@ describe("InspectorPanel", () => {
       tokens: null,
       tokenSource: null,
       spanId: null,
+      mark: null,
     }));
     const ipc = fakeIpc({
       messagesQuery: messages,

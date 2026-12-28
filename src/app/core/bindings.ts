@@ -668,10 +668,16 @@ export type MessageFilter = {
 	limit?: number | null,
 };
 
+/**  What a mock found for a request, when it did not answer with a recorded response. */
+export type MessageMark = 
+/**  The mock holds no recorded response for the request. */
+"noMatch";
+
 /**  A recorded JSON-RPC message as stored, sent to the UI live and returned by queries. */
 export type MessageRecord = {
 	id: number,
 	sessionId: string,
+	/**  Empty when the session belongs to no server: an imported one, or one of a mock. */
 	serverId: string,
 	direction: Direction,
 	jsonrpcId: string | null,
@@ -690,6 +696,11 @@ export type MessageRecord = {
 	tokenSource: TokenSource | null,
 	/**  The span this message belongs to: its tool call, or the session. */
 	spanId: string | null,
+	/**
+	 *  What the mock found for this request; empty when a recorded response matched, and for every
+	 *  other message.
+	 */
+	mark: MessageMark | null,
 };
 
 /**  A secret the workspace refers to that is not in this computer's keyring. */
@@ -1061,13 +1072,16 @@ export type SessionState = {
 /**  A recorded or imported session. */
 export type SessionSummary = {
 	id: string,
-	/**  `studio`, `proxy` or `imported`. */
+	/**  `studio`, `proxy`, `imported` or `mock` (a client of a mock). */
 	origin: string,
 	startedAt: number,
 	/**  Empty while the session is still being recorded. */
 	endedAt: number | null,
 	messages: number,
-	/**  Name of the server: the registered one, or the one the imported file names. */
+	/**
+	 *  Name of the server: the registered one, or the one the imported file names. For a session of
+	 *  a mock, the name of the mock.
+	 */
 	serverName: string,
 	/**  Name of the file of an imported session. */
 	fileName: string | null,
