@@ -1,6 +1,7 @@
 //! A read-only client of the MCP Registry (API v0.1), for the **Browse registry** page.
 //!
-//! It only runs when the user opens that page. One request has a timeout and a largest size.
+//! It only runs when the user opens that page, and asks the official registry unless the user stored
+//! another address ([`save_address`]). One request has a timeout and a largest size.
 //! Entries are read tolerantly, because the registry is a preview: unknown fields are ignored, a
 //! field of another type counts as absent and an entry without a name is left out. Icons are never
 //! read. (`registry.rs` is something else: the servers of the user.)
@@ -13,6 +14,13 @@ use specta::Type;
 use thiserror::Error;
 use url::Url;
 
+use crate::{
+    db::{DbError, DbResult},
+    settings::Settings,
+};
+
+/// The setting that holds the address of another registry; empty or absent for the official one.
+const ADDRESS_KEY: &str = "mcp_registry.address";
 /// The official registry.
 pub const BASE_URL: &str = "https://registry.modelcontextprotocol.io";
 /// Servers asked for per page.
@@ -36,6 +44,59 @@ pub enum McpRegistryError {
     NotAList,
     #[error("the answer is larger than {} MB", MAX_BYTES / 1024 / 1024)]
     TooLarge,
+}
+
+/// Why an address is not saved. The texts do not repeat the address, which may hold a password.
+#[derive(Debug, Error)]
+pub enum McpRegistryAddressError {
+    #[error("Enter an http or https address, for example {BASE_URL}.")]
+    NotHttp,
+    #[error("The address must not hold a user name or a password.")]
+    UserInfo,
+    #[error("The address must not hold a query (?) or a fragment (#).")]
+    QueryOrFragment,
+    #[error(transparent)]
+    Db(#[from] DbError),
+}
+
+/// The address of a registry as it is stored: `http` or `https` without user name, password, query
+/// or fragment. A path is kept, a slash at the end is dropped.
+pub fn check_address(address: &str) -> Result<String, McpRegistryAddressError> {
+    let url = Url::parse(address.trim()).map_err(|_| McpRegistryAddressError::NotHttp)?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(McpRegistryAddressError::NotHttp);
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(McpRegistryAddressError::UserInfo);
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(McpRegistryAddressError::QueryOrFragment);
+    }
+    Ok(url.as_str().trim_end_matches('/').to_owned())
+}
+
+/// The registry to ask: the stored one, else the official one.
+pub async fn load_address(settings: &Settings) -> DbResult<String> {
+    Ok(settings
+        .get(ADDRESS_KEY)
+        .await?
+        .filter(|address| !address.is_empty())
+        .unwrap_or_else(|| BASE_URL.to_owned()))
+}
+
+/// Stores another registry after [`check_address`]; an empty address brings the official one back.
+/// Returns the registry that is asked from now on. Sends no request.
+pub async fn save_address(
+    settings: &Settings,
+    address: &str,
+) -> Result<String, McpRegistryAddressError> {
+    let stored = if address.trim().is_empty() {
+        String::new()
+    } else {
+        check_address(address)?
+    };
+    settings.set(ADDRESS_KEY, &stored).await?;
+    Ok(load_address(settings).await?)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -236,4 +297,59 @@ fn parse_server(entry: &Value) -> Option<McpRegistryServer> {
         deprecated,
         status_message: meta.and_then(|m| text(m, "statusMessage")),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepts_http_and_https_addresses_and_keeps_the_path() {
+        for (input, stored) in [
+            ("https://registry.example", "https://registry.example"),
+            ("https://registry.example/", "https://registry.example"),
+            (
+                " http://localhost:8080/mcp//  ",
+                "http://localhost:8080/mcp",
+            ),
+            ("https://example.com/a/b", "https://example.com/a/b"),
+        ] {
+            assert_eq!(check_address(input).unwrap(), stored, "{input}");
+        }
+    }
+
+    #[test]
+    fn refuses_other_schemes_user_names_queries_and_fragments() {
+        use McpRegistryAddressError::{NotHttp, QueryOrFragment, UserInfo};
+        for (input, expected) in [
+            ("", NotHttp),
+            ("registry.example", NotHttp),
+            ("localhost:8080", NotHttp),
+            ("ftp://registry.example", NotHttp),
+            ("file:///etc/passwd", NotHttp),
+            ("https://", NotHttp),
+            ("https://user@registry.example", UserInfo),
+            ("https://user:secret@registry.example", UserInfo),
+            ("https://:secret@registry.example", UserInfo),
+            ("https://registry.example?a=b", QueryOrFragment),
+            ("https://registry.example/?", QueryOrFragment),
+            ("https://registry.example/#top", QueryOrFragment),
+        ] {
+            let error = check_address(input).unwrap_err();
+            assert_eq!(error.to_string(), expected.to_string(), "{input}");
+        }
+    }
+
+    #[test]
+    fn reads_a_page_without_meta() {
+        let body = br#"{"servers":[{"server":{"name":"io.a/one","version":"1.0.0"}}],
+                        "metadata":{"nextCursor":"c"}}"#;
+
+        let page = parse_page(body).unwrap();
+
+        assert_eq!(page.servers[0].name, "io.a/one");
+        assert!(!page.servers[0].deprecated);
+        assert_eq!(page.servers[0].status_message, None);
+        assert_eq!(page.next_cursor.as_deref(), Some("c"));
+    }
 }

@@ -85,6 +85,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `import_sources`, `import_preview`, `import_apply`                                          | Import from Claude Desktop / Claude Code    |
 | Command | `environment_list`, `environment_add`, `environment_update`, `environment_remove`           | Environments and variables                  |
 | Command | `mcp_registry_list`, `mcp_registry_open_link`                                               | Browse the MCP Registry                     |
+| Command | `mcp_registry_address`, `mcp_registry_set_address`                                          | The registry that is asked                  |
 | Command | `secret_set`, `secret_delete`                                                               | Keyring access (values never come back)     |
 | Command | `server_connect`, `server_disconnect`, `server_logs`                                        | Session lifecycle and log buffer            |
 | Command | `oauth_sign_in`, `oauth_sign_out`, `oauth_status`                                           | OAuth 2.1 for Streamable HTTP servers       |
@@ -151,7 +152,9 @@ are wrapped by hand in `TauriIpcService`, one method per command.
   keyring.
 - **MCP Registry** (`mcp_registry.rs`; `registry.rs` is the user's own servers): a read-only client of
   `GET /v0.1/servers` (latest versions, search by name, cursor), 10 s timeout, at most 10 MB per
-  answer, entries read tolerantly and nothing stored. Only the **Browse registry** page calls it.
+  answer, entries read tolerantly and no entry stored. Only the **Browse registry** page sends
+  requests. The address is the official one unless the user stored another: `http` or `https` without
+  user name, password, query or fragment.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
   integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
   `sample`, `elicit` and `roots` tools return an `InputRequiredResult` to a 2026-07-28 client and send

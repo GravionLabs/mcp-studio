@@ -31,6 +31,7 @@ versioned migrations. Secrets are stored only as keyring references.
 - A secret in `servers.env` or `servers.headers` is written as `keyring:<service>/<key>` and resolved
   only in Rust when the process or request starts.
 - History retention is configurable on the Settings page (default: 30 days or 100,000 messages, whichever comes first). The limits are stored in the `settings` table under `retention` and applied at startup and when saved.
+- The address of another MCP Registry is stored in the `settings` table under `mcp_registry.address`; empty or absent means the official one. It holds no user name or password.
 
 ## Mocks
 
