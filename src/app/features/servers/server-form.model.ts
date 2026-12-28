@@ -2,6 +2,7 @@ import type {
   McpRegistryDraft,
   McpRegistryMissingArg,
   McpRegistryMissingEnv,
+  McpRegistryMissingHeader,
   ServerInput,
   TransportKind,
 } from "../../core/bindings";
@@ -10,6 +11,16 @@ import type { SecretWrite } from "../../ui/key-value-editor/key-value-rows";
 import { recordToRows, rowsToRecord } from "../../ui/key-value-editor/key-value-rows";
 
 export type { KeyValueRow, SecretWrite };
+
+/** What a package (`args`, `env`) or a remote (`url`, `headers`) of the MCP Registry leaves open. */
+interface MissingValues {
+  args: McpRegistryMissingArg[];
+  env: McpRegistryMissingEnv[];
+  url: McpRegistryMissingArg[];
+  headers: McpRegistryMissingHeader[];
+}
+
+const NOTHING_MISSING: MissingValues = { args: [], env: [], url: [], headers: [] };
 
 /** Editable form state; text areas hold raw strings until submit. */
 export interface ServerFormState {
@@ -36,8 +47,8 @@ export interface ServerFormState {
   roots: string;
   /** The protocol version to connect with; empty is automatic. */
   protocolVersion: string;
-  /** Values a package of the MCP Registry needs; each is a problem until the user gives it. */
-  missing: { args: McpRegistryMissingArg[]; env: McpRegistryMissingEnv[] };
+  /** Values an entry of the MCP Registry needs; each is a problem until the user gives it. */
+  missing: MissingValues;
 }
 
 /**
@@ -83,7 +94,7 @@ export function emptyForm(transport: TransportKind = "stdio"): ServerFormState {
     azureCredentials: false,
     roots: "",
     protocolVersion: "",
-    missing: { args: [], env: [] },
+    missing: NOTHING_MISSING,
   };
 }
 
@@ -209,23 +220,37 @@ export function inputToForm(input: ServerInput): ServerFormState {
     azureCredentials: input.azureCredentials ?? false,
     roots: (input.roots ?? []).join("\n"),
     protocolVersion: input.protocolVersion ?? "",
-    missing: { args: [], env: [] },
+    missing: NOTHING_MISSING,
   };
 }
 
-/** The form for a package of the MCP Registry; `taken` are the names of the user's servers. */
+/** The form for a package or a remote of the MCP Registry; `taken` are the names of the user's servers. */
 export function draftToForm(draft: McpRegistryDraft, taken: readonly string[]): ServerFormState {
   return {
     ...inputToForm(draft.input),
     name: freeName(draft.input.name, taken),
-    // Not read as stored values: no text of the registry may become a `keyring:` reference.
-    env: Object.entries(draft.input.env).map(([key, value]) => ({
-      key,
-      value,
-      secret: draft.secretEnv.includes(key),
-    })),
-    missing: { args: draft.missingArgs, env: draft.missingEnv },
+    env: draftRows(draft.input.env, draft.secretEnv),
+    headers: draftRows(draft.input.headers, draft.secretHeaders).map((row) => {
+      const open = draft.missingHeaders.find((header) => header.name === row.key);
+      if (!open) return row;
+      return { ...row, placeholder: open.pattern ?? undefined, optional: !open.required };
+    }),
+    missing: {
+      args: draft.missingArgs,
+      env: draft.missingEnv,
+      url: draft.missingUrl,
+      headers: draft.missingHeaders,
+    },
   };
+}
+
+/** Not read as stored values: no text of the registry may become a `keyring:` reference. */
+function draftRows(values: Record<string, string>, secrets: readonly string[]): KeyValueRow[] {
+  return Object.entries(values).map(([key, value]) => ({
+    key,
+    value,
+    secret: secrets.includes(key),
+  }));
 }
 
 /** The name, with a number when a server has it already (upper and lower case count as the same). */
@@ -236,28 +261,34 @@ function freeName(name: string, taken: readonly string[]): string {
   return free;
 }
 
-/** What a package still needs: `<name>` left in the arguments, a variable left empty. */
-function missingValues(form: ServerFormState): string[] {
-  const args = parseArgs(form.args);
-  const problems: string[] = [];
-  for (const { name, secret } of form.missing.args) {
-    if (!args.some((arg) => arg.includes(`<${name}>`))) continue;
-    problems.push(
+/** One problem for each `<name>` that is still in one of the texts of a field. */
+function openNames(
+  missing: readonly McpRegistryMissingArg[],
+  texts: readonly string[],
+  field: { where: string; stored: string },
+): string[] {
+  return missing
+    .filter(({ name }) => texts.some((text) => text.includes(`<${name}>`)))
+    .map(({ name, secret }) =>
       secret
-        ? `Replace <${name}> in the arguments with a {{variable}} of an environment that has a secret value: arguments are stored in the database, not in the keyring.`
-        : `Replace <${name}> in the arguments with a value.`,
+        ? `Replace <${name}> in ${field.where} with a {{variable}} of an environment that has a secret value: ${field.stored} stored in the database, not in the keyring.`
+        : `Replace <${name}> in ${field.where} with a value.`,
     );
-  }
-  for (const { name, pattern } of form.missing.env) {
-    const empty = form.env.some(
-      (row) => row.key.trim() === name && row.value.trim() === "" && !row.stored,
+}
+
+/** One problem for each named row that is still empty. */
+function emptyRows(
+  missing: readonly McpRegistryMissingEnv[],
+  rows: readonly KeyValueRow[],
+  kind: string,
+): string[] {
+  return missing
+    .filter(({ name }) =>
+      rows.some((row) => row.key.trim() === name && row.value.trim() === "" && !row.stored),
+    )
+    .map(
+      ({ name, pattern }) => `${kind} ${name} needs a value${pattern ? ` like ${pattern}` : ""}.`,
     );
-    if (!empty) continue;
-    problems.push(
-      `Environment variable ${name} needs a value${pattern ? ` like ${pattern}` : ""}.`,
-    );
-  }
-  return problems;
 }
 
 /** A TCP port from text, or `null` when empty or not a valid port. */
@@ -272,13 +303,23 @@ export function validateForm(form: ServerFormState): string[] {
   if (form.name.trim() === "") problems.push("Name is required.");
   if (form.transport === "stdio") {
     if (form.command.trim() === "") problems.push("Command is required for stdio servers.");
-    problems.push(...missingValues(form));
+    problems.push(
+      ...openNames(form.missing.args, parseArgs(form.args), {
+        where: "the arguments",
+        stored: "arguments are",
+      }),
+      ...emptyRows(form.missing.env, form.env, "Environment variable"),
+    );
   } else {
     const url = form.url.trim();
-    if (url === "") problems.push("URL is required for HTTP servers.");
+    const open = openNames(form.missing.url, [url], { where: "the URL", stored: "the URL is" });
+    if (open.length > 0) problems.push(...open);
+    else if (url === "") problems.push("URL is required for HTTP servers.");
     else if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) {
       problems.push("URL must be a valid http:// or https:// address.");
     }
+    const required = form.missing.headers.filter((header) => header.required);
+    problems.push(...emptyRows(required, form.headers, "Header"));
   }
   if (form.transport === "http" && form.oauth && form.azureCredentials) {
     problems.push("OAuth sign-in and the Azure login cannot be combined.");

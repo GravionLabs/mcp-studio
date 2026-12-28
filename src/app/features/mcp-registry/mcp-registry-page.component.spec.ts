@@ -35,13 +35,41 @@ const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
           tags: [],
         },
         secretEnv: ["API_KEY"],
+        secretHeaders: [],
         missingArgs: [{ name: "city", secret: false }],
         missingEnv: [{ name: "API_KEY", pattern: null }],
+        missingUrl: [],
+        missingHeaders: [],
       },
       blocked: null,
     },
   ],
-  remotes: [{ transport: "streamable-http", url: "https://acme.example/mcp" }],
+  remotes: [
+    {
+      transport: "streamable-http",
+      url: "https://{tenant}.acme.example/mcp",
+      draft: {
+        input: {
+          name: "Acme Weather",
+          transport: "http",
+          command: null,
+          args: [],
+          env: {},
+          cwd: null,
+          url: "https://<tenant>.acme.example/mcp",
+          headers: { Authorization: "", "X-Units": "celsius" },
+          tags: [],
+        },
+        secretEnv: [],
+        secretHeaders: ["Authorization"],
+        missingArgs: [],
+        missingEnv: [],
+        missingUrl: [{ name: "tenant", secret: false }],
+        missingHeaders: [{ name: "Authorization", pattern: "Bearer <token>", required: true }],
+      },
+      blocked: null,
+    },
+  ],
   repositoryUrl: "https://github.com/acme/weather",
   deprecated: false,
   statusMessage: null,
@@ -96,7 +124,7 @@ describe("Browse registry", () => {
       "Forecasts",
       "Version 2.1.0",
       "npm · @acme/weather · 2.1.0 · stdio",
-      "streamable-http · https://acme.example/mcp",
+      "streamable-http · https://{tenant}.acme.example/mcp",
       "https://github.com/acme/weather",
     ]) {
       expect(detail).toContain(text);
@@ -297,6 +325,44 @@ describe("Add", () => {
     });
   });
 
+  it("offers each package and each remote, and opens the form of the chosen remote", async () => {
+    const { ipc, page, press } = await browse({
+      ...listing(server()),
+      secretSet: undefined,
+      serverAdd: (input) => ({ ...input, id: "new", createdAt: 0, updatedAt: 0 }),
+    });
+    expect(textOf(button(page.querySelector(".packages")!, "Add"))).toBe("Add");
+
+    await press(button(page.querySelector(".remotes")!, "Add"));
+
+    expect(field(page, "Streamable HTTP").checked).toBe(true);
+    expect(field(page, "URL").value).toBe("https://<tenant>.acme.example/mcp");
+    const inputs = (label: string) =>
+      Array.from(page.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`));
+    expect(inputs("Name").map((input) => input.value)).toEqual(["Authorization", "X-Units"]);
+    const [token, units] = inputs("Value");
+    expect([token!.type, token!.value, token!.placeholder]).toEqual([
+      "password",
+      "",
+      "Bearer <token>",
+    ]);
+    expect([units!.type, units!.value]).toEqual(["text", "celsius"]);
+    await press(button(page, "Save"));
+    expect(changes(ipc)).toEqual([]);
+
+    type(field(page, "URL"), "https://bern.acme.example/mcp");
+    type(token!, "Bearer s3cr3t");
+    await press(button(page, "Save"));
+
+    expect(changes(ipc)).toEqual(["secretSet", "serverAdd"]);
+    const saved = ipc.calls.find((call) => call.command === "serverAdd")!.args[0];
+    expect(saved).toMatchObject({
+      transport: "http",
+      url: "https://bern.acme.example/mcp",
+      headers: { Authorization: expect.stringMatching(/^keyring:/), "X-Units": "celsius" },
+    });
+  });
+
   it("leaves the form of New server empty after it was cancelled", async () => {
     const { ipc, page, goTo, press } = await browse(listing(server()));
     await press(button(page, "Add"));
@@ -315,10 +381,19 @@ describe("Add", () => {
   it("is off with the reason beside it", async () => {
     const [pack] = server().packages;
     const blocked = { ...pack!, draft: null, blocked: "the entry has a checksum" };
-    const { page } = await browse(listing(server({ packages: [blocked] })));
+    const [remote] = server().remotes;
+    const sse = { ...remote!, draft: null, blocked: "legacy SSE transport is not supported" };
+    const { page } = await browse(listing(server({ packages: [blocked], remotes: [sse] })));
 
-    expect(button(page, "Add").hasAttribute("disabled")).toBe(true);
-    expect(textOf(page.querySelector(".packages")!)).toContain("Off: the entry has a checksum.");
+    for (const [list, reason] of [
+      [".packages", "Off: the entry has a checksum."],
+      [".remotes", "Off: legacy SSE transport is not supported."],
+    ] as const) {
+      const add = button(page.querySelector(list)!, "Add");
+      expect(add.hasAttribute("disabled")).toBe(true);
+      const described = page.querySelector(`#${add.getAttribute("aria-describedby")}`)!;
+      expect(textOf(described)).toBe(reason);
+    }
   });
 });
 

@@ -121,6 +121,7 @@ async fn reads_the_details_of_an_entry() {
 
     // What it holds is covered by the tests of `mcp_registry.rs`.
     assert!(server.packages[0].draft.take().is_some());
+    assert!(server.remotes[0].draft.take().is_some());
     assert_eq!(server.title.as_deref(), Some("Full"));
     assert_eq!(server.description, "Everything");
     assert_eq!(server.version, "2.1.0");
@@ -140,6 +141,8 @@ async fn reads_the_details_of_an_entry() {
         [McpRegistryRemote {
             transport: "streamable-http".into(),
             url: "https://a.example/mcp".into(),
+            draft: None,
+            blocked: None,
         }]
     );
     assert_eq!(

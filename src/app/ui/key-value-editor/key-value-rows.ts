@@ -12,6 +12,7 @@ export interface SecretWrite {
 /**
  * Converts editor rows to a name/value record. Secret rows with a new value are appended to `writes`
  * and stored as `keyring:` references; secret rows left empty keep their existing reference.
+ * An optional row without a value is left out.
  */
 export function rowsToRecord(
   rows: KeyValueRow[],
@@ -22,6 +23,7 @@ export function rowsToRecord(
   for (const row of rows) {
     const key = row.key.trim();
     if (key === "") continue;
+    if (row.optional && row.value.trim() === "" && !row.stored) continue;
     if (!row.secret) {
       record[key] = row.value;
     } else if (row.value !== "") {

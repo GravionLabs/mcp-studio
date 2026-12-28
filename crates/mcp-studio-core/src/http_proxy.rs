@@ -375,7 +375,8 @@ fn error(status: StatusCode, message: impl Into<String>) -> Response {
         .expect("static response")
 }
 
-fn is_loopback(host: &str) -> bool {
+/// Whether a host name or an address, also `[::1]`, is this computer.
+pub(crate) fn is_loopback(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host

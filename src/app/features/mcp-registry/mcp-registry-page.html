@@ -75,7 +75,7 @@
         <h4>Packages</h4>
         <ul class="packages">
           @for (pack of server.packages; track $index) {
-            <li class="package">
+            <li class="offer">
               <span class="mono">{{ line(pack) }}</span>
               @if (pack.draft; as draft) {
                 <button type="button" (click)="add(draft)">Add</button>
@@ -94,7 +94,19 @@
         <h4>Remotes</h4>
         <ul class="remotes">
           @for (remote of server.remotes; track $index) {
-            <li class="mono">{{ remote.transport }} · {{ remote.url }}</li>
+            <li class="offer">
+              <span class="mono">{{ remote.transport }} · {{ remote.url }}</span>
+              @if (remote.draft; as draft) {
+                <button type="button" (click)="add(draft)">Add</button>
+              } @else {
+                <button type="button" disabled [attr.aria-describedby]="'blocked-remote-' + $index">
+                  Add
+                </button>
+                <small class="muted" [id]="'blocked-remote-' + $index"
+                  >Off: {{ remote.blocked }}.</small
+                >
+              }
+            </li>
           } @empty {
             <li class="muted">None</li>
           }
