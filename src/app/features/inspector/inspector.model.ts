@@ -53,8 +53,8 @@ export function matchesFilter(
 export type DetailAction = "copy" | "countExactly";
 
 /**
- * What the detail offers for a message. An imported one belongs to no server, so an action that
- * needs one, such as sending it again or subscribing, must not be added without looking at that.
+ * What the detail offers for a message. One of an imported session or of a mock belongs to no server,
+ * so an action that needs one, such as sending it again or subscribing, must not be added without looking at that.
  */
 export function detailActions(message: MessageRecord): DetailAction[] {
   return message.tokens !== null && message.tokenSource !== "exact"
@@ -62,9 +62,34 @@ export function detailActions(message: MessageRecord): DetailAction[] {
     : ["copy"];
 }
 
-/** How an imported session is marked: with the name of its file and of its server. */
-export function importedMark(session: SessionSummary): string {
-  return `imported from ${session.fileName ?? ""} · server ${session.serverName}`;
+/** Whether the session belongs to no registered server: it is imported, or one of a mock. */
+export function isServerless(session: SessionSummary): boolean {
+  return session.origin === "imported" || session.origin === "mock";
+}
+
+/** What a session belongs to: its server, its mock, or the file it was imported from. */
+export function sessionSource(session: SessionSummary): string {
+  if (session.origin === "imported") {
+    return `imported from ${session.fileName ?? ""} · server ${session.serverName}`;
+  }
+  return session.origin === "mock" ? `mock ${session.serverName}` : session.serverName;
+}
+
+/** An action of the list of sessions. */
+export type SessionAction = "open" | "createMock" | "remove";
+
+/**
+ * What the list offers for a session. One of a mock holds only what the mock has already, so no new
+ * mock is made of it; it goes with its mock.
+ */
+export function sessionActions(session: SessionSummary): SessionAction[] {
+  if (session.origin === "mock") return ["open"];
+  return session.origin === "imported" ? ["open", "createMock", "remove"] : ["open", "createMock"];
+}
+
+/** The text that marks a request the mock had no recorded response for. */
+export function matchMark(message: MessageRecord): string | null {
+  return message.mark === "noMatch" ? "no match" : null;
 }
 
 /**
@@ -171,7 +196,11 @@ export function sessionLabel(session: SessionSummary): string {
   const end =
     session.endedAt === null ? "still open" : new Date(session.endedAt).toLocaleTimeString();
   const count = `${session.messages} ${session.messages === 1 ? "message" : "messages"}`;
-  const origins: Record<string, string> = { proxy: "through the proxy", imported: "imported" };
+  const origins: Record<string, string> = {
+    proxy: "through the proxy",
+    imported: "imported",
+    mock: "answered by a mock",
+  };
   const origin = origins[session.origin] ?? "from the app";
   return `${start} – ${end} · ${origin} · ${count}`;
 }

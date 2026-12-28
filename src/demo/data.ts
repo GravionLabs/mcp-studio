@@ -271,6 +271,7 @@ function message(
     tokens: null,
     tokenSource: null,
     spanId: "demo-span-session",
+    mark: null,
     ...extra,
   };
 }

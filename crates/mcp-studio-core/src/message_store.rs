@@ -17,7 +17,7 @@ use crate::{
     db::{now_ms, Db, DbResult},
     events::{EventSink, MessageRecord},
     output_check::{CompiledSchema, OutputCheck, OutputViolation},
-    recording::{Direction, RecordedMessage, Recorder},
+    recording::{Direction, MessageMark, RecordedMessage, Recorder},
     secrets::Redactor,
     tokens::{message_tokens, TokenSource},
     trace::{self, MessageInfo, SpanTracker},
@@ -27,6 +27,81 @@ use crate::{
 const BATCH_SIZE: usize = 200;
 /// ...or after this long, whichever comes first.
 const BATCH_DELAY: Duration = Duration::from_millis(50);
+
+/// What a session belongs to: the server or the mock its client talks to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionOwner {
+    pub kind: OwnerKind,
+    pub id: String,
+    /// Names the session on the Traces page.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerKind {
+    Server,
+    Mock,
+}
+
+impl SessionOwner {
+    pub fn server(id: &str, name: &str) -> Self {
+        Self::new(OwnerKind::Server, id, name)
+    }
+
+    pub fn mock(id: &str, name: &str) -> Self {
+        Self::new(OwnerKind::Mock, id, name)
+    }
+
+    fn new(kind: OwnerKind, id: &str, name: &str) -> Self {
+        Self {
+            kind,
+            id: id.to_owned(),
+            name: name.to_owned(),
+        }
+    }
+
+    /// The server of the messages, empty for a mock.
+    fn server_id(&self) -> &str {
+        match self.kind {
+            OwnerKind::Server => &self.id,
+            OwnerKind::Mock => "",
+        }
+    }
+}
+
+/// Stores a new session of a client that is not MCP Studio itself: it talks to a server through a
+/// proxy, or to a mock.
+pub async fn start_client_session(
+    db: &Db,
+    session_id: &str,
+    owner: &SessionOwner,
+) -> sqlx::Result<()> {
+    let (server_id, mock_id, origin) = match owner.kind {
+        OwnerKind::Server => (Some(&owner.id), None, "proxy"),
+        OwnerKind::Mock => (None, Some(&owner.id), "mock"),
+    };
+    sqlx::query(
+        "INSERT INTO sessions (id, server_id, mock_id, origin, started_at) VALUES (?, ?, ?, ?, ?)",
+    )
+    .bind(session_id)
+    .bind(server_id)
+    .bind(mock_id)
+    .bind(origin)
+    .bind(now_ms())
+    .execute(db.pool())
+    .await?;
+    Ok(())
+}
+
+/// Marks a session as over, so that retention can remove it.
+pub async fn end_session(db: &Db, session_id: &str) -> sqlx::Result<()> {
+    sqlx::query("UPDATE sessions SET ended_at = ? WHERE id = ?")
+        .bind(now_ms())
+        .bind(session_id)
+        .execute(db.pool())
+        .await?;
+    Ok(())
+}
 
 struct Pending {
     direction: Direction,
@@ -39,6 +114,7 @@ struct Pending {
     tokens: i64,
     /// Tool name of a `tools/call` request.
     tool_name: Option<String>,
+    mark: Option<MessageMark>,
 }
 
 /// Sends messages of one session to a background task that writes them in batches.
@@ -78,6 +154,7 @@ impl Pending {
             is_error,
             tokens: i64::from(message_tokens(payload)),
             tool_name,
+            mark: message.mark,
         }
     }
 }
@@ -101,15 +178,14 @@ impl MessageWriter {
     pub fn spawn(
         db: Db,
         session_id: String,
-        server_id: String,
+        owner: SessionOwner,
         redactor: Redactor,
         sink: Arc<dyn EventSink>,
     ) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel::<Pending>();
         let handle = tokio::spawn(async move {
             let mut tracker = SpanTracker::new(&session_id);
-            if let Err(error) = open_session_span(&db, &mut tracker, &session_id, &server_id).await
-            {
+            if let Err(error) = open_session_span(&db, &mut tracker, &owner).await {
                 tracing_error(&error.to_string());
             }
             let mut batch = Vec::with_capacity(BATCH_SIZE);
@@ -132,7 +208,7 @@ impl MessageWriter {
                 if let Err(error) = write_batch(
                     &db,
                     &session_id,
-                    &server_id,
+                    owner.server_id(),
                     &batch,
                     &mut tracker,
                     sink.as_ref(),
@@ -171,21 +247,15 @@ impl MessageWriter {
 async fn open_session_span(
     db: &Db,
     tracker: &mut SpanTracker,
-    session_id: &str,
-    server_id: &str,
+    owner: &SessionOwner,
 ) -> DbResult<()> {
-    let name: Option<String> = sqlx::query_scalar("SELECT name FROM servers WHERE id = ?")
-        .bind(server_id)
-        .fetch_optional(db.pool())
-        .await?;
+    let id_attribute = match owner.kind {
+        OwnerKind::Server => "serverId",
+        OwnerKind::Mock => "mockId",
+    };
     let mut conn = db.pool().acquire().await?;
     tracker
-        .open_session(
-            &mut conn,
-            name.as_deref().unwrap_or(session_id),
-            server_id,
-            now_ms(),
-        )
+        .open_session(&mut conn, &owner.name, (id_attribute, &owner.id), now_ms())
         .await
 }
 
@@ -227,8 +297,8 @@ async fn write_batch(
             )
             .await?;
         let id: i64 = sqlx::query_scalar(
-            "INSERT INTO messages (session_id, span_id, direction, jsonrpc_id, method, payload, bytes, is_error, tokens, token_source, ts) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+            "INSERT INTO messages (session_id, span_id, direction, jsonrpc_id, method, payload, bytes, is_error, tokens, token_source, ts, mark) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(session_id)
         .bind(&span_id)
@@ -241,6 +311,7 @@ async fn write_batch(
         .bind(message.tokens)
         .bind(TokenSource::Estimate.as_str())
         .bind(message.ts)
+        .bind(message.mark.map(MessageMark::as_str))
         .fetch_one(&mut *tx)
         .await?;
         records.push(MessageRecord {
@@ -258,6 +329,7 @@ async fn write_batch(
             tokens: Some(message.tokens),
             token_source: Some(TokenSource::Estimate),
             span_id,
+            mark: message.mark,
         });
     }
     tx.commit().await?;
@@ -309,6 +381,7 @@ type MessageRow = (
     Option<i64>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 
 /// Reads recorded messages. Responses carry `duration_ms`, measured from their request.
@@ -317,7 +390,7 @@ pub async fn query_messages(db: &Db, filter: &MessageFilter) -> DbResult<Vec<Mes
         "SELECT m.id, m.session_id, COALESCE((SELECT server_id FROM sessions WHERE id = m.session_id), ''), m.direction, m.jsonrpc_id, m.method, m.payload, m.bytes, m.is_error, m.ts, \
          (SELECT m.ts - r.ts FROM messages r WHERE r.session_id = m.session_id AND r.jsonrpc_id = m.jsonrpc_id \
             AND r.method IS NOT NULL AND r.direction != m.direction AND r.id < m.id \
-            ORDER BY r.id DESC LIMIT 1) AS duration, m.tokens, m.token_source, m.span_id \
+            ORDER BY r.id DESC LIMIT 1) AS duration, m.tokens, m.token_source, m.span_id, m.mark \
          FROM messages m WHERE 1 = 1",
     );
     if let Some(session) = &filter.session_id {
@@ -392,6 +465,7 @@ pub async fn query_messages(db: &Db, filter: &MessageFilter) -> DbResult<Vec<Mes
                 tokens,
                 token_source,
                 span_id,
+                mark,
             )| {
                 MessageRecord {
                     id,
@@ -412,6 +486,7 @@ pub async fn query_messages(db: &Db, filter: &MessageFilter) -> DbResult<Vec<Mes
                     tokens,
                     token_source: token_source.as_deref().and_then(TokenSource::parse),
                     span_id,
+                    mark: mark.as_deref().and_then(MessageMark::parse),
                 }
             },
         )
@@ -644,12 +719,7 @@ mod tests {
     }
 
     fn message(direction: Direction, payload: serde_json::Value) -> RecordedMessage {
-        RecordedMessage {
-            direction,
-            ts: now_ms(),
-            bytes: payload.to_string().len(),
-            payload,
-        }
+        timed(direction, now_ms(), payload)
     }
 
     #[tokio::test]
@@ -659,7 +729,7 @@ mod tests {
         let writer = MessageWriter::spawn(
             db.clone(),
             session,
-            "srv".into(),
+            SessionOwner::server("srv", "S"),
             Redactor::default(),
             sink.clone(),
         );
@@ -710,7 +780,7 @@ mod tests {
         let writer = MessageWriter::spawn(
             db.clone(),
             session,
-            "srv".into(),
+            SessionOwner::server("srv", "S"),
             redactor,
             Arc::new(CollectingSink::default()),
         );
@@ -733,7 +803,7 @@ mod tests {
         let writer = MessageWriter::spawn(
             db.clone(),
             session,
-            "srv".into(),
+            SessionOwner::server("srv", "S"),
             Redactor::default(),
             Arc::new(CollectingSink::default()),
         );
@@ -756,7 +826,7 @@ mod tests {
         let writer = MessageWriter::spawn(
             db.clone(),
             session,
-            "srv".into(),
+            SessionOwner::server("srv", "S"),
             Redactor::default(),
             sink.clone(),
         );
@@ -800,19 +870,14 @@ mod tests {
     }
 
     fn timed(direction: Direction, ts: i64, payload: serde_json::Value) -> RecordedMessage {
-        RecordedMessage {
-            direction,
-            ts,
-            bytes: payload.to_string().len(),
-            payload,
-        }
+        RecordedMessage::new(direction, ts, payload)
     }
 
     async fn record_all(db: &Db, session: &str, messages: Vec<RecordedMessage>) {
         let writer = MessageWriter::spawn(
             db.clone(),
             session.to_owned(),
-            "srv".into(),
+            SessionOwner::server("srv", "S"),
             Redactor::default(),
             Arc::new(CollectingSink::default()),
         );
@@ -1097,7 +1162,7 @@ mod tests {
         let writer = MessageWriter::spawn(
             db.clone(),
             session,
-            "srv".into(),
+            SessionOwner::server("srv", "S"),
             Redactor::default(),
             Arc::new(CollectingSink::default()),
         );
@@ -1341,6 +1406,103 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, ["m3", "m4"]);
+    }
+
+    /// A database at `path` with the mock `m`, named "Shop", and its open session `sess`.
+    async fn mock_session(path: &std::path::Path) -> (Db, SessionOwner) {
+        let db = Db::open(path).await.unwrap();
+        sqlx::query(
+            "INSERT INTO mocks (id, name, name_key, created_at) VALUES ('m', 'Shop', 'shop', 1)",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let owner = SessionOwner::mock("m", "Shop");
+        start_client_session(&db, "sess", &owner).await.unwrap();
+        (db, owner)
+    }
+
+    async fn record_at(db: &Db, owner: SessionOwner, ts: i64) -> Vec<MessageRecord> {
+        let sink = Arc::new(CollectingSink::default());
+        let writer = MessageWriter::spawn(
+            db.clone(),
+            "sess".into(),
+            owner,
+            Redactor::default(),
+            sink.clone(),
+        );
+        let request = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a"}});
+        let answer = json!({"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"no"}});
+        writer.recorder().record(RecordedMessage {
+            mark: Some(MessageMark::NoMatch),
+            ..timed(Direction::Out, ts, request)
+        });
+        writer.recorder().record(timed(Direction::In, ts, answer));
+        writer.finish().await;
+        let events = sink.messages.lock().unwrap();
+        events.clone()
+    }
+
+    #[tokio::test]
+    async fn a_mark_is_sent_live_and_is_still_there_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("studio.sqlite");
+        let marks = |records: &[MessageRecord]| records.iter().map(|r| r.mark).collect::<Vec<_>>();
+        let (db, owner) = mock_session(&path).await;
+
+        let live = record_at(&db, owner, now_ms()).await;
+        db.pool().close().await;
+        let db = Db::open(&path).await.unwrap();
+        let stored = query_messages(&db, &MessageFilter::default())
+            .await
+            .unwrap();
+
+        assert_eq!(marks(&live), [Some(MessageMark::NoMatch), None]);
+        assert_eq!(marks(&stored), [Some(MessageMark::NoMatch), None]);
+        assert!(live.iter().chain(&stored).all(|r| r.server_id.is_empty()));
+    }
+
+    #[tokio::test]
+    async fn the_trace_of_a_mock_session_has_the_name_of_the_mock() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, owner) = mock_session(&dir.path().join("studio.sqlite")).await;
+
+        record_at(&db, owner, now_ms()).await;
+
+        let filter = trace::SpanFilter {
+            roots_only: true,
+            ..Default::default()
+        };
+        let roots = trace::query_spans(&db, &filter).await.unwrap();
+        assert_eq!(roots.len(), 1);
+        assert_eq!(roots[0].name, "Shop");
+        assert_eq!(
+            roots[0].attributes.0,
+            json!({"mockId": "m", "sessionId": "sess"})
+        );
+    }
+
+    #[tokio::test]
+    async fn retention_removes_old_sessions_of_a_mock_and_keeps_the_mock() {
+        let dir = tempfile::tempdir().unwrap();
+        let (db, owner) = mock_session(&dir.path().join("studio.sqlite")).await;
+        let old = now_ms() - 40 * 24 * 60 * 60 * 1000;
+        record_at(&db, owner.clone(), old).await;
+        sqlx::query("UPDATE sessions SET ended_at = ?")
+            .bind(old)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        start_client_session(&db, "new", &owner).await.unwrap();
+
+        assert_eq!(cleanup(&db, RetentionPolicy::default()).await.unwrap(), 2);
+
+        let left: Vec<String> =
+            sqlx::query_scalar("SELECT id FROM sessions UNION ALL SELECT id FROM mocks")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(left, ["new", "m"]);
     }
 
     fn request(id: i64, method: &str, params: serde_json::Value) -> RecordedMessage {

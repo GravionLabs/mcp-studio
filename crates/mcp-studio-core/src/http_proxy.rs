@@ -11,17 +11,18 @@
 //! domain at 127.0.0.1 (DNS rebinding) would otherwise use the server with the user's credentials.
 //!
 //! The same endpoint serves the mocks of [`crate::mock`] at `/mock/<name>`, with the same checks of
-//! `Host` and `Origin`. A mock takes `POST` only, answers with JSON and assigns no session id;
-//! nothing about these requests is recorded.
+//! `Host` and `Origin`. A mock takes `POST` only, answers with JSON and assigns no session id. Its
+//! traffic is recorded after the answer, by a task of its own, so that a slow or failing write never
+//! delays or fails the answer.
 //!
-//! What goes into one recording: a client with a session (`initialize`, `Mcp-Session-Id`) has one per
+//! What goes into one recording, of a server and of a mock: a client with a session (`initialize`, `Mcp-Session-Id`) has one per
 //! session. A stateless client (2026-07-28) has neither, so it has one per client info and peer
 //! address. A recording ends on `DELETE` or after 15 minutes without a request.
 
 use std::{
     collections::{hash_map::Entry, HashMap},
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::Duration,
 };
 
@@ -36,14 +37,18 @@ use axum::{
 #[allow(deprecated)]
 use azure_core::credentials::TokenCredential;
 use futures_util::StreamExt;
-use tokio::{net::TcpListener, time::Instant};
+use tokio::{
+    net::TcpListener,
+    sync::{mpsc, oneshot},
+    time::Instant,
+};
 
 use crate::{
     azure_auth::{self, TokenCache},
     db::{new_id, now_ms, Db, DbError, DbResult},
     environments::Environments,
     events::EventSink,
-    message_store::MessageWriter,
+    message_store::{end_session, start_client_session, MessageWriter, SessionOwner},
     mock::{self, Mock},
     oauth::{KeyringCredentialStore, TokenSource},
     recording::{Direction, RecordedMessage, Recorder},
@@ -77,7 +82,7 @@ const HOP_BY_HOP: [&str; 9] = [
     "host",
 ];
 
-/// Which requests of a server share a recording.
+/// Which requests to a server or a mock share a recording.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ClientKey {
     /// An `initialize` that is not answered yet; holds the id of its own recording, so that two
@@ -92,7 +97,7 @@ enum ClientKey {
     Stateless(IpAddr, Option<(String, String)>),
 }
 
-/// (server id, client)
+/// (id of the server or mock, client)
 type RecordingKey = (String, ClientKey);
 
 /// What a request says about who sent it.
@@ -125,6 +130,28 @@ impl RequestFacts {
         }
     }
 
+    /// The recording the request belongs to. `new_id` is the one a new recording would have, and
+    /// `is_open` says which recordings there are.
+    fn recording_key(
+        &self,
+        owner_id: &str,
+        new_id: &str,
+        is_open: impl Fn(&RecordingKey) -> bool,
+    ) -> RecordingKey {
+        let handshake = (owner_id.to_owned(), ClientKey::Handshake(self.peer));
+        let client = if self.is_initialize {
+            // A new `initialize` always starts a new recording.
+            ClientKey::Initializing(new_id.to_owned())
+        } else if let Some(id) = &self.session {
+            ClientKey::Session(id.clone())
+        } else if self.may_follow_a_handshake() && is_open(&handshake) {
+            return handshake;
+        } else {
+            ClientKey::Stateless(self.peer, self.client_info.clone())
+        };
+        (owner_id.to_owned(), client)
+    }
+
     /// Whether the request can be one of a client that did the `initialize` handshake.
     fn may_follow_a_handshake(&self) -> bool {
         self.client_info.is_none()
@@ -142,6 +169,17 @@ struct ProxySession {
     /// As stored in the database.
     protocol_version: Option<String>,
     last_used: Instant,
+}
+
+/// What the task that records the mocks is told, in the order it happened.
+enum MockTraffic {
+    Exchange {
+        owner: SessionOwner,
+        facts: RequestFacts,
+        messages: Vec<RecordedMessage>,
+    },
+    /// Everything before this is recorded when the sender is answered.
+    Flush(oneshot::Sender<()>),
 }
 
 struct Inner {
@@ -163,6 +201,7 @@ struct Inner {
     azure: tokio::sync::Mutex<HashMap<String, Arc<TokenCache>>>,
     /// Replaces the Azure developer tools as the token source (tests).
     azure_credential: Mutex<Option<Arc<dyn TokenCredential>>>,
+    mock_traffic: mpsc::UnboundedSender<MockTraffic>,
 }
 
 /// The local HTTP endpoint. Cheap to clone.
@@ -191,6 +230,7 @@ impl HttpProxy {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| DbError::Connection(e.to_string()))?;
+        let (mock_traffic, traffic) = mpsc::unbounded_channel();
         let inner = Arc::new(Inner {
             db,
             registry,
@@ -204,7 +244,9 @@ impl HttpProxy {
             oauth: Default::default(),
             azure: Default::default(),
             azure_credential: Mutex::new(None),
+            mock_traffic,
         });
+        tokio::spawn(record_mocks(Arc::downgrade(&inner), traffic));
         let router = Router::new()
             .route("/mcp/{server}", any(forward))
             .route("/mock/{name}", any(serve_mock))
@@ -257,6 +299,15 @@ impl HttpProxy {
 
     /// Ends all sessions (app shutdown).
     pub async fn shutdown(&self) {
+        let (done, flushed) = oneshot::channel();
+        if self
+            .inner
+            .mock_traffic
+            .send(MockTraffic::Flush(done))
+            .is_ok()
+        {
+            let _ = flushed.await;
+        }
         let sessions: Vec<ProxySession> = self
             .inner
             .sessions
@@ -297,11 +348,7 @@ impl HttpProxy {
 }
 
 async fn end(db: &Db, session: ProxySession) {
-    let _ = sqlx::query("UPDATE sessions SET ended_at = ? WHERE id = ?")
-        .bind(now_ms())
-        .bind(&session.session_id)
-        .execute(db.pool())
-        .await;
+    let _ = end_session(db, &session.session_id).await;
     drop(session.recorder);
     if let Some(writer) = session.writer {
         writer.finish().await;
@@ -384,13 +431,14 @@ async fn forward(
 
 async fn serve_mock(
     State(inner): State<Arc<Inner>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     Path(name): Path<String>,
     request: Request,
 ) -> Response {
     if let Err(message) = check_local(request.headers(), request.uri(), inner.port) {
         return error(StatusCode::FORBIDDEN, message);
     }
-    match handle_mock(&inner, &name, request).await {
+    match handle_mock(&inner, &name, peer.ip(), request).await {
         Ok(response) => response,
         Err((status, message)) => error(status, message),
     }
@@ -399,10 +447,11 @@ async fn serve_mock(
 async fn handle_mock(
     inner: &Inner,
     name: &str,
+    peer: IpAddr,
     request: Request,
 ) -> Result<Response, (StatusCode, String)> {
     let internal = |e: DbError| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
-    let id = mock::find(&inner.db, name)
+    let owner = mock::find(&inner.db, name)
         .await
         .map_err(internal)?
         .ok_or_else(|| {
@@ -419,7 +468,17 @@ async fn handle_mock(
             .insert(header::ALLOW, HeaderValue::from_static("POST"));
         return Ok(response);
     }
-    let body = read_body(request.into_body()).await?;
+    let (parts, body) = request.into_parts();
+    let body = read_body(body).await?;
+    let received = now_ms();
+    let record = |message: &serde_json::Value, marks: &[_], answer: Option<&serde_json::Value>| {
+        // The task ends only with the endpoint.
+        let _ = inner.mock_traffic.send(MockTraffic::Exchange {
+            owner: owner.clone(),
+            facts: RequestFacts::read(&parts.headers, mock::messages_of(message), peer),
+            messages: mock::exchange(received, message, marks, answer),
+        });
+    };
     let json = |status: StatusCode, value: &serde_json::Value| {
         Response::builder()
             .status(status)
@@ -430,18 +489,75 @@ async fn handle_mock(
     let Ok(message) = serde_json::from_slice::<serde_json::Value>(&body) else {
         let value =
             mock::error_response(&serde_json::Value::Null, mock::PARSE_ERROR, "invalid JSON");
+        let text = String::from_utf8_lossy(&body).into_owned();
+        record(&serde_json::Value::String(text), &[], Some(&value));
         return Ok(json(StatusCode::BAD_REQUEST, &value));
     };
-    let answer = mock::answer(&inner.db, &id, &message)
-        .await
-        .map_err(internal)?;
-    Ok(match answer {
+    let answer = match mock::answer(&inner.db, &owner.id, &message).await {
+        Ok(answer) => answer,
+        Err(error) => {
+            record(&message, &[], None);
+            return Err(internal(error));
+        }
+    };
+    record(&message, &answer.marks, answer.message.as_ref());
+    Ok(match answer.message {
         None => Response::builder()
             .status(StatusCode::ACCEPTED)
             .body(Body::empty())
             .expect("static response"),
         Some(answer) => json(StatusCode::OK, &answer),
     })
+}
+
+/// Records the exchanges with mocks until the endpoint is gone.
+async fn record_mocks(inner: Weak<Inner>, mut traffic: mpsc::UnboundedReceiver<MockTraffic>) {
+    while let Some(next) = traffic.recv().await {
+        match next {
+            MockTraffic::Flush(done) => {
+                let _ = done.send(());
+            }
+            MockTraffic::Exchange {
+                owner,
+                facts,
+                messages,
+            } => {
+                let Some(inner) = inner.upgrade() else { break };
+                if let Err((_, error)) = record_exchange(&inner, &owner, &facts, messages).await {
+                    eprintln!(
+                        "mcp-studio: failed to record the mock \"{}\": {error}",
+                        owner.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+async fn record_exchange(
+    inner: &Inner,
+    owner: &SessionOwner,
+    facts: &RequestFacts,
+    messages: Vec<RecordedMessage>,
+) -> Result<(), (StatusCode, String)> {
+    // The mock knows no secret: those of the recorded server are masked in its responses.
+    let redactor = Redactor::default();
+    let (session_id, recorder) = session_recorder(inner, owner, &redactor, facts).await?;
+    let requests = messages
+        .iter()
+        .filter(|m| m.direction == Direction::Out)
+        .map(|m| &m.payload);
+    let ids = describing_ids(requests);
+    let recorder = describing(inner, recorder, ids, &session_id, &redactor);
+    for message in messages {
+        recorder.record(message);
+    }
+    if facts.is_initialize {
+        // A mock assigns no session id.
+        let key = (owner.id.clone(), ClientKey::Handshake(facts.peer));
+        rekey(inner, &session_id, key).await;
+    }
+    Ok(())
 }
 
 async fn read_body(body: Body) -> Result<Bytes, (StatusCode, String)> {
@@ -483,17 +599,14 @@ async fn handle(
 
     let messages = json_messages(&body);
     let facts = RequestFacts::read(&parts.headers, &messages, peer);
-    let (session_id, recorder) = session_recorder(inner, &server, &prepared, &facts).await?;
-    // The answers to these describe the server.
-    let describing: Vec<serde_json::Value> = messages
-        .iter()
-        .filter(|m| m["method"] == "initialize" || m["method"] == "server/discover")
-        .filter_map(|m| m.get("id").cloned())
-        .collect();
+    let owner = SessionOwner::server(&server.id, &server.input.name);
+    let (session_id, recorder) =
+        session_recorder(inner, &owner, &prepared.redactor, &facts).await?;
+    let describing_ids = describing_ids(&messages);
 
     if parts.method == Method::POST {
         for message in messages {
-            recorder.record(recorded(Direction::Out, message));
+            recorder.record(RecordedMessage::new(Direction::Out, now_ms(), message));
         }
     }
 
@@ -556,17 +669,13 @@ async fn handle(
 
     let is_sse =
         header_text(&headers, "content-type").is_some_and(|t| t.starts_with("text/event-stream"));
-    let recorder: Arc<dyn Recorder> = if describing.is_empty() {
-        recorder
-    } else {
-        Arc::new(ServerDescription {
-            inner: recorder,
-            ids: describing,
-            db: inner.db.clone(),
-            session_id,
-            redactor: prepared.redactor.clone(),
-        })
-    };
+    let recorder = describing(
+        inner,
+        recorder,
+        describing_ids,
+        &session_id,
+        &prepared.redactor,
+    );
     let tap = Tap::new(recorder, is_sse);
     let stream = response.bytes_stream().map(move |chunk| {
         chunk
@@ -736,15 +845,6 @@ fn is_hop_by_hop(name: &reqwest::header::HeaderName) -> bool {
     HOP_BY_HOP.contains(&name.as_str())
 }
 
-fn recorded(direction: Direction, payload: serde_json::Value) -> RecordedMessage {
-    RecordedMessage {
-        direction,
-        ts: now_ms(),
-        bytes: payload.to_string().len(),
-        payload,
-    }
-}
-
 /// JSON-RPC messages in a request body (a single message or a batch).
 fn json_messages(body: &[u8]) -> Vec<serde_json::Value> {
     match serde_json::from_slice::<serde_json::Value>(body) {
@@ -779,42 +879,25 @@ async fn prepare_server(inner: &Inner, server: &ServerDefinition) -> DbResult<Pr
 /// The id and recorder of the recording this request belongs to, creating it when needed.
 async fn session_recorder(
     inner: &Inner,
-    server: &ServerDefinition,
-    prepared: &Prepared,
+    owner: &SessionOwner,
+    redactor: &Redactor,
     facts: &RequestFacts,
 ) -> Result<(String, Arc<dyn Recorder>), (StatusCode, String)> {
     let internal = |e: sqlx::Error| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let mut all = inner.sessions.lock().await;
     let session_id = new_id();
-    let client = if facts.is_initialize {
-        // A new `initialize` always starts a new recording.
-        ClientKey::Initializing(session_id.clone())
-    } else if let Some(id) = &facts.session {
-        ClientKey::Session(id.clone())
-    } else if facts.may_follow_a_handshake()
-        && all.contains_key(&(server.id.clone(), ClientKey::Handshake(facts.peer)))
-    {
-        ClientKey::Handshake(facts.peer)
-    } else {
-        ClientKey::Stateless(facts.peer, facts.client_info.clone())
-    };
-    let session = match all.entry((server.id.clone(), client)) {
+    let key = facts.recording_key(&owner.id, &session_id, |key| all.contains_key(key));
+    let session = match all.entry(key) {
         Entry::Occupied(entry) => entry.into_mut(),
         Entry::Vacant(entry) => {
-            sqlx::query(
-                "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, 'proxy', ?)",
-            )
-            .bind(&session_id)
-            .bind(&server.id)
-            .bind(now_ms())
-            .execute(inner.db.pool())
-            .await
-            .map_err(internal)?;
+            start_client_session(&inner.db, &session_id, owner)
+                .await
+                .map_err(internal)?;
             let writer = MessageWriter::spawn(
                 inner.db.clone(),
                 session_id.clone(),
-                server.id.clone(),
-                prepared.redactor.clone(),
+                owner.clone(),
+                redactor.clone(),
                 inner.sink.clone(),
             );
             entry.insert(ProxySession {
@@ -830,7 +913,7 @@ async fn session_recorder(
     let version = facts
         .protocol_version
         .as_deref()
-        .map(|v| prepared.redactor.redact(v));
+        .map(|v| redactor.redact(v));
     if version.is_some() && version != session.protocol_version {
         sqlx::query("UPDATE sessions SET protocol_version = ? WHERE id = ?")
             .bind(&version)
@@ -867,6 +950,37 @@ async fn rekey(inner: &Inner, session_id: &str, to: RecordingKey) {
         let db = inner.db.clone();
         tokio::spawn(async move { end(&db, previous).await });
     }
+}
+
+/// The ids of the requests whose answers describe the server.
+fn describing_ids<'a>(
+    requests: impl IntoIterator<Item = &'a serde_json::Value>,
+) -> Vec<serde_json::Value> {
+    requests
+        .into_iter()
+        .filter(|m| m["method"] == "initialize" || m["method"] == "server/discover")
+        .filter_map(|m| m.get("id").cloned())
+        .collect()
+}
+
+/// `recorder`, which also stores what the answers to `ids` say about the server.
+fn describing(
+    inner: &Inner,
+    recorder: Arc<dyn Recorder>,
+    ids: Vec<serde_json::Value>,
+    session_id: &str,
+    redactor: &Redactor,
+) -> Arc<dyn Recorder> {
+    if ids.is_empty() {
+        return recorder;
+    }
+    Arc::new(ServerDescription {
+        inner: recorder,
+        ids,
+        db: inner.db.clone(),
+        session_id: session_id.to_owned(),
+        redactor: redactor.clone(),
+    })
 }
 
 /// Records the answers to `initialize` and `server/discover` and stores what they say about the
@@ -958,7 +1072,8 @@ impl Tap {
                 .collect();
             if !data.is_empty() {
                 if let Ok(value) = serde_json::from_str::<serde_json::Value>(&data.join("\n")) {
-                    self.recorder.record(recorded(Direction::In, value));
+                    self.recorder
+                        .record(RecordedMessage::new(Direction::In, now_ms(), value));
                 }
             }
             let consumed = text[..end].len()
@@ -979,7 +1094,8 @@ impl Drop for Tap {
             let buffer = self.buffer.lock().unwrap();
             if !buffer.is_empty() {
                 for message in json_messages(&buffer) {
-                    self.recorder.record(recorded(Direction::In, message));
+                    self.recorder
+                        .record(RecordedMessage::new(Direction::In, now_ms(), message));
                 }
             }
         }
@@ -1007,6 +1123,85 @@ mod tests {
             headers.insert(header::ORIGIN, origin.parse().unwrap());
         }
         check_local(&headers, &Uri::from_static("/mcp/demo"), 38465)
+    }
+
+    const PEER: IpAddr = IpAddr::V4(std::net::Ipv4Addr::LOCALHOST);
+
+    fn facts(headers: &[(&'static str, &str)], message: serde_json::Value) -> RequestFacts {
+        let headers = headers
+            .iter()
+            .map(|(name, value)| (HeaderName::from_static(name), value.parse().unwrap()))
+            .collect();
+        RequestFacts::read(&headers, &[message], PEER)
+    }
+
+    #[test]
+    fn requests_are_grouped_per_client_and_per_server_or_mock() {
+        let list = serde_json::json!({"id": 1, "method": "tools/list"});
+        let initialize = serde_json::json!({"id": 1, "method": "initialize"});
+        let named = serde_json::json!({"id": 1, "method": "tools/list", "params": {"_meta": {
+            CLIENT_INFO_META: {"name": "claude", "version": "2"}
+        }}});
+        let ada = Some(("claude".to_owned(), "2".to_owned()));
+        // A client of the server did the handshake, and one of the mock.
+        let both = ["server", "mock"].map(|id| (id.to_owned(), ClientKey::Handshake(PEER)));
+        // Only the client of the server did.
+        let server_only = &both[..1];
+
+        for (owner, open, request, expected) in [
+            (
+                "server",
+                &both[..],
+                facts(&[], initialize.clone()),
+                ClientKey::Initializing("new".into()),
+            ),
+            (
+                "mock",
+                &both[..],
+                facts(&[], initialize),
+                ClientKey::Initializing("new".into()),
+            ),
+            (
+                "server",
+                server_only,
+                facts(&[], list.clone()),
+                ClientKey::Handshake(PEER),
+            ),
+            (
+                "mock",
+                &both[..],
+                facts(&[], list.clone()),
+                ClientKey::Handshake(PEER),
+            ),
+            // The handshake with the server is none with the mock.
+            (
+                "mock",
+                server_only,
+                facts(&[], list.clone()),
+                ClientKey::Stateless(PEER, None),
+            ),
+            (
+                "mock",
+                &both[..],
+                facts(&[], named),
+                ClientKey::Stateless(PEER, ada),
+            ),
+            (
+                "mock",
+                &both[..],
+                facts(&[(PROTOCOL_VERSION_HEADER, "2026-07-28")], list.clone()),
+                ClientKey::Stateless(PEER, None),
+            ),
+            (
+                "server",
+                &both[..],
+                facts(&[(SESSION_ID_HEADER, "abc")], list),
+                ClientKey::Session("abc".into()),
+            ),
+        ] {
+            let key = request.recording_key(owner, "new", |key| open.contains(key));
+            assert_eq!(key, (owner.to_owned(), expected));
+        }
     }
 
     #[test]

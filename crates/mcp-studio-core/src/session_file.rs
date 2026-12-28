@@ -64,7 +64,7 @@ const MASKED: &str = "\u{e000}masked\u{e000}";
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
     pub id: String,
-    /// `studio`, `proxy` or `imported`.
+    /// `studio`, `proxy`, `imported` or `mock` (a client of a mock).
     pub origin: String,
     #[specta(type = u32)]
     pub started_at: i64,
@@ -73,7 +73,8 @@ pub struct SessionSummary {
     pub ended_at: Option<i64>,
     #[specta(type = u32)]
     pub messages: i64,
-    /// Name of the server: the registered one, or the one the imported file names.
+    /// Name of the server: the registered one, or the one the imported file names. For a session of
+    /// a mock, the name of the mock.
     pub server_name: String,
     /// Name of the file of an imported session.
     pub file_name: Option<String>,
@@ -144,13 +145,15 @@ type SummaryRow = (
     Option<String>,
 );
 
-/// The sessions of a server, or without one all sessions, also the imported ones; newest first.
+/// The sessions of a server, or without one all sessions, also the imported ones and those of mocks; newest
+/// first.
 pub async fn sessions(db: &Db, server_id: Option<&str>) -> DbResult<Vec<SessionSummary>> {
     let rows: Vec<SummaryRow> = sqlx::query_as(
         "SELECT s.id, s.origin, s.started_at, s.ended_at, \
          (SELECT COUNT(*) FROM messages m WHERE m.session_id = s.id), \
-         COALESCE(v.name, s.imported_server, ''), s.imported_file \
+         COALESCE(v.name, k.name, s.imported_server, ''), s.imported_file \
          FROM sessions s LEFT JOIN servers v ON v.id = s.server_id \
+         LEFT JOIN mocks k ON k.id = s.mock_id \
          WHERE ?1 IS NULL OR s.server_id = ?1 \
          ORDER BY s.started_at DESC, s.rowid DESC",
     )
@@ -460,8 +463,14 @@ async fn document(
     .await?;
     let (server_id, origin, started_at, ended_at, protocol_version, server_info) =
         row.ok_or_else(|| DbError::NotFound(format!("session {session_id}")))?;
-    let server_id = server_id
-        .ok_or_else(|| DbError::Invalid("an imported session cannot be exported".into()))?;
+    let server_id = server_id.ok_or_else(|| {
+        let what = if origin == "mock" {
+            "a session of a mock"
+        } else {
+            "an imported session"
+        };
+        DbError::Invalid(format!("{what} cannot be exported"))
+    })?;
     let server = Registry::new(db.clone()).get(&server_id).await?;
     let mut masker = Masker::new(known_secrets(db, secrets, &server).await?);
 
@@ -1890,7 +1899,9 @@ mod tests {
     use crate::{
         environments::EnvironmentInput,
         events::NullSink,
-        message_store::{cleanup, query_messages, MessageFilter, MessageWriter, RetentionPolicy},
+        message_store::{
+            cleanup, query_messages, MessageFilter, MessageWriter, RetentionPolicy, SessionOwner,
+        },
         recording::RecordedMessage,
         registry::{ServerInput, TransportKind},
         secrets::MemoryStore,
@@ -2911,6 +2922,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_session_of_a_mock_is_listed_with_its_name_and_not_exported() {
+        let f = fixture().await;
+        sqlx::raw_sql(
+            "INSERT INTO mocks (id, name, name_key, created_at) VALUES ('m', 'Shop', 'shop', 1);
+             INSERT INTO sessions (id, mock_id, origin, started_at) VALUES ('of-mock', 'm', 'mock', 9000);",
+        )
+        .execute(f.db.pool())
+        .await
+        .unwrap();
+
+        let all = sessions(&f.db, None).await.unwrap();
+        let listed = all.iter().find(|s| s.id == "of-mock").unwrap();
+        assert_eq!(
+            (listed.origin.as_str(), listed.server_name.as_str()),
+            ("mock", "Shop")
+        );
+        // The export dialog offers the sessions of a server.
+        let of_server = sessions(&f.db, Some(&f.server_id)).await.unwrap();
+        assert!(of_server.iter().all(|s| s.id != "of-mock"));
+        let refused = preview(&f.db, &f.store, "of-mock", &MaskingRules::default()).await;
+        assert!(refused
+            .unwrap_err()
+            .to_string()
+            .contains("a session of a mock cannot be exported"));
+    }
+
+    #[tokio::test]
     async fn a_numeric_secret_masked_when_recorded_does_not_stop_the_export() {
         let mut input = input();
         input.env = BTreeMap::from([("PIN".into(), "keyring:number".into())]);
@@ -2919,21 +2957,20 @@ mod tests {
         let writer = MessageWriter::spawn(
             f.db.clone(),
             "sess".into(),
-            f.server_id.clone(),
+            SessionOwner::server(&f.server_id, "S"),
             Redactor::new(["90817263".to_owned()]),
             Arc::new(NullSink),
         );
-        writer.recorder().record(RecordedMessage {
-            direction: Direction::Out,
-            bytes: 0,
-            ts: 1500,
-            payload: json!({
+        writer.recorder().record(RecordedMessage::new(
+            Direction::Out,
+            1500,
+            json!({
                 "pin": 90817263,
                 "longer": [-1908172634.5, "\"90817263", 1],
                 "text": "Result: {\"pin\": 90817263, \"name\": \"Cookie\", \"value\": \"LEAK\"}",
                 "whole": "{\"pin\": 90817263}",
             }),
-        });
+        ));
         writer.finish().await;
 
         let (text, _) = f.export().await;
@@ -3430,7 +3467,7 @@ mod tests {
         let writer = MessageWriter::spawn(
             f.db.clone(),
             "sess".into(),
-            f.server_id.clone(),
+            SessionOwner::server(&f.server_id, "S"),
             Redactor::default(),
             Arc::new(NullSink),
         );
@@ -3451,12 +3488,9 @@ mod tests {
                 json!({"jsonrpc": "2.0", "method": "notifications/message", "params": {"z": 1.5, "a": "ä <b>"}}),
             ),
         ] {
-            writer.recorder().record(RecordedMessage {
-                direction,
-                ts,
-                bytes: 0,
-                payload,
-            });
+            writer
+                .recorder()
+                .record(RecordedMessage::new(direction, ts, payload));
         }
         writer.finish().await;
         sqlx::query("UPDATE messages SET tokens = 99, token_source = 'exact' WHERE id = 1")

@@ -187,6 +187,11 @@ A mock answers from a recorded session, so a client can be tried without the rea
    configuration. Over stdio the client starts `mcp-studio-proxy --mock <name>`; over Streamable HTTP
    it uses the address of the mock. MCP Studio must be running in both cases.
 
+The inspector shows what clients ask a mock, live and with one session per client; **Sessions…** lists
+them under the name of the mock. A request the mock had no recorded response for is marked **no
+match**, so you see what the recording lacks. These sessions cannot be exported or made into another
+mock. The history retention applies to them, and removing the mock removes them.
+
 The mock keeps its own copy, so it stays when the history retention removes the session. It answers a
 request with the response recorded for the same method and parameters (the order of keys and
 `params._meta` do not count), the first one when it was recorded more than once. `ping` is always

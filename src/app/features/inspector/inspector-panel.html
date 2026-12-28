@@ -103,8 +103,13 @@
           message.direction === "out" ? "→" : "←"
         }}</span>
         <span class="text" [class]="info.kind" [title]="info.text">{{ info.text }}</span>
-        @if (imported(message); as origin) {
-          <span class="meta muted imported" [title]="origin">imported</span>
+        @if (serverless(message); as session) {
+          <span class="meta muted serverless" [title]="session.source">{{ session.origin }}</span>
+        }
+        @if (matchMark(message); as text) {
+          <span class="meta mark" title="The mock holds no recorded response for this request">{{
+            text
+          }}</span>
         }
         @if (mark(message); as text) {
           <span class="meta mark" title="The result breaks the outputSchema of the tool">{{
@@ -152,7 +157,8 @@
           <span class="muted">#{{ d.message.jsonrpcId ?? "–" }}</span></span
         >
         <span class="muted"
-          >{{ imported(d.message) ?? serverName(d.message.serverId) }} · {{ clock(d.message.ts) }} ·
+          >{{ serverless(d.message)?.source ?? serverName(d.message.serverId) }} ·
+          {{ clock(d.message.ts) }} ·
           {{ bytes(d.message.bytes) }}
           @if (d.message.tokens !== null) {
             ·
@@ -176,6 +182,14 @@
           <button type="button" class="ghost" (click)="copy(d.text)">Copy JSON</button>
         }
       </div>
+      @if (matchMark(d.message); as text) {
+        <div class="summary invalid">
+          <p role="status">
+            <strong>{{ text }}</strong
+            >: the mock holds no recorded response for this request
+          </p>
+        </div>
+      }
       @if (callCost(d.message); as call) {
         <p class="muted summary">
           This call (arguments and result): <strong>{{ call }}</strong>
