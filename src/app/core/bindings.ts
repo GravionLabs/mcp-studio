@@ -580,6 +580,30 @@ export type MaskingRules = {
 	paths: string[],
 };
 
+/**  A server that is not saved yet, made from a package. The user checks and completes it. */
+export type McpRegistryDraft = {
+	input: ServerInput,
+	/**  The names in `input.env` whose values belong in the keyring. */
+	secretEnv: string[],
+	/**  Each is `<name>` in `input.args`. */
+	missingArgs: McpRegistryMissingArg[],
+	/**  Each is empty in `input.env`. */
+	missingEnv: McpRegistryMissingEnv[],
+};
+
+/**  A value of the arguments that only the user can give. */
+export type McpRegistryMissingArg = {
+	name: string,
+	secret: boolean,
+};
+
+/**  An environment variable whose value only the user can give. */
+export type McpRegistryMissingEnv = {
+	name: string,
+	/**  The form of the value when the entry fixes a part of it, for example `Bearer <token>`. */
+	pattern: string | null,
+};
+
 export type McpRegistryPackage = {
 	/**  For example `npm`, `pypi` or `oci`. */
 	registryType: string,
@@ -587,6 +611,10 @@ export type McpRegistryPackage = {
 	version: string | null,
 	/**  For example `stdio` or `streamable-http`. */
 	transport: string | null,
+	/**  What **Add** puts into the server form; `None` when it is off. */
+	draft: McpRegistryDraft | null,
+	/**  Why **Add** is off. */
+	blocked: string | null,
 };
 
 export type McpRegistryPage = {

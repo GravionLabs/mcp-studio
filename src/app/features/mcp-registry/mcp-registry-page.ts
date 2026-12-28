@@ -8,10 +8,14 @@ import {
   signal,
   untracked,
 } from "@angular/core";
-import type { McpRegistryPackage } from "../../core/bindings";
+import { Router } from "@angular/router";
+import type { McpRegistryDraft, McpRegistryPackage } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
+import { ServerDraft } from "../servers/server-draft";
+import { draftToForm } from "../servers/server-form.model";
+import { ServersStore } from "../servers/servers.store";
 import { McpRegistrySettings } from "../settings/mcp-registry-settings";
 import { MIN_SEARCH, describePackage, isHttps } from "./mcp-registry.model";
 import { McpRegistryStore } from "./mcp-registry.store";
@@ -28,6 +32,9 @@ export class McpRegistryPage implements OnInit {
   protected readonly store = inject(McpRegistryStore);
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
+  private readonly router = inject(Router);
+  private readonly servers = inject(ServersStore);
+  private readonly serverDraft = inject(ServerDraft);
   private readonly settings = inject(McpRegistrySettings);
 
   protected readonly minSearch = MIN_SEARCH;
@@ -64,6 +71,13 @@ export class McpRegistryPage implements OnInit {
 
   protected line(pack: McpRegistryPackage): string {
     return describePackage(pack);
+  }
+
+  /** Opens the filled server form. Nothing is saved or started before the user does it there. */
+  protected add(draft: McpRegistryDraft): void {
+    const names = this.servers.servers().map((server) => server.name);
+    this.serverDraft.offer(draftToForm(draft, names));
+    void this.router.navigateByUrl("/servers/new");
   }
 
   protected async openLink(url: string): Promise<void> {

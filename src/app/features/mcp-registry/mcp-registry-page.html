@@ -75,7 +75,17 @@
         <h4>Packages</h4>
         <ul class="packages">
           @for (pack of server.packages; track $index) {
-            <li class="mono">{{ line(pack) }}</li>
+            <li class="package">
+              <span class="mono">{{ line(pack) }}</span>
+              @if (pack.draft; as draft) {
+                <button type="button" (click)="add(draft)">Add</button>
+              } @else {
+                <button type="button" disabled [attr.aria-describedby]="'blocked-' + $index">
+                  Add
+                </button>
+                <small class="muted" [id]="'blocked-' + $index">Off: {{ pack.blocked }}.</small>
+              }
+            </li>
           } @empty {
             <li class="muted">None</li>
           }

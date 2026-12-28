@@ -1,9 +1,10 @@
+import { Component } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
-import { provideRouter } from "@angular/router";
+import { Router, RouterOutlet, provideRouter } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, settle, textOf } from "../../../testing/screen";
+import { button, field, settle, textOf, type } from "../../../testing/screen";
 import { App } from "../../app";
 import { routes } from "../../app.routes";
 import type { McpRegistryServer } from "../../core/bindings";
@@ -16,7 +17,29 @@ const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
   description: "Forecasts",
   version: "2.1.0",
   packages: [
-    { registryType: "npm", identifier: "@acme/weather", version: "2.1.0", transport: "stdio" },
+    {
+      registryType: "npm",
+      identifier: "@acme/weather",
+      version: "2.1.0",
+      transport: "stdio",
+      draft: {
+        input: {
+          name: "Acme Weather",
+          transport: "stdio",
+          command: "npx",
+          args: ["-y", "@acme/weather@2.1.0", "<city>"],
+          env: { API_KEY: "" },
+          cwd: null,
+          url: null,
+          headers: {},
+          tags: [],
+        },
+        secretEnv: ["API_KEY"],
+        missingArgs: [{ name: "city", secret: false }],
+        missingEnv: [{ name: "API_KEY", pattern: null }],
+      },
+      blocked: null,
+    },
   ],
   remotes: [{ transport: "streamable-http", url: "https://acme.example/mcp" }],
   repositoryUrl: "https://github.com/acme/weather",
@@ -210,6 +233,92 @@ describe("Browse registry", () => {
     expect(ipc.calls.at(-1)?.args).toEqual([null, "next"]);
     expect(page.querySelectorAll(".entry")).toHaveLength(2);
     expect(textOf(page)).not.toContain("Load more");
+  });
+});
+
+describe("Add", () => {
+  @Component({ imports: [RouterOutlet], template: "<router-outlet />" })
+  class Shell {}
+
+  async function browse(canned: CannedAnswers) {
+    const ipc = fakeIpc({ mcpRegistryAddress: OFFICIAL, ...canned });
+    TestBed.configureTestingModule({ providers: [provideRouter(routes), ...ipc.providers] });
+    const fixture = TestBed.createComponent(Shell);
+    const page = fixture.nativeElement as HTMLElement;
+    const goTo = async (url: string) => {
+      await TestBed.inject(Router).navigateByUrl(url);
+      await settle(fixture);
+    };
+    const press = async (element: HTMLElement) => {
+      element.click();
+      await settle(fixture);
+    };
+    await goTo("/servers/registry");
+    await press(page.querySelector<HTMLElement>(".entry")!);
+    return { ipc, page, goTo, press };
+  }
+
+  const changes = (ipc: { calls: { command: string }[] }) =>
+    ipc.calls
+      .map((call) => call.command)
+      .filter((name) => /secretSet|serverAdd|Connect/.test(name));
+
+  it("opens the filled form and saves only what the user completed there", async () => {
+    const { ipc, page, press } = await browse({
+      ...listing(server()),
+      secretSet: undefined,
+      serverAdd: (input) => ({ ...input, id: "new", createdAt: 0, updatedAt: 0 }),
+    });
+
+    await press(button(page, "Add"));
+
+    expect(TestBed.inject(Router).url).toBe("/servers/new");
+    expect(field(page, "Name").value).toBe("Acme Weather");
+    expect(field(page, "Command").value).toBe("npx");
+    expect(field(page, "Arguments").value).toBe("-y @acme/weather@2.1.0 <city>");
+    const value = page.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+    expect(value.type).toBe("password");
+    const problems = textOf(page.querySelector('[role="alert"]')!);
+    expect(problems).toContain("<city>");
+    expect(problems).toContain("API_KEY");
+    await press(button(page, "Save"));
+    expect(changes(ipc)).toEqual([]);
+
+    type(field(page, "Arguments"), "-y @acme/weather@2.1.0 Bern");
+    type(value, "s3cr3t");
+    await press(button(page, "Save"));
+
+    expect(changes(ipc)).toEqual(["secretSet", "serverAdd"]);
+    const saved = ipc.calls.find((call) => call.command === "serverAdd")!.args[0];
+    expect(saved).toMatchObject({
+      command: "npx",
+      args: ["-y", "@acme/weather@2.1.0", "Bern"],
+      env: { API_KEY: expect.stringMatching(/^keyring:/) },
+    });
+  });
+
+  it("leaves the form of New server empty after it was cancelled", async () => {
+    const { ipc, page, goTo, press } = await browse(listing(server()));
+    await press(button(page, "Add"));
+    await press(button(page, "Cancel"));
+
+    await goTo("/servers/new");
+
+    expect(field(page, "Name").value).toBe("");
+    expect(field(page, "Command").value).toBe("");
+    expect(field(page, "Arguments").value).toBe("");
+    expect(page.querySelector('input[aria-label="Value"]')).toBeNull();
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(changes(ipc)).toEqual([]);
+  });
+
+  it("is off with the reason beside it", async () => {
+    const [pack] = server().packages;
+    const blocked = { ...pack!, draft: null, blocked: "the entry has a checksum" };
+    const { page } = await browse(listing(server({ packages: [blocked] })));
+
+    expect(button(page, "Add").hasAttribute("disabled")).toBe(true);
+    expect(textOf(page.querySelector(".packages")!)).toContain("Off: the entry has a checksum.");
   });
 });
 
