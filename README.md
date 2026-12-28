@@ -75,7 +75,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   keyring and never in the database.
 - **Browse registry**: list and search (by name) the servers of the
   [MCP Registry](https://registry.modelcontextprotocol.io), a public service that is only contacted
-  when you open the page, and see the packages, remotes and repository of one.
+  when you open the page, and see the packages, remotes and repository of one. **Settings > MCP
+  Registry** takes the address of another registry, for example the one of your company.
 - **Explore**: capabilities, tools (with a parameter table and schemas; a tool with a user interface
   (MCP Apps) has the mark **UI**, and its `ui://` resource is listed even when the server leaves it
   out), resources (including URI

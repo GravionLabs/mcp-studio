@@ -1,7 +1,12 @@
 <section class="page">
   <h2>Browse registry</h2>
-  <p class="muted">
-    The servers of the MCP Registry (registry.modelcontextprotocol.io), each in its latest version.
+  <p class="muted registry">
+    The servers of the MCP Registry
+    @if (store.registry(); as registry) {
+      at <span class="mono">{{ registry }}</span
+      >,
+    }
+    each in its latest version.
   </p>
   <input
     type="search"
@@ -41,7 +46,7 @@
         <p class="muted" role="status">Loading…</p>
       } @else if (store.error(); as error) {
         <div class="problem" role="alert">
-          <p>The MCP Registry (registry.modelcontextprotocol.io) could not be read: {{ error }}.</p>
+          <p>The MCP Registry could not be read: {{ error }}.</p>
           <button type="button" (click)="store.retry()">Try again</button>
         </div>
       } @else {

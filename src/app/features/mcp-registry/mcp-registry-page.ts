@@ -1,9 +1,18 @@
 import type { OnInit } from "@angular/core";
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+} from "@angular/core";
 import type { McpRegistryPackage } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
+import { McpRegistrySettings } from "../settings/mcp-registry-settings";
 import { MIN_SEARCH, describePackage, isHttps } from "./mcp-registry.model";
 import { McpRegistryStore } from "./mcp-registry.store";
 
@@ -19,6 +28,7 @@ export class McpRegistryPage implements OnInit {
   protected readonly store = inject(McpRegistryStore);
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
+  private readonly settings = inject(McpRegistrySettings);
 
   protected readonly minSearch = MIN_SEARCH;
   protected readonly isHttps = isHttps;
@@ -33,9 +43,14 @@ export class McpRegistryPage implements OnInit {
       title: "Browse registry",
       route: "/servers/registry",
     });
+    effect(() => {
+      const address = this.settings.address();
+      if (address !== null) untracked(() => this.store.useRegistry(address));
+    });
   }
 
   ngOnInit(): void {
+    void this.settings.load();
     void this.store.open();
   }
 
