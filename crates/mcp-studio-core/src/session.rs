@@ -1231,7 +1231,10 @@ impl SessionManager {
         values: &mut [serde_json::Value],
     ) -> DbResult<()> {
         let server = self.registry.get(server_id).await?;
-        crate::session_file::mask_values(&self.db, self.secrets.as_ref(), &server, values).await
+        let known =
+            crate::session_file::known_secrets(&self.db, self.secrets.as_ref(), &server).await?;
+        crate::session_file::mask_values(known, values);
+        Ok(())
     }
 
     fn redact_json(&self, server_id: &str, value: &serde_json::Value) -> serde_json::Value {

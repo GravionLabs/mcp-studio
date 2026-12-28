@@ -40,7 +40,7 @@ A mock (`mock.rs`) is a copy of the answered requests of one session: each reque
 does not refer to the session, so retention and removing a session leave it alone. It is stored in
 one transaction and is not part of the workspace export. A request matches a row with the same method
 and `params`; the first by position is the answer. The payloads are those of `messages`, so secrets
-are masked in them.
+are masked in them. A mock can also come from a file (see [Export and import](#export-and-import)).
 
 Two columns of `mocks` hold its options, which are read for every request. `unmatched` says what a
 request without a match gets: `error`, or `first_response`, the first row by position of the same
@@ -91,6 +91,16 @@ of the table. Such a session is not exported.
   is refused with the reason. The session is stored in one transaction. Retention applies to its
   messages as to all others, by their own times, so messages older than the age limit go at the next
   cleanup. Imported sessions are listed under **Sessions…** and removed there one by one.
+- One mock exports to a JSON file (`mock_file.rs`): `format: "mcp-studio-mock"`, `version: 1`, `name`,
+  `options` (`unmatched`: `error` or `firstResponse`, `latency`) and `responses` in their order
+  (`method`, `params`, either `result` or `error`, `durationMs`). It is pretty printed and holds no
+  time of the export and no id, so an unchanged mock gives the same bytes. It is masked like an
+  exported session, but without a server there are no known secrets to look for; the stored payloads
+  had them masked when they were recorded. The user cannot add own masking.
+- Such a file imports as a new mock in one transaction. When the name is taken (without regard to
+  case), the new mock gets the first free `<name> 2`, `<name> 3` and so on. A file with another
+  `format`, another `version`, invalid JSON, a missing field, no response, a negative duration, a
+  name a mock cannot have or more than 200 MB is refused with the reason.
 
 ## Baseline files
 

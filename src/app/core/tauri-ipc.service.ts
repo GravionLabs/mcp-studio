@@ -502,6 +502,16 @@ export class TauriIpcService {
     return this.call("mock_remove", { id });
   }
 
+  /** Writes the mock to a file, with secrets masked. */
+  mockExport(id: string, path: string): Promise<void> {
+    return this.call("mock_export", { id, path });
+  }
+
+  /** Stores the mock of a file as a new one, under a free name when its name is taken. */
+  mockImport(path: string): Promise<Mock> {
+    return this.call("mock_import", { path });
+  }
+
   /** Stores the session of a file as a new, imported session. */
   sessionImport(path: string): Promise<SessionSummary> {
     return this.call("session_import", { path });

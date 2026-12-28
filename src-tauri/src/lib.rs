@@ -277,6 +277,8 @@ pub fn run() {
             commands::mock_create,
             commands::mock_set_options,
             commands::mock_remove,
+            commands::mock_export,
+            commands::mock_import,
             commands::session_list,
             commands::session_export_rules,
             commands::session_export_preview,
