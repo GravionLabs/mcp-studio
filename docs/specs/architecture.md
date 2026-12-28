@@ -85,6 +85,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `import_sources`, `import_preview`, `import_apply`                                          | Import from Claude Desktop / Claude Code    |
 | Command | `environment_list`, `environment_add`, `environment_update`, `environment_remove`           | Environments and variables                  |
 | Command | `mcp_registry_list`, `mcp_registry_open_link`                                               | Browse the MCP Registry                     |
+| Command | `mcp_registry_address`, `mcp_registry_set_address`                                          | The registry that is asked                  |
 | Command | `secret_set`, `secret_delete`                                                               | Keyring access (values never come back)     |
 | Command | `server_connect`, `server_disconnect`, `server_logs`                                        | Session lifecycle and log buffer            |
 | Command | `oauth_sign_in`, `oauth_sign_out`, `oauth_status`                                           | OAuth 2.1 for Streamable HTTP servers       |
@@ -151,7 +152,9 @@ are wrapped by hand in `TauriIpcService`, one method per command.
   keyring.
 - **MCP Registry** (`mcp_registry.rs`; `registry.rs` is the user's own servers): a read-only client of
   `GET /v0.1/servers` (latest versions, search by name, cursor), 10 s timeout, at most 10 MB per
-  answer, entries read tolerantly and nothing stored. Only the **Browse registry** page calls it.
+  answer, entries read tolerantly and no entry stored. Only the **Browse registry** page sends
+  requests. The address is the official one unless the user stored another: `http` or `https` without
+  user name, password, query or fragment.
   An npm, PyPI or OCI package over stdio comes with a draft of a `ServerInput` (`npx`, `uvx`,
   `docker`), the names of its secret variables and the values that are missing; any other one with the
   reason why **Add** is off. That is also so for a text with `{{` or an environment value that starts
@@ -195,7 +198,11 @@ Angular 22 with standalone components, signals, and zoneless change detection; s
 The local HTTP endpoint also serves `http://127.0.0.1:<port>/mock/<name>` (`http_proxy.rs`), with
 the same checks of `Host` and `Origin` as `/mcp/<server>`. It takes `POST`, answers with
 `application/json` (a notification with 202), assigns no session id and records nothing. The answer
-to one message comes from `mock.rs`, which knows no transport.
+to a message comes from `mock.rs`, which knows no transport.
+
+Over stdio a client starts `mcp-studio-proxy --mock <name>` (see [Proxy mode](#proxy-mode)). The app
+reads its newline-delimited messages in `proxy.rs`, writes the answers of `mock.rs`, starts no
+process and records nothing. The connection ends when the client closes its input.
 
 ## Proxy mode
 
@@ -204,6 +211,10 @@ to one message comes from `mock.rs`, which knows no transport.
 authenticated with the token from `<app data dir>/proxy.json` and pipes stdio to it. The app starts the
 real server, forwards every line unchanged, and records each JSON-RPC message in both directions
 (`sessions.origin = 'proxy'`).
+
+The first line the program sends (`Hello`) carries the token and either `server` or `mock`; the
+program and `proxy.rs` declare it separately. The app answers `{"ok":true}` or an `error`, which the
+program prints before it exits with code 1.
 
 - **Development**: build the program next to the app with `cargo build -p mcp-studio-proxy`
   (or set `MCP_STUDIO_PROXY_BIN`).

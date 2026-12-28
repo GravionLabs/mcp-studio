@@ -27,6 +27,9 @@
               none recorded, so a client that needs one cannot connect
             }
           </div>
+          @if (proxy(); as info) {
+            <app-mock-clients [mock]="mock" [proxyBinary]="info.proxyBinary" />
+          }
         </li>
       } @empty {
         <li class="muted">There is no mock.</li>

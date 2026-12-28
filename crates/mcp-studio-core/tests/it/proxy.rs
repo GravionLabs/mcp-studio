@@ -7,6 +7,7 @@ use mcp_studio_core::{
     db::Db,
     environments::Environments,
     events::CollectingSink,
+    mock,
     proxy::{discovery_path, Discovery, ProxyService},
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
@@ -204,6 +205,100 @@ async fn the_proxy_program_bridges_stdio_to_the_app() {
             .await
             .unwrap();
     assert_eq!(count, 1);
+}
+
+#[tokio::test]
+async fn the_proxy_program_connects_a_client_to_a_mock_without_a_server() {
+    let h = harness().await;
+    let client_of = |target: [&'static str; 2]| {
+        let transport = TokioChildProcess::new(command(proxy_binary()).configure(|cmd| {
+            cmd.args(target).arg("--discovery").arg(&h.discovery);
+        }))
+        .unwrap();
+        async move {
+            ClientConfig::default()
+                .serve(transport)
+                .await
+                .expect("handshake")
+        }
+    };
+    let add = || {
+        let arguments = serde_json::json!({"a": 20, "b": 22});
+        CallToolRequestParams::new("add").with_arguments(arguments.as_object().unwrap().clone())
+    };
+
+    let client = client_of(["--server", "Reference"]).await;
+    let recorded_tools = client.list_tools(None).await.unwrap();
+    let recorded_sum = client.call_tool(add()).await.unwrap();
+    client.cancel().await.ok();
+    wait_for_row(
+        h.db.pool(),
+        "the session to be closed",
+        "SELECT EXISTS(SELECT 1 FROM sessions WHERE ended_at IS NOT NULL)",
+    )
+    .await;
+    let session: String = sqlx::query_scalar("SELECT id FROM sessions")
+        .fetch_one(h.db.pool())
+        .await
+        .unwrap();
+    mock::create(&h.db, &session, "My \"Shop\"").await.unwrap();
+    // Without a definition there is no server that could be started.
+    let registry = Registry::new(h.db.clone());
+    let server = registry.list().await.unwrap().remove(0);
+    registry.delete(&server.id).await.unwrap();
+    let sessions = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM sessions")
+            .fetch_one(h.db.pool())
+            .await
+            .unwrap()
+    };
+    let sessions_before = sessions().await;
+
+    let client = client_of(["--mock", "my \"shop\""]).await;
+    let tools = client.list_tools(None).await.unwrap();
+    let sum = client.call_tool(add()).await.unwrap();
+    client.cancel().await.ok();
+
+    assert_eq!(tools, recorded_tools);
+    assert_eq!(sum, recorded_sum);
+    assert_eq!(sessions().await, sessions_before, "a mock records nothing");
+}
+
+#[tokio::test]
+async fn the_proxy_program_refuses_an_unknown_mock_and_an_unclear_target() {
+    let h = harness().await;
+    for (args, message) in [
+        (vec!["--mock", "No such"], "no mock named \"No such\""),
+        (
+            vec!["--mock", "a", "--server", "Reference"],
+            "--server and --mock cannot be used together",
+        ),
+        (vec![], "--server <id-or-name> or --mock <name> is required"),
+    ] {
+        let output = command(proxy_binary())
+            .args(args)
+            .arg("--discovery")
+            .arg(&h.discovery)
+            .output()
+            .await
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{stderr}");
+        assert!(stderr.contains(message), "{stderr}");
+    }
+}
+
+#[tokio::test]
+async fn the_help_of_the_proxy_program_names_both_targets() {
+    let output = command(proxy_binary())
+        .arg("--help")
+        .output()
+        .await
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let help = String::from_utf8_lossy(&output.stderr);
+    assert!(help.contains("--server <id-or-name>"), "{help}");
+    assert!(help.contains("--mock <name>"), "{help}");
 }
 
 #[tokio::test]

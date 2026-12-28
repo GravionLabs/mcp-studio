@@ -1,27 +1,33 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
-import type { Mock, MockHandshake } from "../../core/bindings";
+import type { Mock, MockHandshake, ProxyInfo } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { describeError } from "../../core/ipc-error";
+import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
+import { MockClients } from "./mock-clients";
 import { describeHandshake } from "./mocks.model";
 import { MocksStore } from "./mocks.store";
 
-/** The mocks with their address; removes them. A mock is made in the inspector's session list. */
+/** The mocks with their address and the client configurations; removes them. A mock is made in the inspector's session list. */
 @Component({
+  imports: [MockClients],
   selector: "app-mocks-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mocks-page.html",
   styleUrl: "./mocks-page.css",
 })
 export class MocksPage implements OnInit {
+  private readonly ipc = inject(TauriIpcService);
   private readonly store = inject(MocksStore);
   private readonly dialogs = inject(DialogService);
   private readonly toasts = inject(ToastService);
 
   protected readonly mocks = this.store.mocks;
   protected readonly problem = signal("");
+  /** Null until it was read. */
+  protected readonly proxy = signal<ProxyInfo | null>(null);
 
   constructor() {
     inject(WorkspaceTabsService).open({ id: "mocks", title: "Mocks", route: "/mocks" });
@@ -29,6 +35,10 @@ export class MocksPage implements OnInit {
 
   ngOnInit(): void {
     void this.load();
+    this.ipc.proxyInfo().then(
+      (info) => this.proxy.set(info),
+      (error: unknown) => this.toasts.fail("Could not read the proxy status", error),
+    );
   }
 
   protected handshake(handshake: MockHandshake): string {

@@ -48,8 +48,13 @@ const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
   ...over,
 });
 
+const OFFICIAL = "https://registry.modelcontextprotocol.io";
+
+const commands = (ipc: { calls: { command: string }[] }) =>
+  ipc.calls.map((call) => call.command).filter((command) => command !== "mcpRegistryAddress");
+
 async function open(canned: CannedAnswers) {
-  const ipc = fakeIpc(canned);
+  const ipc = fakeIpc({ mcpRegistryAddress: OFFICIAL, ...canned });
   TestBed.configureTestingModule({ providers: [...ipc.providers] });
   const fixture = TestBed.createComponent(McpRegistryPage);
   await settle(fixture);
@@ -67,6 +72,17 @@ const listing = (...servers: McpRegistryServer[]): CannedAnswers => ({
 });
 
 describe("Browse registry", () => {
+  it("names the stored registry it shows", async () => {
+    const { page } = await open({
+      ...listing(server()),
+      mcpRegistryAddress: "https://registry.acme.example/mcp",
+    });
+
+    expect(textOf(page.querySelector(".registry")!)).toContain(
+      "at https://registry.acme.example/mcp, each",
+    );
+  });
+
   it("shows the detail of a server without a further request", async () => {
     const { ipc, page, press, entry } = await open(listing(server()));
     expect(textOf(entry())).toContain("Forecasts");
@@ -86,7 +102,7 @@ describe("Browse registry", () => {
       expect(detail).toContain(text);
     }
     expect(detail).not.toContain("deprecated");
-    expect(ipc.calls.map((call) => call.command)).toEqual(["mcpRegistryList"]);
+    expect(commands(ipc)).toEqual(["mcpRegistryList"]);
   });
 
   it("marks a deprecated server and shows its status message", async () => {
@@ -156,7 +172,7 @@ describe("Browse registry", () => {
     "it answered HTTP 500",
     "the answer is not valid JSON",
     "the answer is larger than 10 MB",
-  ])("names the registry and offers to try again: %s", async (detail) => {
+  ])("says why it failed and offers to try again: %s", async (detail) => {
     let fail = true;
     const { page, press } = await open({
       mcpRegistryList: () => {
@@ -166,9 +182,7 @@ describe("Browse registry", () => {
     });
     const alerts = page.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
-    expect(textOf(alerts[0])).toContain(
-      `The MCP Registry (registry.modelcontextprotocol.io) could not be read: ${detail}.`,
-    );
+    expect(textOf(alerts[0])).toContain(`The MCP Registry could not be read: ${detail}.`);
     expect(textOf(page)).not.toContain("Loading");
 
     fail = false;
@@ -227,7 +241,7 @@ describe("Add", () => {
   class Shell {}
 
   async function browse(canned: CannedAnswers) {
-    const ipc = fakeIpc(canned);
+    const ipc = fakeIpc({ mcpRegistryAddress: OFFICIAL, ...canned });
     TestBed.configureTestingModule({ providers: [provideRouter(routes), ...ipc.providers] });
     const fixture = TestBed.createComponent(Shell);
     const page = fixture.nativeElement as HTMLElement;

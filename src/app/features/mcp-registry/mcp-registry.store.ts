@@ -22,7 +22,10 @@ export class McpRegistryStore {
   private readonly _error = signal<string | null>(null);
   private readonly _tooShort = signal(false);
   private readonly _answered = signal(false);
+  private readonly _registry = signal<string | null>(null);
 
+  /** The address of the registry the list is of; `null` until it is known. */
+  readonly registry = this._registry.asReadonly();
   readonly query = this._query.asReadonly();
   readonly servers = this._servers.asReadonly();
   /** Set while there is a further page. */
@@ -47,6 +50,20 @@ export class McpRegistryStore {
   /** Loads the first page of all servers. */
   open(): Promise<void> {
     return this.search("");
+  }
+
+  /**
+   * Names the registry that is asked. After a change the results and the cursor of the old one are
+   * dropped and the same search goes to the new one.
+   */
+  useRegistry(address: string): void {
+    const previous = this._registry();
+    this._registry.set(address);
+    if (previous === null || previous === address) return;
+    clearTimeout(this.timer);
+    const term = this._query().trim();
+    if (tooShort(term)) this.drop();
+    else void this.search(term);
   }
 
   setQuery(text: string): void {

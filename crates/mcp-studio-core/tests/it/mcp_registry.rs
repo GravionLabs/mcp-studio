@@ -14,8 +14,13 @@ use axum::{
     routing::get,
     Router,
 };
-use mcp_studio_core::mcp_registry::{
-    https_link, McpRegistryClient, McpRegistryError, McpRegistryPackage, McpRegistryRemote,
+use mcp_studio_core::{
+    db::Db,
+    mcp_registry::{
+        https_link, load_address, save_address, McpRegistryClient, McpRegistryError,
+        McpRegistryPackage, McpRegistryRemote, BASE_URL,
+    },
+    settings::Settings,
 };
 use serde_json::{json, Value};
 
@@ -255,6 +260,51 @@ async fn reports_no_connection() {
         client.list(None, None).await,
         Err(McpRegistryError::Connection)
     );
+}
+
+#[tokio::test]
+async fn the_stored_address_is_asked_after_a_restart_and_saving_sends_no_request() {
+    let queries = Queries::default();
+    let router = Router::new()
+        .route("/company/v0.1/servers", get(two_pages))
+        .with_state(queries.clone());
+    let address = format!("{}/company/", serve(router).await);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("studio.db");
+
+    let settings = Settings::new(Db::open(&path).await.unwrap());
+    assert_eq!(load_address(&settings).await.unwrap(), BASE_URL);
+    save_address(&settings, &address).await.unwrap();
+    assert!(queries.lock().unwrap().is_empty());
+    drop(settings);
+
+    let settings = Settings::new(Db::open(&path).await.unwrap());
+    let stored = load_address(&settings).await.unwrap();
+    assert_eq!(stored, address.trim_end_matches('/'));
+    McpRegistryClient::new(&stored)
+        .list(None, None)
+        .await
+        .unwrap();
+    assert_eq!(queries.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_empty_address_brings_the_official_one_back_and_a_refused_one_changes_nothing() {
+    let settings = Settings::new(Db::open_in_memory().await.unwrap());
+    save_address(&settings, "https://registry.example/")
+        .await
+        .unwrap();
+
+    assert!(save_address(&settings, "https://u:p@other.example")
+        .await
+        .is_err());
+    assert_eq!(
+        load_address(&settings).await.unwrap(),
+        "https://registry.example"
+    );
+
+    assert_eq!(save_address(&settings, "  ").await.unwrap(), BASE_URL);
+    assert_eq!(load_address(&settings).await.unwrap(), BASE_URL);
 }
 
 #[test]
