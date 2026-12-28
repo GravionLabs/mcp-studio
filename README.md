@@ -142,8 +142,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   imported ones. The history retention applies to the imported messages too, by their own times.
 - **Mock a server**: **Create mock…** under **Sessions…** copies the answered requests of a session
   and serves them over stdio and at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without
-  the real server. The **Mocks** page lists, exports, imports and removes them and has their options
-  (see [Mock a server](#mock-a-server)).
+  the real server. The **Mocks** page lists, exports, imports and removes them and leads to their
+  options and recorded entries (see [Mock a server](#mock-a-server)).
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 
@@ -216,6 +216,11 @@ client that is connected already:
   tool, URI or prompt. Without one, and for every other method, it still gets the error.
 - **Answers take as long as recorded**, at most 60 seconds (off by default). Other requests are
   answered meanwhile, and a client that goes away gets no more answer.
+
+**Recorded entries** on the same page lists the recorded requests with method, name and duration.
+**Edit** opens the parameters and the response of one as JSON; the response has either `result` or
+`error`. **Delete** removes the entry for good. Both change only the mock, not the session it was made
+of, and apply to the next request, also of a client that is connected already.
 
 To share a mock, for example in Git, **Export…** on the **Mocks** page writes it with its options and
 responses to one JSON file, and **Import mock…** makes a new mock of such a file. An unchanged mock

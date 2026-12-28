@@ -3,7 +3,8 @@
 //! [`create`] copies them, [`answer`] answers one JSON-RPC message or a batch from the copy. It
 //! knows no transport; the HTTP endpoint is in [`crate::http_proxy`], stdio in [`crate::proxy`]. Both
 //! record what [`record_requests`] and [`record_answers`] make of a request and its answer.
-//! [`export`] writes a mock to a file, [`import`] makes a new one of it.
+//! [`export`] writes a mock to a file, [`import`] makes a new one of it. [`entries`] lists, edits and
+//! deletes the recorded responses of a mock.
 //!
 //! A request matches a recorded one when method and `params` are equal as JSON. The order of keys
 //! and `params._meta` do not count, and no `params` is the same as empty ones. When a request was
@@ -11,6 +12,8 @@
 //! request without a match gets, and whether the transport waits as long as recorded before it sends
 //! an answer. `ping` is always answered, and a notification needs no answer. Stored payloads have secrets masked, so a request that
 //! carries such a secret does not match its recording.
+
+pub mod entries;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -602,14 +605,19 @@ struct Choice<'a> {
     mark: Option<MessageMark>,
 }
 
-/// The tool, resource or prompt a request asks for; `None` for the methods that name none.
+/// The member of the params that names the tool, resource or prompt; `None` for the methods that
+/// name none.
+fn target_key(method: &str) -> Option<&'static str> {
+    match method {
+        "tools/call" | "prompts/get" => Some("name"),
+        "resources/read" => Some("uri"),
+        _ => None,
+    }
+}
+
+/// The tool, resource or prompt a request asks for.
 fn target<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
-    let key = match method {
-        "tools/call" | "prompts/get" => "name",
-        "resources/read" => "uri",
-        _ => return None,
-    };
-    params[key].as_str()
+    params[target_key(method)?].as_str()
 }
 
 /// What a request gets, from the `recorded` responses of its method in the order of their recording.

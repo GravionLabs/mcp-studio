@@ -19,7 +19,7 @@ const shop: Mock = {
 };
 
 async function open(canned: CannedAnswers, id = "m1") {
-  const ipc = fakeIpc(canned);
+  const ipc = fakeIpc({ mockEntries: [], ...canned });
   TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
   const fixture = TestBed.createComponent(MockPage);
   fixture.componentRef.setInput("id", id);

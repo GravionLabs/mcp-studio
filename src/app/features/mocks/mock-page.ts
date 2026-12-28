@@ -13,12 +13,13 @@ import type { MockOptions } from "../../core/bindings";
 import { describeError } from "../../core/ipc-error";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
+import { MockEntries } from "./mock-entries";
 import { mockTabId } from "./mocks.model";
 import { MocksStore } from "./mocks.store";
 
-/** The page of one mock: what an unmatched request gets, and whether answers take their time. */
+/** The page of one mock: what an unmatched request gets, whether answers take their time, and the recorded entries. */
 @Component({
-  imports: [RouterLink],
+  imports: [MockEntries, RouterLink],
   selector: "app-mock-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mock-page.html",
