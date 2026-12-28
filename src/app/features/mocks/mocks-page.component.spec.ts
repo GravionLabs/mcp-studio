@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
 import { button, settle, textOf } from "../../../testing/screen";
-import type { Mock } from "../../core/bindings";
+import type { Mock, ProxyInfo } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { MocksPage } from "./mocks-page";
 
@@ -16,8 +16,22 @@ const shop: Mock = {
   handshakes: [{ method: "server/discover", protocolVersion: null, client: null }],
 };
 
+const proxy: ProxyInfo = {
+  controlPort: 4000,
+  proxyBinary: "/opt/mcp-studio-proxy",
+  discoveryFile: "/data/proxy.json",
+  httpPort: 38465,
+};
+
+function choose(page: HTMLElement, label: string, value: string): void {
+  const select = page.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
+  if (!select) throw new Error(`no choice "${label}"`);
+  select.value = value;
+  select.dispatchEvent(new Event("change"));
+}
+
 async function open(canned: CannedAnswers, confirm = true) {
-  const ipc = fakeIpc(canned);
+  const ipc = fakeIpc({ proxyInfo: proxy, ...canned });
   TestBed.configureTestingModule({
     providers: [
       ...ipc.providers,
@@ -32,7 +46,11 @@ async function open(canned: CannedAnswers, confirm = true) {
     await settle(fixture);
   };
   const called = (command: string) => ipc.calls.filter((call) => call.command === command);
-  return { page, press, called };
+  const pick = async (label: string, value: string) => {
+    choose(page, label, value);
+    await settle(fixture);
+  };
+  return { page, press, pick, called };
 }
 
 describe("the Mocks page", () => {
@@ -43,6 +61,29 @@ describe("the Mocks page", () => {
     expect(row).toContain("Shop");
     expect(row).toContain(shop.url);
     expect(row).toContain("server/discover");
+  });
+
+  it("shows the client configuration of a mock for stdio and for HTTP", async () => {
+    const { page, pick } = await open({ mockList: [shop] });
+    const snippet = () => page.querySelector("pre")?.textContent;
+    expect(snippet()).toBe("claude mcp add Shop -- /opt/mcp-studio-proxy --mock Shop");
+
+    await pick("Transport", "http");
+    expect(snippet()).toBe(`claude mcp add --transport http Shop ${shop.url}`);
+
+    await pick("Client", "opencode");
+    expect(snippet()).toContain(`"url": "${shop.url}"`);
+  });
+
+  it("offers HTTP when the proxy program was not found", async () => {
+    const { page, pick } = await open({
+      mockList: [shop],
+      proxyInfo: { ...proxy, proxyBinary: null },
+    });
+    expect(textOf(page)).toContain("program was not found");
+
+    await pick("Transport", "http");
+    expect(page.querySelector("pre")?.textContent).toContain(shop.url);
   });
 
   it("says when there is no mock or no handshake", async () => {

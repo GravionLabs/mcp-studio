@@ -4,6 +4,9 @@
 //! That small program connects to the [`ProxyService`] inside the running app over a loopback TCP
 //! connection secured with a token from `proxy.json`. The app starts the real server, records every
 //! JSON-RPC message that passes in either direction, and forwards the bytes unchanged.
+//!
+//! With `--mock <name>` the app starts no server and records nothing: the answers come from
+//! [`crate::mock`].
 
 use std::{
     collections::BTreeMap,
@@ -23,6 +26,7 @@ use crate::{
     environments::Environments,
     events::{EventSink, LogEvent, LogSource},
     message_store::MessageWriter,
+    mock,
     recording::{Direction, RecordedMessage, Recorder},
     registry::{Registry, ServerDefinition, TransportKind},
     secrets::SecretStore,
@@ -40,12 +44,16 @@ pub struct Discovery {
     pub version: String,
 }
 
-/// First line the proxy program sends.
+/// First line the proxy program sends; it declares the same line in its `main.rs`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Hello {
     pub token: String,
-    /// Server id or name.
+    /// Server id or name; unused when `mock` is set.
+    #[serde(default)]
     pub server: String,
+    /// Name of a mock to answer from instead of a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock: Option<String>,
 }
 
 /// Answer to [`Hello`].
@@ -145,6 +153,19 @@ impl ProxyService {
         };
         if !constant_time_eq(hello.token.as_bytes(), self.inner.token.as_bytes()) {
             return reject(&mut write_half, "invalid token").await;
+        }
+        if let Some(name) = &hello.mock {
+            let id = match mock::find(&self.inner.db, name).await {
+                Ok(Some(id)) => id,
+                Ok(None) => {
+                    let message = format!("no mock named \"{name}\" in MCP Studio");
+                    return reject(&mut write_half, &message).await;
+                }
+                Err(error) => return reject(&mut write_half, &error.to_string()).await,
+            };
+            write_half.write_all(b"{\"ok\":true}\n").await?;
+            serve_mock(&self.inner.db, &id, reader, &mut write_half).await?;
+            return Ok(());
         }
         let server = match self.find_server(&hello.server).await {
             Ok(server) => server,
@@ -292,6 +313,63 @@ async fn reject<W: AsyncWrite + Unpin>(writer: &mut W, message: &str) -> DbResul
     Ok(())
 }
 
+/// Reads the next line into `line`, with its line break; `false` at the end of the input.
+async fn next_line<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    line: &mut Vec<u8>,
+) -> std::io::Result<bool> {
+    line.clear();
+    reader
+        .take(MAX_LINE_BYTES as u64 + 1)
+        .read_until(b'\n', line)
+        .await?;
+    if line.len() > MAX_LINE_BYTES {
+        return Err(std::io::Error::other("message too large"));
+    }
+    Ok(!line.is_empty())
+}
+
+/// Answers newline-delimited messages from a mock until the client ends its input or goes away.
+async fn serve_mock<R, W>(
+    db: &Db,
+    mock_id: &str,
+    mut reader: BufReader<R>,
+    writer: &mut W,
+) -> std::io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut line = Vec::new();
+    while next_line(&mut reader, &mut line).await? {
+        let text = line.trim_ascii();
+        if text.is_empty() {
+            continue;
+        }
+        let null = serde_json::Value::Null;
+        let answer = match serde_json::from_slice::<serde_json::Value>(text) {
+            Ok(message) => match mock::answer(db, mock_id, &message).await {
+                Ok(answer) => answer,
+                Err(error) => Some(mock::error_response(
+                    message.get("id").unwrap_or(&null),
+                    mock::INTERNAL_ERROR,
+                    &error.to_string(),
+                )),
+            },
+            Err(_) => Some(mock::error_response(
+                &null,
+                mock::PARSE_ERROR,
+                "invalid JSON",
+            )),
+        };
+        if let Some(answer) = answer {
+            writer.write_all(format!("{answer}\n").as_bytes()).await?;
+            writer.flush().await?;
+        }
+    }
+    Ok(())
+}
+
 /// Copies newline-delimited messages, recording each one. Bytes are forwarded exactly as read.
 async fn pump<R, W>(
     mut reader: BufReader<R>,
@@ -304,18 +382,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        let read = (&mut reader)
-            .take(MAX_LINE_BYTES as u64 + 1)
-            .read_until(b'\n', &mut line)
-            .await?;
-        if read == 0 {
-            return Ok(());
-        }
-        if line.len() > MAX_LINE_BYTES {
-            return Err(std::io::Error::other("message too large"));
-        }
+    while next_line(&mut reader, &mut line).await? {
         writer.write_all(&line).await?;
         writer.flush().await?;
         let trimmed = line.trim_ascii();
@@ -332,6 +399,7 @@ where
             payload,
         });
     }
+    Ok(())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -512,6 +580,119 @@ mod tests {
             Some(name.into())
         );
         assert!(locate_sidecar_with("mcp-studio-proxy", None, Some(app)).is_none());
+    }
+
+    #[test]
+    fn a_hello_is_read_with_and_without_a_mock() {
+        let read = |line: &str| serde_json::from_str::<Hello>(line).unwrap();
+
+        let server = read(r#"{"token":"t","server":"Shop"}"#);
+        assert_eq!((server.server.as_str(), server.mock), ("Shop", None));
+
+        let mock = read(r#"{"token":"t","mock":"Shop"}"#);
+        assert_eq!(
+            (mock.server.as_str(), mock.mock.as_deref()),
+            ("", Some("Shop"))
+        );
+    }
+
+    /// A mock that holds one `tools/list`.
+    async fn listing_mock() -> (Db, String) {
+        let db = Db::open_in_memory().await.unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO sessions (id, origin, started_at) VALUES ('s', 'imported', 1);
+            INSERT INTO messages (session_id, direction, payload, bytes, ts) VALUES
+            ('s', 'out', '{"jsonrpc":"2.0","id":1,"method":"tools/list"}', 1, 1),
+            ('s', 'in', '{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}', 1, 1);"#,
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let id = mock::create(&db, "s", "m").await.unwrap().id;
+        (db, id)
+    }
+
+    /// The lines a mock writes for the whole input of a client.
+    async fn mock_output(db: &Db, id: &str, input: &str) -> Vec<serde_json::Value> {
+        let mut output = Vec::new();
+        serve_mock(db, id, BufReader::new(input.as_bytes()), &mut output)
+            .await
+            .unwrap();
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_mock_writes_one_line_per_answer_and_ends_with_the_input() {
+        let (db, id) = listing_mock().await;
+        // A notification and an empty line get no answer; the last line has no line break.
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#,
+            "\r\n\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\n{broken\n",
+            r#"[{"jsonrpc":"2.0","id":8,"method":"ping"},{"jsonrpc":"2.0","method":"x"}]"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#,
+        );
+        assert_eq!(
+            mock_output(&db, &id, input).await,
+            [
+                serde_json::json!({"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}),
+                serde_json::json!({"jsonrpc": "2.0", "id": null,
+                    "error": {"code": -32700, "message": "invalid JSON"}}),
+                serde_json::json!([{"jsonrpc": "2.0", "id": 8, "result": {}}]),
+                serde_json::json!({"jsonrpc": "2.0", "id": 9, "result": {}}),
+            ]
+        );
+        assert!(mock_output(&db, &id, "").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mock_that_cannot_be_read_answers_with_an_error_and_goes_on() {
+        let (db, id) = listing_mock().await;
+        sqlx::query("UPDATE mock_responses SET result = '{'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+        );
+        let output = mock_output(&db, &id, input).await;
+        assert_eq!(output[0]["id"], 1);
+        assert_eq!(output[0]["error"]["code"], -32603);
+        assert_eq!(output[1]["id"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_mock_ends_when_the_client_goes_away_or_a_line_is_too_long() {
+        let (db, id) = listing_mock().await;
+        let (client, app) = tokio::io::duplex(1024);
+        let (read, mut write) = tokio::io::split(app);
+        drop(client);
+        serve_mock(&db, &id, BufReader::new(read), &mut write)
+            .await
+            .unwrap();
+
+        // The client no longer reads the answers, but its input goes on.
+        let (client, mut write) = tokio::io::duplex(1024);
+        drop(client);
+        let (mut input, read) = tokio::io::duplex(1024);
+        input
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+            .await
+            .unwrap();
+        let gone = serve_mock(&db, &id, BufReader::new(read), &mut write).await;
+        assert_eq!(gone.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
+
+        let endless = BufReader::with_capacity(1 << 20, tokio::io::repeat(b'x'));
+        let too_long = serve_mock(&db, &id, endless, &mut tokio::io::sink()).await;
+        assert_eq!(too_long.unwrap_err().to_string(), "message too large");
     }
 
     #[test]

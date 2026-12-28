@@ -193,7 +193,11 @@ Angular 22 with standalone components, signals, and zoneless change detection; s
 The local HTTP endpoint also serves `http://127.0.0.1:<port>/mock/<name>` (`http_proxy.rs`), with
 the same checks of `Host` and `Origin` as `/mcp/<server>`. It takes `POST`, answers with
 `application/json` (a notification with 202), assigns no session id and records nothing. The answer
-to one message comes from `mock.rs`, which knows no transport.
+to a message comes from `mock.rs`, which knows no transport.
+
+Over stdio a client starts `mcp-studio-proxy --mock <name>` (see [Proxy mode](#proxy-mode)). The app
+reads its newline-delimited messages in `proxy.rs`, writes the answers of `mock.rs`, starts no
+process and records nothing. The connection ends when the client closes its input.
 
 ## Proxy mode
 
@@ -202,6 +206,10 @@ to one message comes from `mock.rs`, which knows no transport.
 authenticated with the token from `<app data dir>/proxy.json` and pipes stdio to it. The app starts the
 real server, forwards every line unchanged, and records each JSON-RPC message in both directions
 (`sessions.origin = 'proxy'`).
+
+The first line the program sends (`Hello`) carries the token and either `server` or `mock`; the
+program and `proxy.rs` declare it separately. The app answers `{"ok":true}` or an `error`, which the
+program prints before it exits with code 1.
 
 - **Development**: build the program next to the app with `cargo build -p mcp-studio-proxy`
   (or set `MCP_STUDIO_PROXY_BIN`).

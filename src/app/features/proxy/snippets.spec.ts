@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { ClientKind } from "./snippets";
 import { CLIENTS, desktopConfigPath, safeName, snippetsFor } from "./snippets";
 
 describe("safeName", () => {
@@ -15,7 +16,7 @@ describe("safeName", () => {
 });
 
 const stdio = {
-  serverName: "My Server",
+  target: { kind: "server" as const, name: "My Server" },
   transport: "stdio" as const,
   proxyBinary: "/opt/mcp studio/mcp-studio-proxy",
   proxyUrl: null,
@@ -38,7 +39,7 @@ describe("snippetsFor", () => {
 
   it("points HTTP servers at the local proxy URL", () => {
     const snippets = snippetsFor({
-      serverName: "Remote",
+      target: { kind: "server", name: "Remote" },
       transport: "http",
       proxyBinary: null,
       proxyUrl: "http://127.0.0.1:38465/mcp/Remote",
@@ -55,9 +56,7 @@ describe("snippetsFor", () => {
 
   it("returns nothing when the proxy is unavailable", () => {
     expect(snippetsFor({ ...stdio, proxyBinary: null })).toEqual([]);
-    expect(
-      snippetsFor({ serverName: "x", transport: "http", proxyBinary: null, proxyUrl: null }),
-    ).toEqual([]);
+    expect(snippetsFor({ ...http, proxyUrl: null })).toEqual([]);
   });
 });
 
@@ -65,7 +64,7 @@ type Parsed = Record<string, Record<string, unknown>>;
 const parse = (text: string | undefined): Parsed => JSON.parse(text ?? "{}") as Parsed;
 
 const http = {
-  serverName: "Remote",
+  target: { kind: "server" as const, name: "Remote" },
   transport: "http" as const,
   proxyBinary: null,
   proxyUrl: "http://127.0.0.1:38465/mcp/Remote",
@@ -123,6 +122,51 @@ describe("snippetsFor OpenCode", () => {
       url: "http://127.0.0.1:38465/mcp/Remote",
       enabled: true,
     });
+  });
+});
+
+describe("snippetsFor a mock", () => {
+  const mock = {
+    target: { kind: "mock" as const, name: `Bob's "big" shop` },
+    proxyBinary: "/opt/mcp-studio-proxy",
+    proxyUrl: "http://127.0.0.1:38465/mock/Bob%27s%20%22big%22%20shop",
+  };
+  const args = ["--mock", `Bob's "big" shop`];
+  const texts = (transport: "stdio" | "http", client: ClientKind) =>
+    snippetsFor({ ...mock, transport }, client).map((snippet) => snippet.text);
+
+  it("starts the proxy program with --mock and the quoted name", () => {
+    const [command, mcpJson] = texts("stdio", "claude");
+    expect(command).toBe(
+      `claude mcp add Bob-s-big-shop -- /opt/mcp-studio-proxy --mock 'Bob'\\''s "big" shop'`,
+    );
+    expect(parse(mcpJson)["mcpServers"]?.["Bob-s-big-shop"]).toEqual({
+      command: "/opt/mcp-studio-proxy",
+      args,
+    });
+
+    const [vscode, cli] = texts("stdio", "github");
+    expect(parse(vscode)["servers"]?.["Bob-s-big-shop"]).toMatchObject({ args });
+    expect(parse(cli)["mcpServers"]?.["Bob-s-big-shop"]).toMatchObject({ args });
+
+    const [opencode] = texts("stdio", "opencode");
+    expect(parse(opencode)["mcp"]?.["Bob-s-big-shop"]).toMatchObject({
+      command: ["/opt/mcp-studio-proxy", ...args],
+    });
+  });
+
+  it("uses the address of the mock for HTTP", () => {
+    const url = mock.proxyUrl;
+    const [command, mcpJson] = texts("http", "claude");
+    expect(command).toBe(`claude mcp add --transport http Bob-s-big-shop ${url}`);
+    expect(parse(mcpJson)["mcpServers"]?.["Bob-s-big-shop"]).toEqual({ type: "http", url });
+
+    const [vscode, cli] = texts("http", "github");
+    expect(parse(vscode)["servers"]?.["Bob-s-big-shop"]).toMatchObject({ url });
+    expect(parse(cli)["mcpServers"]?.["Bob-s-big-shop"]).toMatchObject({ url });
+
+    const [opencode] = texts("http", "opencode");
+    expect(parse(opencode)["mcp"]?.["Bob-s-big-shop"]).toMatchObject({ type: "remote", url });
   });
 });
 
