@@ -428,29 +428,19 @@ async fn handle_mock(
             .expect("response")
     };
     let Ok(message) = serde_json::from_slice::<serde_json::Value>(&body) else {
-        let value = mock::error_response(&serde_json::Value::Null, -32700, "invalid JSON");
+        let value =
+            mock::error_response(&serde_json::Value::Null, mock::PARSE_ERROR, "invalid JSON");
         return Ok(json(StatusCode::BAD_REQUEST, &value));
     };
-    let (batch, messages) = match message {
-        serde_json::Value::Array(items) if !items.is_empty() => (true, items),
-        other => (false, vec![other]),
-    };
-    let mut answers = Vec::new();
-    for message in &messages {
-        if let Some(answer) = mock::answer(&inner.db, &id, message)
-            .await
-            .map_err(internal)?
-        {
-            answers.push(answer);
-        }
-    }
-    Ok(match answers.len() {
-        0 => Response::builder()
+    let answer = mock::answer(&inner.db, &id, &message)
+        .await
+        .map_err(internal)?;
+    Ok(match answer {
+        None => Response::builder()
             .status(StatusCode::ACCEPTED)
             .body(Body::empty())
             .expect("static response"),
-        _ if batch => json(StatusCode::OK, &serde_json::Value::Array(answers)),
-        _ => json(StatusCode::OK, &answers[0]),
+        Some(answer) => json(StatusCode::OK, &answer),
     })
 }
 

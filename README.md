@@ -136,8 +136,8 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   as imported with the names of the file and the server. **Sessions…** lists all sessions and removes
   imported ones. The history retention applies to the imported messages too, by their own times.
 - **Mock a server**: **Create mock…** under **Sessions…** copies the answered requests of a session
-  and serves them at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without the real
-  server. The **Mocks** page lists and removes them (see [Mock a server](#mock-a-server)).
+  and serves them over stdio and at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without
+  the real server. The **Mocks** page lists and removes them (see [Mock a server](#mock-a-server)).
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 
@@ -182,7 +182,9 @@ A mock answers from a recorded session, so a client can be tried without the rea
 1. Record a session, or import one.
 2. In the inspector choose **Sessions…**, then **Create mock…**, and give it a name (unique without
    regard to case).
-3. Point a client at the address shown on the **Mocks** page, with the Streamable HTTP transport.
+3. On the **Mocks** page open **Connect a client**, choose the transport and the client, and copy the
+   configuration. Over stdio the client starts `mcp-studio-proxy --mock <name>`; over Streamable HTTP
+   it uses the address of the mock. MCP Studio must be running in both cases.
 
 The mock keeps its own copy, so it stays when the history retention removes the session. It answers a
 request with the response recorded for the same method and parameters (the order of keys and

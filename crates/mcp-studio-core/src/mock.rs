@@ -1,7 +1,7 @@
 //! Mocks: the answered requests of a session, copied and answered again without the real server.
 //!
-//! [`create`] copies them, [`answer`] answers one JSON-RPC message from the copy. It knows no
-//! transport; the HTTP endpoint is in [`crate::http_proxy`].
+//! [`create`] copies them, [`answer`] answers one JSON-RPC message or a batch from the copy. It
+//! knows no transport; the HTTP endpoint is in [`crate::http_proxy`], stdio in [`crate::proxy`].
 //!
 //! A request matches a recorded one when method and `params` are equal as JSON. The order of keys
 //! and `params._meta` do not count, and no `params` is the same as empty ones. When a request was
@@ -17,6 +17,8 @@ use specta::Type;
 
 use crate::db::{new_id, now_ms, Db, DbError, DbResult};
 
+pub const PARSE_ERROR: i32 = -32700;
+pub const INTERNAL_ERROR: i32 = -32603;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
 const INVALID_REQUEST: i32 = -32600;
@@ -281,9 +283,21 @@ pub fn error_response(id: &Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
-/// The answer of a mock to one message of a client; `None` for a message that gets no answer (a
-/// notification, or a response).
+/// The answer of a mock to a message of a client, or to a batch of them; `None` when nothing in it
+/// gets an answer (a notification, or a response).
 pub async fn answer(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<Value>> {
+    let messages = match message {
+        Value::Array(messages) if !messages.is_empty() => messages,
+        single => return answer_one(db, mock_id, single).await,
+    };
+    let mut answers = Vec::new();
+    for message in messages {
+        answers.extend(answer_one(db, mock_id, message).await?);
+    }
+    Ok((!answers.is_empty()).then_some(Value::Array(answers)))
+}
+
+async fn answer_one(db: &Db, mock_id: &str, message: &Value) -> DbResult<Option<Value>> {
     let id = message.get("id");
     let method = message.get("method").and_then(Value::as_str);
     let Some(method) = method else {
