@@ -48,6 +48,11 @@ tool, resource or prompt (`tools/call`, `resources/read`, `prompts/get`), and th
 With `latency` an answer waits for the `duration_ms` of its row, at most 60 seconds. The defaults
 (`error`, 0) are what a mock did before it had options.
 
+The user can edit and delete single rows (`mock/entries.rs`), named by `mock_id` and `position`. An edit
+replaces `params`, `result` and `error` in one statement; `params` are stored in the same form as
+recorded ones, and `method` and `duration_ms` stay. Deleting a row leaves a gap in `position`. A mock
+can lose all its rows; it then answers only `ping`, and its exported file is refused at import.
+
 The sessions of the clients of a mock have the origin `mock` and refer to it, so they and their
 messages go with it; the spans stay until retention removes them, as for a server. `messages.mark` is
 set on a request of such a client that found no recorded response (`no_match`, or `no_match_fallback`

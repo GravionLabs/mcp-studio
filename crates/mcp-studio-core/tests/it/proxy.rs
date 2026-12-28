@@ -1,14 +1,22 @@
 //! Proxy mode end to end: a real MCP client talks to the reference server through MCP Studio.
 
 use crate::support::{command, proxy_binary, server_command, wait_for_row};
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use mcp_studio_core::{
     db::Db,
     environments::Environments,
     events::CollectingSink,
     message_store::{query_messages, MessageFilter},
-    mock::{self, MockOptions, Unmatched},
+    mock::{
+        self,
+        entries::{self, MockPayloads},
+        MockOptions, Unmatched,
+    },
     proxy::{discovery_path, Discovery, ProxyService},
     recording::{Direction, MessageMark},
     registry::{Registry, ServerInput, TransportKind},
@@ -21,8 +29,11 @@ use rmcp::{
     ServiceExt,
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    net::TcpStream,
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines},
+    net::{
+        tcp::{OwnedReadHalf, OwnedWriteHalf},
+        TcpStream,
+    },
 };
 
 struct Harness {
@@ -82,7 +93,7 @@ async fn harness() -> Harness {
     }
 }
 
-fn read_discovery(path: &PathBuf) -> Discovery {
+fn read_discovery(path: &Path) -> Discovery {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
@@ -326,6 +337,41 @@ async fn a_mock_answers_over_stdio_without_a_session_to_record_into() {
     assert_eq!(output.lines().count(), 3, "{output}");
 }
 
+/// A client of a mock over one connection, as the proxy program makes it.
+struct MockClient {
+    lines: Lines<BufReader<OwnedReadHalf>>,
+    write: OwnedWriteHalf,
+}
+
+impl MockClient {
+    async fn connect(discovery: &Path, mock: &str) -> Self {
+        let info = read_discovery(discovery);
+        let stream = TcpStream::connect(("127.0.0.1", info.port)).await.unwrap();
+        let (read, write) = stream.into_split();
+        let mut client = Self {
+            lines: BufReader::new(read).lines(),
+            write,
+        };
+        let hello = serde_json::json!({"token": info.token, "mock": mock});
+        client.exchange(&hello).await;
+        client
+    }
+
+    /// Sends a line and returns the next one.
+    async fn exchange(&mut self, message: &serde_json::Value) -> String {
+        let line = format!("{message}\n");
+        self.write.write_all(line.as_bytes()).await.unwrap();
+        self.lines.next_line().await.unwrap().unwrap()
+    }
+
+    /// The response to a `tools/call` with these params.
+    async fn call(&mut self, params: &serde_json::Value) -> serde_json::Value {
+        let request = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": params});
+        serde_json::from_str(&self.exchange(&request).await).unwrap()
+    }
+}
+
 #[tokio::test]
 async fn a_changed_option_applies_to_the_next_request_of_a_connected_client() {
     let h = harness().await;
@@ -337,26 +383,9 @@ async fn a_changed_option_applies_to_the_next_request_of_a_connected_client() {
     .execute(h.db.pool())
     .await
     .unwrap();
-    let info = read_discovery(&h.discovery);
-    let stream = TcpStream::connect(("127.0.0.1", info.port)).await.unwrap();
-    let (read, mut write) = stream.into_split();
-    let mut lines = BufReader::new(read).lines();
-    let hello = serde_json::json!({"token": info.token, "mock": "m"});
-    write
-        .write_all(format!("{hello}\n").as_bytes())
-        .await
-        .unwrap();
-    lines.next_line().await.unwrap().unwrap();
-    let call = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-        "params": {"name": "add", "arguments": {"a": 1}}});
-    let mut ask = async || {
-        write
-            .write_all(format!("{call}\n").as_bytes())
-            .await
-            .unwrap();
-        let line = lines.next_line().await.unwrap().unwrap();
-        serde_json::from_str::<serde_json::Value>(&line).unwrap()
-    };
+    let mut client = MockClient::connect(&h.discovery, "m").await;
+    let params = serde_json::json!({"name": "add", "arguments": {"a": 1}});
+    let mut ask = async || client.call(&params).await;
     let set = |unmatched| {
         let options = MockOptions {
             unmatched,
@@ -393,6 +422,33 @@ async fn a_changed_option_applies_to_the_next_request_of_a_connected_client() {
             Some(MessageMark::NoMatch)
         ]
     );
+}
+
+#[tokio::test]
+async fn an_edited_and_a_deleted_entry_apply_to_the_next_request_of_a_connected_client() {
+    let h = harness().await;
+    sqlx::raw_sql(
+        r#"INSERT INTO mocks (id, name, name_key, created_at) VALUES ('m', 'm', 'm', 1);
+        INSERT INTO mock_responses (mock_id, position, method, params, result, duration_ms)
+        VALUES ('m', 0, 'tools/call', '{"name":"add"}', '{"sum":3}', 0),
+               ('m', 1, 'tools/call', '{"name":"other"}', '{}', 0);"#,
+    )
+    .execute(h.db.pool())
+    .await
+    .unwrap();
+    let mut client = MockClient::connect(&h.discovery, "m").await;
+    let add = serde_json::json!({"name": "add"});
+    assert_eq!(client.call(&add).await["result"]["sum"], 3);
+
+    let edit = MockPayloads {
+        params: add.to_string(),
+        response: r#"{"result": {"sum": 4}}"#.into(),
+    };
+    entries::save(&h.db, "m", 0, &edit).await.unwrap();
+    assert_eq!(client.call(&add).await["result"]["sum"], 4);
+
+    entries::remove(&h.db, "m", 0).await.unwrap();
+    assert_eq!(client.call(&add).await["error"]["code"], -32602);
 }
 
 #[tokio::test]

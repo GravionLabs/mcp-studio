@@ -5,9 +5,9 @@
     Studio runs. Make one in the inspector with <strong>Sessions…</strong>, then
     <strong>Create mock…</strong>. A client gets a recorded response for a request with the same
     method and parameters as a recorded one, also for the handshake. <strong>Options</strong> say
-    what other requests get, and whether answers take as long as recorded.
-    <strong>Export…</strong> writes a mock to a file to share. Secrets are masked in it, but its
-    contents can still be confidential.
+    what other requests get, and whether answers take as long as recorded. The same page lists the
+    recorded entries to edit or delete them. <strong>Export…</strong> writes a mock to a file to
+    share. Secrets are masked in it, but its contents can still be confidential.
   </p>
   <button type="button" class="ghost" [disabled]="importing()" (click)="importMock()">
     Import mock…

@@ -37,7 +37,11 @@ use mcp_studio_core::{
         check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
     },
     metering::{self, ContextCost, SessionUsage},
-    mock::{self, Mock, MockOptions},
+    mock::{
+        self,
+        entries::{MockEntry, MockPayloads},
+        Mock, MockOptions,
+    },
     model::{AppInfo, JsonValue},
     oauth,
     otlp::{ExportConfig, ExportStatus},
@@ -1196,6 +1200,44 @@ pub async fn mock_import(state: State<'_, AppState>, path: String) -> CommandRes
     let mut imported = mock::import(&state.db, std::path::Path::new(&path)).await?;
     imported.url = state.http_proxy.mock_url(&imported.name);
     Ok(imported)
+}
+
+/// The recorded entries of a mock without their payloads.
+#[tauri::command]
+pub async fn mock_entries(
+    state: State<'_, AppState>,
+    mock_id: String,
+) -> CommandResult<Vec<MockEntry>> {
+    Ok(mock::entries::list(&state.db, &mock_id).await?)
+}
+
+#[tauri::command]
+pub async fn mock_entry_read(
+    state: State<'_, AppState>,
+    mock_id: String,
+    position: i64,
+) -> CommandResult<MockPayloads> {
+    Ok(mock::entries::read(&state.db, &mock_id, position).await?)
+}
+
+/// Replaces request and response of an entry, also for the clients that are connected.
+#[tauri::command]
+pub async fn mock_entry_save(
+    state: State<'_, AppState>,
+    mock_id: String,
+    position: i64,
+    payloads: MockPayloads,
+) -> CommandResult<()> {
+    Ok(mock::entries::save(&state.db, &mock_id, position, &payloads).await?)
+}
+
+#[tauri::command]
+pub async fn mock_entry_remove(
+    state: State<'_, AppState>,
+    mock_id: String,
+    position: i64,
+) -> CommandResult<()> {
+    Ok(mock::entries::remove(&state.db, &mock_id, position).await?)
 }
 
 /// Stores the session of a file as a new, imported session.

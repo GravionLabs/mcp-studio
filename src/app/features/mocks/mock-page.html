@@ -27,6 +27,7 @@
       Answers take as long as recorded
     </label>
     <p class="muted">At most 60 seconds. When off, every answer comes at once.</p>
+    <app-mock-entries [mockId]="mock.id" />
   } @else if (missing()) {
     <p class="muted">There is no such mock.</p>
   }

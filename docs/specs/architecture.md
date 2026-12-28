@@ -98,6 +98,7 @@ are wrapped by hand in `TauriIpcService`, one method per command.
 | Command | `messages_query`, `message_output_check`                                                    | Inspector                                   |
 | Command | `session_list`, `session_export_preview`, `session_export`, `session_export_rules`          | Export of a recorded session                |
 | Command | `mock_list`, `mock_create`, `mock_set_options`, `mock_remove`                               | Mocks of recorded sessions                  |
+| Command | `mock_entries`, `mock_entry_read`, `mock_entry_save`, `mock_entry_remove`                   | Recorded entries of a mock                  |
 | Command | `mock_export`, `mock_import`                                                                | Portable mock files                         |
 | Command | `proxy_info`, `proxy_set_environment`                                                       | Proxy mode                                  |
 | Event   | `mcp://status`                                                                              | Connection state per server                 |
@@ -215,6 +216,10 @@ Both record the traffic as sessions of the mock (`sessions.origin = 'mock'`), in
 messages through a channel, so a slow or failing write never delays or fails an answer. How requests
 are grouped into sessions is in
 [Recording](recording-and-observability.md#mocks).
+
+`mock/entries.rs` lists the recorded entries without their payloads, and reads, saves and deletes one
+of them. It checks an edit, so the webview only shows the reason of a refusal. The payloads cross the
+IPC boundary as JSON text, because JavaScript would round large numbers.
 
 `mock_file.rs` is the format of an exported mock: it turns a mock into text and checks a text that is
 imported, and `mock.rs` stands between it, the database and the file. The format is in the

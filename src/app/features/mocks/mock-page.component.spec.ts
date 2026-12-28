@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
 import { field, settle, textOf } from "../../../testing/screen";
-import type { Mock } from "../../core/bindings";
+import type { Mock, MockEntry } from "../../core/bindings";
 import { ToastService } from "../../core/toast.service";
 import { MockPage } from "./mock-page";
 
@@ -19,7 +19,7 @@ const shop: Mock = {
 };
 
 async function open(canned: CannedAnswers, id = "m1") {
-  const ipc = fakeIpc(canned);
+  const ipc = fakeIpc({ mockEntries: [], ...canned });
   TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
   const fixture = TestBed.createComponent(MockPage);
   fixture.componentRef.setInput("id", id);
@@ -48,6 +48,22 @@ describe("the page of a mock", () => {
     expect(textOf(page.querySelector("h2") as HTMLElement)).toBe("Other");
     expect(unmatched().value).toBe("firstResponse");
     expect(latency().checked).toBe(true);
+  });
+
+  it("lists the entries of its mock", async () => {
+    const entry: MockEntry = { position: 0, method: "tools/call", name: "add", durationMs: 12 };
+    const { page } = await open(
+      {
+        mockList: [shop, { ...shop, id: "m2", name: "Other" }],
+        mockEntries: (id) => (id === "m2" ? [entry] : []),
+      },
+      "m2",
+    );
+
+    const listed = Array.from(page.querySelectorAll(".entry")).map(textOf);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toContain("tools/call");
+    expect(listed[0]).toContain("add");
   });
 
   it("stores each change together with the other option", async () => {

@@ -12,7 +12,7 @@ import { MockClients } from "./mock-clients";
 import { describeHandshake, mockTabId } from "./mocks.model";
 import { MocksStore } from "./mocks.store";
 
-/** The mocks with their address and the client configurations; exports, imports and removes them and leads to the options of each. A mock is made in the inspector's session list. */
+/** The mocks with their address and the client configurations; exports, imports and removes them and leads to the options and entries of each. A mock is made in the inspector's session list. */
 @Component({
   imports: [MockClients, RouterLink],
   selector: "app-mocks-page",

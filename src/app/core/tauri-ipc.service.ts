@@ -37,7 +37,9 @@ import type {
   LogEvent,
   MessageFilter,
   Mock,
+  MockEntry,
   MockOptions,
+  MockPayloads,
   MessageRecord,
   ProxyInfo,
   ResponseCheck,
@@ -510,6 +512,24 @@ export class TauriIpcService {
   /** Stores the mock of a file as a new one, under a free name when its name is taken. */
   mockImport(path: string): Promise<Mock> {
     return this.call("mock_import", { path });
+  }
+
+  /** The recorded entries without their payloads; `mockEntryRead` gives those of one entry. */
+  mockEntries(mockId: string): Promise<MockEntry[]> {
+    return this.call("mock_entries", { mockId });
+  }
+
+  mockEntryRead(mockId: string, position: number): Promise<MockPayloads> {
+    return this.call("mock_entry_read", { mockId, position });
+  }
+
+  /** Rejects with the reason when the texts are no JSON or the response is not complete. */
+  mockEntrySave(mockId: string, position: number, payloads: MockPayloads): Promise<void> {
+    return this.call("mock_entry_save", { mockId, position, payloads });
+  }
+
+  mockEntryRemove(mockId: string, position: number): Promise<void> {
+    return this.call("mock_entry_remove", { mockId, position });
   }
 
   /** Stores the session of a file as a new, imported session. */

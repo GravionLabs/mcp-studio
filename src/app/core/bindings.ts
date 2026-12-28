@@ -746,6 +746,16 @@ export type Mock = {
 	options: MockOptions,
 };
 
+/**  An entry, as it is listed. */
+export type MockEntry = {
+	/**  Names the entry within its mock. Positions have gaps where entries were deleted. */
+	position: number,
+	method: string,
+	/**  The tool, resource or prompt the request asks for; empty for methods that name none. */
+	name: string | null,
+	durationMs: number,
+};
+
 /**  One recorded `initialize` or `server/discover`. */
 export type MockHandshake = {
 	method: string,
@@ -760,6 +770,13 @@ export type MockOptions = {
 	unmatched: Unmatched,
 	/**  Whether an answer takes as long as recorded, at most 60 seconds. */
 	latency: boolean,
+};
+
+/**  Request and response of an entry as JSON text, so that numbers keep their digits in the webview. */
+export type MockPayloads = {
+	params: string,
+	/**  An object with either `result` or `error`. */
+	response: string,
 };
 
 /**  The outcome of checking a tool result against the `outputSchema` of the tool. */

@@ -1,0 +1,54 @@
+<h3>Recorded entries</h3>
+<p class="muted">
+  A request with the method and parameters of an entry gets its response. When two entries have the
+  same ones, the first answers.
+</p>
+@if (entries(); as list) {
+  <ul>
+    @for (entry of list; track entry.position) {
+      <li class="entry">
+        <div class="head">
+          <code class="method">{{ entry.method }}</code>
+          <span class="name">{{ entry.name }}</span>
+          <span class="muted">{{ entry.durationMs }} ms</span>
+          <button
+            type="button"
+            class="ghost"
+            [disabled]="busy()"
+            [attr.aria-expanded]="opened()?.position === entry.position"
+            [attr.aria-label]="'Edit ' + describe(entry)"
+            (click)="toggle(entry)"
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            class="ghost"
+            [disabled]="busy()"
+            [attr.aria-label]="'Delete ' + describe(entry)"
+            (click)="remove(entry)"
+          >
+            Delete
+          </button>
+        </div>
+        @if (opened(); as open) {
+          @if (open.position === entry.position) {
+            <app-mock-entry-editor
+              [payloads]="open.draft"
+              [saving]="busy()"
+              [problem]="refusal()"
+              (changed)="edit($event)"
+              (saved)="save()"
+              (cancelled)="close()"
+            />
+          }
+        }
+      </li>
+    } @empty {
+      <li class="muted">The mock has no entry, so it only answers a ping.</li>
+    }
+  </ul>
+}
+@if (problem()) {
+  <p class="problem" role="alert">{{ problem() }}</p>
+}
