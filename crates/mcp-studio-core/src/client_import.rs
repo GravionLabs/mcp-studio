@@ -21,6 +21,10 @@ use crate::{
     secrets::{reference, SecretStore},
 };
 
+/// Why a server with the old SSE transport is not taken over.
+pub(crate) const SSE_UNSUPPORTED: &str =
+    "legacy SSE transport is not supported; use a Streamable HTTP URL";
+
 /// A configuration file that may contain servers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -189,8 +193,7 @@ pub(crate) fn to_input(name: &str, entry: &Value) -> (ServerInput, Option<String
         entry.get("url").is_some() || matches!(kind, "http" | "sse" | "streamable-http");
     let mut unsupported = None;
     if kind == "sse" {
-        unsupported =
-            Some("legacy SSE transport is not supported; use a Streamable HTTP URL".to_owned());
+        unsupported = Some(SSE_UNSUPPORTED.to_owned());
     } else if !is_remote && entry.get("command").and_then(Value::as_str).is_none() {
         unsupported = Some("neither a command nor a URL is defined".to_owned());
     }

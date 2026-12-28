@@ -48,8 +48,8 @@ use crate::{
         ProviderTestResult, Role, StopReason, StreamEvent, ToolDefinition, Usage,
     },
     mcp_registry::{
-        McpRegistryDraft, McpRegistryMissingArg, McpRegistryMissingEnv, McpRegistryPackage,
-        McpRegistryPage, McpRegistryRemote, McpRegistryServer,
+        McpRegistryDraft, McpRegistryMissingArg, McpRegistryMissingEnv, McpRegistryMissingHeader,
+        McpRegistryPackage, McpRegistryPage, McpRegistryRemote, McpRegistryServer,
     },
     message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
@@ -81,6 +81,7 @@ pub fn ipc_types() -> Types {
         .register::<McpRegistryDraft>()
         .register::<McpRegistryMissingArg>()
         .register::<McpRegistryMissingEnv>()
+        .register::<McpRegistryMissingHeader>()
         .register::<McpRegistryRemote>()
         .register::<Mock>()
         .register::<MockHandshake>()

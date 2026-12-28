@@ -580,18 +580,24 @@ export type MaskingRules = {
 	paths: string[],
 };
 
-/**  A server that is not saved yet, made from a package. The user checks and completes it. */
+/**  A server that is not saved yet, made from a package or a remote. The user checks and completes it. */
 export type McpRegistryDraft = {
 	input: ServerInput,
 	/**  The names in `input.env` whose values belong in the keyring. */
 	secretEnv: string[],
+	/**  The names in `input.headers` whose values belong in the keyring. */
+	secretHeaders: string[],
 	/**  Each is `<name>` in `input.args`. */
 	missingArgs: McpRegistryMissingArg[],
 	/**  Each is empty in `input.env`. */
 	missingEnv: McpRegistryMissingEnv[],
+	/**  Each is `<name>` in `input.url`. */
+	missingUrl: McpRegistryMissingArg[],
+	/**  Each is empty in `input.headers`. */
+	missingHeaders: McpRegistryMissingHeader[],
 };
 
-/**  A value of the arguments that only the user can give. */
+/**  A value of the arguments or the address that only the user can give. */
 export type McpRegistryMissingArg = {
 	name: string,
 	secret: boolean,
@@ -602,6 +608,15 @@ export type McpRegistryMissingEnv = {
 	name: string,
 	/**  The form of the value when the entry fixes a part of it, for example `Bearer <token>`. */
 	pattern: string | null,
+};
+
+/**  A header whose value only the user can give. */
+export type McpRegistryMissingHeader = {
+	name: string,
+	/**  The form of the value when the entry fixes a part of it, for example `Bearer <token>`. */
+	pattern: string | null,
+	/**  Without it the header is not sent while it is empty. */
+	required: boolean,
 };
 
 export type McpRegistryPackage = {
@@ -624,8 +639,13 @@ export type McpRegistryPage = {
 };
 
 export type McpRegistryRemote = {
+	/**  For example `streamable-http` or `sse`. */
 	transport: string,
 	url: string,
+	/**  What **Add** puts into the server form; `None` when it is off. */
+	draft: McpRegistryDraft | null,
+	/**  Why **Add** is off. */
+	blocked: string | null,
 };
 
 export type McpRegistryServer = {

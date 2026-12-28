@@ -76,8 +76,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
 - **Browse registry**: list and search (by name) the servers of the
   [MCP Registry](https://registry.modelcontextprotocol.io), a public service that is only contacted
   when you open the page, and see the packages, remotes and repository of one. **Add** on an npm, PyPI
-  or OCI package that runs over stdio fills in the server form (`npx`, `uvx` or `docker`); you check
-  it, complete it and save, and nothing is started before.
+  or OCI package that runs over stdio fills in the server form (`npx`, `uvx` or `docker`), and on a
+  Streamable HTTP remote the address and the headers; you check it, complete it and save, and nothing
+  is started or sent before.
   **Settings > MCP Registry** takes the address of another registry, for example the one of your
   company.
 - **Explore**: capabilities, tools (with a parameter table and schemas; a tool with a user interface
