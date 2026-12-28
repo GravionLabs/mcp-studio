@@ -1180,6 +1180,24 @@ pub async fn mock_remove(state: State<'_, AppState>, id: String) -> CommandResul
     Ok(mock::remove(&state.db, &id).await?)
 }
 
+/// Writes a mock as a file with secrets masked.
+#[tauri::command]
+pub async fn mock_export(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    Ok(mock::export(&state.db, &id, std::path::Path::new(&path)).await?)
+}
+
+/// Stores the mock of a file as a new one, under a free name.
+#[tauri::command]
+pub async fn mock_import(state: State<'_, AppState>, path: String) -> CommandResult<Mock> {
+    let mut imported = mock::import(&state.db, std::path::Path::new(&path)).await?;
+    imported.url = state.http_proxy.mock_url(&imported.name);
+    Ok(imported)
+}
+
 /// Stores the session of a file as a new, imported session.
 #[tauri::command]
 pub async fn session_import(

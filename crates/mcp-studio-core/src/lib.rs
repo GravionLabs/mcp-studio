@@ -32,6 +32,7 @@ pub mod mcp_registry;
 pub mod message_store;
 pub mod metering;
 pub mod mock;
+mod mock_file;
 pub mod model;
 pub mod oauth;
 pub mod otlp;

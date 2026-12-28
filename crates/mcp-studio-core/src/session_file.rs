@@ -288,11 +288,15 @@ pub async fn import(db: &Db, path: &Path) -> DbResult<SessionSummary> {
     })
 }
 
-/// Reads and checks a session file. Every refusal names its reason.
-fn read_file(path: &Path) -> DbResult<SessionFile> {
-    let refused = |reason: String| DbError::Invalid(format!("not imported: {reason}"));
+/// Why a file is not imported.
+pub(crate) fn refused(reason: impl std::fmt::Display) -> DbError {
+    DbError::Invalid(format!("not imported: {reason}"))
+}
+
+/// The content of a file to import, which has at most 200 MB.
+pub(crate) fn read_limited(path: &Path) -> DbResult<Vec<u8>> {
     let unreadable = |e: std::io::Error| refused(format!("the file cannot be read: {e}"));
-    let too_large = || refused("the file is larger than 200 MB".into());
+    let too_large = || refused("the file is larger than 200 MB");
 
     let file = std::fs::File::open(path).map_err(unreadable)?;
     let size = file.metadata().map_err(unreadable)?.len();
@@ -307,28 +311,32 @@ fn read_file(path: &Path) -> DbResult<SessionFile> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(too_large());
     }
+    Ok(bytes)
+}
 
-    let value: Value = serde_json::from_slice(&bytes)
+/// The JSON of a file that names this `format` and `version`.
+pub(crate) fn parse_file(bytes: &[u8], format: &str, version: u32) -> DbResult<Value> {
+    let value: Value = serde_json::from_slice(bytes)
         .map_err(|e| refused(format!("the file is not valid JSON: {e}")))?;
-    drop(bytes);
-    if value["format"] != FORMAT {
+    if value["format"] != format {
         return Err(refused(format!(
-            "the file has another format, not \"{FORMAT}\""
+            "the file has another format, not \"{format}\""
         )));
     }
     match value["version"].as_u64() {
-        Some(version) if version == u64::from(VERSION) => {}
-        Some(version) if version > u64::from(VERSION) => {
-            return Err(refused(format!(
-                "the file has the newer version {version}, this app reads version {VERSION}"
-            )))
-        }
-        _ => {
-            return Err(refused(format!(
-                "the file does not name the version {VERSION}"
-            )))
-        }
+        Some(found) if found == u64::from(version) => Ok(value),
+        Some(found) if found > u64::from(version) => Err(refused(format!(
+            "the file has the newer version {found}, this app reads version {version}"
+        ))),
+        _ => Err(refused(format!(
+            "the file does not name the version {version}"
+        ))),
     }
+}
+
+/// Reads and checks a session file. Every refusal names its reason.
+fn read_file(path: &Path) -> DbResult<SessionFile> {
+    let value = parse_file(&read_limited(path)?, FORMAT, VERSION)?;
     let file: SessionFile = serde_json::from_value(value)
         .map_err(|e| refused(format!("the file is not a complete session: {e}")))?;
     let times = file.messages.iter().map(|m| m.ts);
@@ -337,7 +345,7 @@ fn read_file(path: &Path) -> DbResult<SessionFile> {
         .chain(file.ended_at)
         .any(|time| !(0..=MAX_TIME_MS).contains(&time))
     {
-        return Err(refused("the file holds a time out of range".into()));
+        return Err(refused("the file holds a time out of range"));
     }
     Ok(file)
 }
@@ -409,7 +417,7 @@ pub async fn export(
 }
 
 /// Writes a temporary file next to `path` and renames it over `path`.
-fn write_atomically(path: &Path, content: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, content: &str) -> std::io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| std::io::Error::other("the path names no file"))?;
@@ -884,22 +892,16 @@ impl Said {
     }
 }
 
-/// Masks `values` as an exported session is masked. Fails when a secret of the server cannot be
-/// read, because a value could then hold it.
-pub(crate) async fn mask_values(
-    db: &Db,
-    store: &dyn SecretStore,
-    server: &ServerDefinition,
-    values: &mut [Value],
-) -> DbResult<()> {
-    let mut masker = Masker::new(known_secrets(db, store, server).await?);
+/// Masks `values` as an exported session is masked. `known` are the values of secrets that are
+/// masked wherever they stand, see [`known_secrets`].
+pub(crate) fn mask_values(known: Vec<String>, values: &mut [Value]) {
+    let mut masker = Masker::new(known);
     values.iter_mut().for_each(|value| masker.mask(value));
-    Ok(())
 }
 
 /// The values of all secrets the server uses now. Fails when one cannot be read, because the file
 /// could then hold it.
-async fn known_secrets(
+pub(crate) async fn known_secrets(
     db: &Db,
     store: &dyn SecretStore,
     server: &ServerDefinition,

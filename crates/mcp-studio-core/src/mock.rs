@@ -3,6 +3,7 @@
 //! [`create`] copies them, [`answer`] answers one JSON-RPC message or a batch from the copy. It
 //! knows no transport; the HTTP endpoint is in [`crate::http_proxy`], stdio in [`crate::proxy`]. Both
 //! record what [`record_requests`] and [`record_answers`] make of a request and its answer.
+//! [`export`] writes a mock to a file, [`import`] makes a new one of it.
 //!
 //! A request matches a recorded one when method and `params` are equal as JSON. The order of keys
 //! and `params._meta` do not count, and no `params` is the same as empty ones. When a request was
@@ -11,16 +12,23 @@
 //! an answer. `ping` is always answered, and a notification needs no answer. Stored payloads have secrets masked, so a request that
 //! carries such a secret does not match its recording.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use specta::Type;
+use sqlx::SqliteConnection;
 
 use crate::{
     db::{new_id, now_ms, Db, DbError, DbResult},
     message_store::SessionOwner,
+    mock_file::{self, FileResponse, MockFile},
     recording::{Direction, MessageMark, RecordedMessage},
+    session_file::{read_limited, refused, write_atomically},
 };
 
 pub const PARSE_ERROR: i32 = -32700;
@@ -99,12 +107,37 @@ pub struct MockHandshake {
     pub client: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
 struct Recorded {
     method: String,
     params: String,
     result: Option<String>,
     error: Option<String>,
     duration_ms: i64,
+}
+
+impl Recorded {
+    fn into_file(self) -> serde_json::Result<FileResponse> {
+        let parsed = |text: Option<String>| text.map(|t| serde_json::from_str(&t)).transpose();
+        Ok(FileResponse {
+            method: self.method,
+            params: serde_json::from_str(&self.params)?,
+            result: parsed(self.result)?,
+            error: parsed(self.error)?,
+            duration_ms: self.duration_ms,
+        })
+    }
+
+    /// The file can be written by hand, so its `params` are brought into the form that is matched.
+    fn from_file(response: FileResponse) -> Self {
+        Self {
+            method: response.method,
+            params: matching_params(Some(&response.params)),
+            result: response.result.map(|result| result.to_string()),
+            error: response.error.map(|error| error.to_string()),
+            duration_ms: response.duration_ms,
+        }
+    }
 }
 
 /// `value` with the keys of every object sorted, so that equal JSON has equal text.
@@ -180,19 +213,36 @@ fn answered(messages: impl IntoIterator<Item = (String, String, i64)>) -> Vec<Re
     answered
 }
 
-/// Copies the answered requests of a session into a new mock. The session is only read; one that is
-/// still recorded gives the messages stored so far.
-pub async fn create(db: &Db, session_id: &str, name: &str) -> DbResult<Mock> {
+/// `name` as a mock can have it, or why it cannot.
+fn checked_name(name: &str) -> Result<&str, String> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(DbError::Invalid("enter a name for the mock".into()));
+        return Err("enter a name for the mock".into());
     }
     // A client removes these segments from the address.
     if name == "." || name == ".." {
-        return Err(DbError::Invalid(format!(
+        return Err(format!(
             "\"{name}\" cannot be part of an address, choose another name"
-        )));
+        ));
     }
+    Ok(name)
+}
+
+/// `name`, or with the first number from 2 on that makes it free. `taken` holds names in lowercase.
+fn free_name(name: &str, taken: &HashSet<String>) -> String {
+    let mut free = name.to_owned();
+    let mut number = 2_u32;
+    while taken.contains(&free.to_lowercase()) {
+        free = format!("{name} {number}");
+        number += 1;
+    }
+    free
+}
+
+/// Copies the answered requests of a session into a new mock. The session is only read; one that is
+/// still recorded gives the messages stored so far.
+pub async fn create(db: &Db, session_id: &str, name: &str) -> DbResult<Mock> {
+    let name = checked_name(name).map_err(DbError::Invalid)?;
     let known: Option<String> = sqlx::query_scalar("SELECT id FROM sessions WHERE id = ?")
         .bind(session_id)
         .fetch_optional(db.pool())
@@ -213,22 +263,39 @@ pub async fn create(db: &Db, session_id: &str, name: &str) -> DbResult<Mock> {
         ));
     }
 
-    let id = new_id();
     let mut tx = db.pool().begin().await?;
-    sqlx::query("INSERT INTO mocks (id, name, name_key, created_at) VALUES (?, ?, ?, ?)")
-        .bind(&id)
-        .bind(name)
-        .bind(name.to_lowercase())
-        .bind(now_ms())
-        .execute(&mut *tx)
-        .await
-        .map_err(|error| match &error {
-            sqlx::Error::Database(e) if e.is_unique_violation() => {
-                DbError::Invalid(format!("there is already a mock named \"{name}\""))
-            }
-            _ => error.into(),
-        })?;
-    for (position, response) in (0_i64..).zip(recorded) {
+    let id = insert(&mut tx, name, MockOptions::default(), recorded).await?;
+    tx.commit().await?;
+    get(db, &id).await
+}
+
+/// Stores a new mock and returns its id. The caller commits, so that it is stored as a whole.
+async fn insert(
+    tx: &mut SqliteConnection,
+    name: &str,
+    options: MockOptions,
+    responses: Vec<Recorded>,
+) -> DbResult<String> {
+    let id = new_id();
+    sqlx::query(
+        "INSERT INTO mocks (id, name, name_key, created_at, unmatched, latency) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&id)
+    .bind(name)
+    .bind(name.to_lowercase())
+    .bind(now_ms())
+    .bind(options.unmatched.as_str())
+    .bind(options.latency)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| match &error {
+        sqlx::Error::Database(e) if e.is_unique_violation() => {
+            DbError::Invalid(format!("there is already a mock named \"{name}\""))
+        }
+        _ => error.into(),
+    })?;
+    for (position, response) in (0_i64..).zip(responses) {
         sqlx::query(
             "INSERT INTO mock_responses (mock_id, position, method, params, result, error, \
              duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -243,12 +310,88 @@ pub async fn create(db: &Db, session_id: &str, name: &str) -> DbResult<Mock> {
         .execute(&mut *tx)
         .await?;
     }
-    tx.commit().await?;
+    Ok(id)
+}
+
+/// A mock as it is listed, without its address.
+async fn get(db: &Db, id: &str) -> DbResult<Mock> {
     list(db)
         .await?
         .into_iter()
         .find(|mock| mock.id == id)
-        .ok_or_else(|| DbError::NotFound(format!("mock {name}")))
+        .ok_or_else(|| DbError::NotFound(format!("mock {id}")))
+}
+
+/// Writes a mock with its options and responses to `path`, completely or not at all, with secrets
+/// masked as in an exported session.
+pub async fn export(db: &Db, id: &str, path: &Path) -> DbResult<()> {
+    // One transaction, so that a mock removed meanwhile is not written without its responses.
+    let mut tx = db.pool().begin().await?;
+    let mock: Option<(String, String, bool)> =
+        sqlx::query_as("SELECT name, unmatched, latency FROM mocks WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let (name, unmatched, latency) = mock.ok_or_else(|| DbError::NotFound(format!("mock {id}")))?;
+    let responses: Vec<Recorded> = sqlx::query_as(
+        "SELECT method, params, result, error, duration_ms FROM mock_responses \
+         WHERE mock_id = ? ORDER BY position",
+    )
+    .bind(id)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let options = MockOptions::stored(&unmatched, latency);
+    let path = path.to_owned();
+    // Masking and writing many responses takes a while.
+    tokio::task::spawn_blocking(move || {
+        let responses = responses
+            .into_iter()
+            .map(Recorded::into_file)
+            .collect::<serde_json::Result<Vec<_>>>()
+            .map_err(|e| DbError::Invalid(format!("corrupt mock response: {e}")))?;
+        let text = mock_file::to_text(MockFile {
+            name,
+            options,
+            responses,
+        })?;
+        write_atomically(&path, &text)
+            .map_err(|e| DbError::Invalid(format!("could not write {}: {e}", path.display())))
+    })
+    .await
+    .map_err(|e| DbError::Invalid(e.to_string()))?
+}
+
+/// Stores the mock of the file at `path` as a new one, as a whole or not at all. When its name is
+/// taken, the new mock gets a free one.
+pub async fn import(db: &Db, path: &Path) -> DbResult<Mock> {
+    let path = path.to_owned();
+    // Reading and parsing a large file takes a while.
+    let (name, options, responses) = tokio::task::spawn_blocking(move || {
+        let file = mock_file::from_text(&read_limited(&path)?)?;
+        let name = checked_name(&file.name)
+            .map_err(|e| refused(format!("the mock cannot have its name: {e}")))?
+            .to_owned();
+        let responses: Vec<Recorded> = file
+            .responses
+            .into_iter()
+            .map(Recorded::from_file)
+            .collect();
+        Ok::<_, DbError>((name, file.options, responses))
+    })
+    .await
+    .map_err(|e| DbError::Invalid(e.to_string()))??;
+
+    // Locked before the names are read, so that none is taken until the mock is stored.
+    let mut tx = db.pool().begin_with("BEGIN IMMEDIATE").await?;
+    let taken: Vec<String> = sqlx::query_scalar("SELECT name_key FROM mocks")
+        .fetch_all(&mut *tx)
+        .await?;
+    let name = free_name(&name, &taken.into_iter().collect());
+    let id = insert(&mut tx, &name, options, responses).await?;
+    tx.commit().await?;
+    get(db, &id).await
 }
 
 /// All mocks by name, without their address.
@@ -1239,5 +1382,194 @@ mod tests {
             set_options(&db, "gone", options).await,
             Err(DbError::NotFound(_))
         ));
+    }
+
+    /// Everything stored of the mocks but their ids and times.
+    async fn stored(db: &Db) -> Vec<(String, String, bool, Vec<Recorded>)> {
+        let mocks: Vec<(String, String, String, bool)> =
+            sqlx::query_as("SELECT id, name, unmatched, latency FROM mocks ORDER BY name_key")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        let mut all = Vec::new();
+        for (id, name, unmatched, latency) in mocks {
+            let responses = sqlx::query_as(
+                "SELECT method, params, result, error, duration_ms FROM mock_responses \
+                 WHERE mock_id = ? ORDER BY position",
+            )
+            .bind(id)
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+            all.push((name, unmatched, latency, responses));
+        }
+        all
+    }
+
+    #[test]
+    fn a_taken_name_gets_the_first_free_number() {
+        let free = |name: &str, taken: &[&str]| {
+            free_name(name, &taken.iter().map(|&name| name.to_owned()).collect())
+        };
+        assert_eq!(free("Shop", &[]), "Shop");
+        assert_eq!(free("Shop", &["shop 2"]), "Shop");
+        assert_eq!(free("Shop", &["shop"]), "Shop 2");
+        assert_eq!(free("ÄPFEL", &["äpfel", "äpfel 2", "äpfel 4"]), "ÄPFEL 3");
+        assert_eq!(free("Shop 2", &["shop", "shop 2"]), "Shop 2 2");
+    }
+
+    #[tokio::test]
+    async fn an_exported_mock_is_imported_as_the_same_mock() {
+        let db = recorded(
+            "studio",
+            &[
+                request(1, "tools/call", json!({"name": "b", "_meta": {"p": 1}})),
+                (
+                    "in",
+                    json!({"jsonrpc": "2.0", "id": 1, "result": {"z": 0.1, "a": null}}),
+                ),
+                request(2, "tools/call", call("broken", json!({}))),
+                (
+                    "in",
+                    json!({"jsonrpc": "2.0", "id": 2, "error": {"code": -1, "message": "x"}}),
+                ),
+            ],
+        )
+        .await;
+        let mock = create(&db, "s", "Shop").await.unwrap();
+        let options = MockOptions {
+            latency: true,
+            ..FIRST
+        };
+        set_options(&db, &mock.id, options).await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("shop.json");
+        export(&db, &mock.id, &path).await.unwrap();
+        let original = stored(&db).await;
+        assert_eq!(original[0].3.len(), 2);
+
+        let other = Db::open_in_memory().await.unwrap();
+        let imported = import(&other, &path).await.unwrap();
+
+        assert_eq!(stored(&other).await, original);
+        assert_eq!(imported.name, "Shop");
+        assert_eq!(imported.options, options);
+
+        // The name is taken now; the mock that has it stays as it is.
+        let second = import(&other, &path).await.unwrap();
+        assert_eq!(second.name, "Shop 2");
+        let both = stored(&other).await;
+        assert_eq!(both.len(), 2);
+        assert_eq!(both[0], original[0]);
+        assert_eq!(both[1].3, original[0].3);
+    }
+
+    /// The text of a file with one response for `params`.
+    fn file_text(name: &str, params: &Value) -> String {
+        json!({
+            "format": "mcp-studio-mock", "version": 1, "name": name,
+            "options": {"unmatched": "error", "latency": false},
+            "responses": [
+                {"method": "tools/call", "params": params, "result": {"text": "hi"}, "durationMs": 1},
+            ],
+        })
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn an_import_matches_requests_however_its_params_are_written() {
+        let db = Db::open_in_memory().await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("given.json");
+        let params = json!({"name": "a", "arguments": {"b": 1, "a": 2}, "_meta": {"p": 1}});
+        std::fs::write(&path, file_text("m", &params)).unwrap();
+
+        let mock = import(&db, &path).await.unwrap();
+
+        let asked = call("a", json!({"a": 2, "b": 1}));
+        let response = ask(&db, &mock, "tools/call", asked).await;
+        assert_eq!(response["result"]["text"], "hi");
+    }
+
+    #[tokio::test]
+    async fn a_refused_file_stores_no_mock() {
+        let db = Db::open_in_memory().await.unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("given.json");
+        for (text, reason) in [
+            ("{\"format\": ".to_owned(), "not valid JSON"),
+            (file_text(" ", &json!({})), "enter a name"),
+            (file_text("..", &json!({})), "address"),
+        ] {
+            std::fs::write(&path, &text).unwrap();
+            let error = import(&db, &path).await.unwrap_err().to_string();
+            assert!(error.contains("not imported: "), "{error}");
+            assert!(error.contains(reason), "{text}: {error}");
+        }
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(200_000_001).unwrap();
+        let error = import(&db, &path).await.unwrap_err().to_string();
+        assert!(error.contains("larger than 200 MB"), "{error}");
+        let missing = directory.path().join("missing.json");
+        let error = import(&db, &missing).await.unwrap_err().to_string();
+        assert!(error.contains("cannot be read"), "{error}");
+
+        assert_eq!(stored(&db).await, []);
+    }
+
+    #[tokio::test]
+    async fn a_failure_while_storing_leaves_no_part_of_an_imported_mock() {
+        let (db, mock) = one_call().await;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sum.json");
+        export(&db, &mock.id, &path).await.unwrap();
+        let before = stored(&db).await;
+        sqlx::query(
+            "CREATE TRIGGER fail BEFORE INSERT ON mock_responses \
+             BEGIN SELECT RAISE(ABORT, 'full'); END",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        assert!(import(&db, &path).await.is_err());
+
+        assert_eq!(stored(&db).await, before);
+    }
+
+    #[tokio::test]
+    async fn a_failed_export_leaves_what_is_at_the_path() {
+        let (db, mock) = one_call().await;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("kept.json");
+        std::fs::write(&path, "kept").unwrap();
+
+        let error = export(&db, "gone", &path).await.unwrap_err();
+        assert!(matches!(error, DbError::NotFound(_)), "{error}");
+        sqlx::query("UPDATE mock_responses SET result = '{broken'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let error = export(&db, &mock.id, &path).await.unwrap_err().to_string();
+        assert!(error.contains("corrupt mock response"), "{error}");
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "kept");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_export_that_cannot_be_written_leaves_no_temporary_file() {
+        let (db, mock) = one_call().await;
+        let directory = tempfile::tempdir().unwrap();
+        // A folder with something in it cannot be replaced by a file.
+        let path = directory.path().join("folder");
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("kept"), "").unwrap();
+
+        let error = export(&db, &mock.id, &path).await.unwrap_err().to_string();
+
+        assert!(error.contains("could not write"), "{error}");
+        assert!(path.join("kept").exists());
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 }
