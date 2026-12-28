@@ -2,15 +2,16 @@
 //!
 //! [`create`] copies them, [`answer`] answers one JSON-RPC message or a batch from the copy. It
 //! knows no transport; the HTTP endpoint is in [`crate::http_proxy`], stdio in [`crate::proxy`]. Both
-//! record what [`exchange`] makes of a request and its answer.
+//! record what [`record_requests`] and [`record_answers`] make of a request and its answer.
 //!
 //! A request matches a recorded one when method and `params` are equal as JSON. The order of keys
 //! and `params._meta` do not count, and no `params` is the same as empty ones. When a request was
-//! recorded more than once, the first recorded response is the answer. `ping` is always answered,
-//! and a notification needs no answer. Stored payloads have secrets masked, so a request that
+//! recorded more than once, the first recorded response is the answer. [`MockOptions`] say what a
+//! request without a match gets, and whether the transport waits as long as recorded before it sends
+//! an answer. `ping` is always answered, and a notification needs no answer. Stored payloads have secrets masked, so a request that
 //! carries such a secret does not match its recording.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -27,6 +28,8 @@ pub const INTERNAL_ERROR: i32 = -32603;
 const METHOD_NOT_FOUND: i32 = -32601;
 const INVALID_PARAMS: i32 = -32602;
 const INVALID_REQUEST: i32 = -32600;
+/// The longest an answer waits, however long the recorded one took.
+const MAX_WAIT: Duration = Duration::from_secs(60);
 
 /// A mock, as it is listed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -43,6 +46,46 @@ pub struct Mock {
     pub responses: i64,
     /// The handshakes it can answer with a result.
     pub handshakes: Vec<MockHandshake>,
+    pub options: MockOptions,
+}
+
+/// How a mock answers. The default is what a mock did before it had options.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MockOptions {
+    pub unmatched: Unmatched,
+    /// Whether an answer takes as long as recorded, at most 60 seconds.
+    pub latency: bool,
+}
+
+/// What a request gets that matches no recorded one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum Unmatched {
+    #[default]
+    Error,
+    /// The first recorded response of the same tool, resource or prompt; the error without one.
+    FirstResponse,
+}
+
+impl Unmatched {
+    /// The value stored in `mocks.unmatched`.
+    fn as_str(self) -> &'static str {
+        match self {
+            Unmatched::Error => "error",
+            Unmatched::FirstResponse => "first_response",
+        }
+    }
+}
+
+impl MockOptions {
+    fn stored(unmatched: &str, latency: bool) -> Self {
+        let unmatched = match unmatched {
+            "first_response" => Unmatched::FirstResponse,
+            _ => Unmatched::Error,
+        };
+        Self { unmatched, latency }
+    }
 }
 
 /// One recorded `initialize` or `server/discover`.
@@ -210,15 +253,15 @@ pub async fn create(db: &Db, session_id: &str, name: &str) -> DbResult<Mock> {
 
 /// All mocks by name, without their address.
 pub async fn list(db: &Db) -> DbResult<Vec<Mock>> {
-    let rows: Vec<(String, String, i64, i64)> = sqlx::query_as(
+    let rows: Vec<(String, String, i64, i64, String, bool)> = sqlx::query_as(
         "SELECT m.id, m.name, m.created_at, \
-         (SELECT COUNT(*) FROM mock_responses r WHERE r.mock_id = m.id) \
+         (SELECT COUNT(*) FROM mock_responses r WHERE r.mock_id = m.id), m.unmatched, m.latency \
          FROM mocks m ORDER BY m.name_key",
     )
     .fetch_all(db.pool())
     .await?;
     let mut mocks = Vec::with_capacity(rows.len());
-    for (id, name, created_at, responses) in rows {
+    for (id, name, created_at, responses, unmatched, latency) in rows {
         let recorded: Vec<(String, String)> = sqlx::query_as(
             "SELECT method, params FROM mock_responses \
              WHERE mock_id = ? AND method IN ('initialize', 'server/discover') AND error IS NULL \
@@ -241,6 +284,7 @@ pub async fn list(db: &Db) -> DbResult<Vec<Mock>> {
             created_at,
             responses,
             handshakes,
+            options: MockOptions::stored(&unmatched, latency),
         });
     }
     Ok(mocks)
@@ -258,6 +302,21 @@ fn handshake(method: String, params: &str) -> MockHandshake {
         protocol_version: params["protocolVersion"].as_str().map(str::to_owned),
         client,
     }
+}
+
+/// Changes the options of a mock; they apply to the next request of every client.
+pub async fn set_options(db: &Db, id: &str, options: MockOptions) -> DbResult<()> {
+    let changed = sqlx::query("UPDATE mocks SET unmatched = ?, latency = ? WHERE id = ?")
+        .bind(options.unmatched.as_str())
+        .bind(options.latency)
+        .bind(id)
+        .execute(db.pool())
+        .await?
+        .rows_affected();
+    if changed == 0 {
+        return Err(DbError::NotFound(format!("mock {id}")));
+    }
+    Ok(())
 }
 
 /// Removes a mock with its responses, and with the sessions of its clients and their messages.
@@ -294,6 +353,9 @@ pub struct Answer {
     /// The message for the wire; `None` when nothing asked for an answer (a notification, or a
     /// response).
     pub message: Option<Value>,
+    /// How long the transport waits before it sends the message; for a batch the longest wait of its
+    /// answers.
+    pub wait: Duration,
     /// One per message of [`messages_of`], in their order.
     pub marks: Vec<Option<MessageMark>>,
 }
@@ -310,132 +372,240 @@ pub fn messages_of(message: &Value) -> &[Value] {
 pub async fn answer(db: &Db, mock_id: &str, message: &Value) -> DbResult<Answer> {
     let is_batch = message.as_array().is_some_and(|batch| !batch.is_empty());
     let mut answers = Vec::new();
+    let mut wait = Duration::ZERO;
     let mut marks = Vec::new();
     for message in messages_of(message) {
-        let (answer, mark) = answer_one(db, mock_id, message).await?;
-        answers.extend(answer);
-        marks.push(mark);
+        let one = answer_one(db, mock_id, message).await?;
+        answers.extend(one.message);
+        wait = wait.max(one.wait);
+        marks.push(one.mark);
     }
     let message = if is_batch {
         (!answers.is_empty()).then_some(Value::Array(answers))
     } else {
         answers.pop()
     };
-    Ok(Answer { message, marks })
+    Ok(Answer {
+        message,
+        wait,
+        marks,
+    })
 }
 
-/// What is recorded of a message received at `received` and its answer, sent now: the single
-/// messages of both, those of the client with their marks.
-pub fn exchange(
+/// What is recorded of a message of a client received at `received`: its single messages with their
+/// marks.
+pub fn record_requests(
     received: i64,
     message: &Value,
     marks: &[Option<MessageMark>],
-    answer: Option<&Value>,
 ) -> Vec<RecordedMessage> {
     let marks = marks.iter().copied().chain(std::iter::repeat(None));
-    let requests = messages_of(message)
+    messages_of(message)
         .iter()
         .zip(marks)
         .map(|(message, mark)| RecordedMessage {
             mark,
             ..RecordedMessage::new(Direction::Out, received, message.clone())
-        });
-    let sent = now_ms();
-    let answers = answer
-        .into_iter()
-        .flat_map(messages_of)
-        .map(|answer| RecordedMessage::new(Direction::In, sent, answer.clone()));
-    requests.chain(answers).collect()
+        })
+        .collect()
 }
 
-/// The answer to one message, and the mark of that message.
-async fn answer_one(
-    db: &Db,
-    mock_id: &str,
-    message: &Value,
-) -> DbResult<(Option<Value>, Option<MessageMark>)> {
+/// What is recorded of an answer sent now: its single messages.
+pub fn record_answers(answer: &Value) -> Vec<RecordedMessage> {
+    let sent = now_ms();
+    messages_of(answer)
+        .iter()
+        .map(|answer| RecordedMessage::new(Direction::In, sent, answer.clone()))
+        .collect()
+}
+
+/// The answer to a single message.
+struct Single {
+    message: Option<Value>,
+    wait: Duration,
+    mark: Option<MessageMark>,
+}
+
+impl Single {
+    /// An answer that comes from no recording.
+    fn own(message: Option<Value>) -> Self {
+        Self {
+            message,
+            wait: Duration::ZERO,
+            mark: None,
+        }
+    }
+}
+
+/// A recorded response a request may be answered with, without its payload, which can be large.
+#[derive(Debug, PartialEq)]
+struct Candidate {
+    position: i64,
+    /// As [`matching_params`] writes them.
+    params: String,
+    duration_ms: i64,
+}
+
+#[derive(Debug, PartialEq)]
+enum Reply<'a> {
+    Recorded(&'a Candidate),
+    Refused { code: i32, message: String },
+}
+
+#[derive(Debug, PartialEq)]
+struct Choice<'a> {
+    reply: Reply<'a>,
+    wait: Duration,
+    mark: Option<MessageMark>,
+}
+
+/// The tool, resource or prompt a request asks for; `None` for the methods that name none.
+fn target<'a>(method: &str, params: &'a Value) -> Option<&'a str> {
+    let key = match method {
+        "tools/call" | "prompts/get" => "name",
+        "resources/read" => "uri",
+        _ => return None,
+    };
+    params[key].as_str()
+}
+
+/// What a request gets, from the `recorded` responses of its method in the order of their recording.
+fn choose<'a>(
+    method: &str,
+    params: Option<&Value>,
+    recorded: &'a [Candidate],
+    options: MockOptions,
+) -> Choice<'a> {
+    let wanted = matching_params(params);
+    let target_wanted = params.and_then(|params| target(method, params));
+    let first_of_target = || {
+        let wanted = target_wanted?;
+        recorded.iter().find(|candidate| {
+            serde_json::from_str::<Value>(&candidate.params)
+                .is_ok_and(|params| target(method, &params) == Some(wanted))
+        })
+    };
+    let exact = recorded.iter().find(|candidate| candidate.params == wanted);
+    let (found, mark) = match (exact, options.unmatched) {
+        (Some(exact), _) => (Some(exact), None),
+        (None, Unmatched::Error) => (None, Some(MessageMark::NoMatch)),
+        (None, Unmatched::FirstResponse) => match first_of_target() {
+            Some(first) => (Some(first), Some(MessageMark::NoMatchFallback)),
+            None => (None, Some(MessageMark::NoMatch)),
+        },
+    };
+    if let Some(found) = found {
+        let wait = if options.latency {
+            let recorded = u64::try_from(found.duration_ms).unwrap_or_default();
+            Duration::from_millis(recorded).min(MAX_WAIT)
+        } else {
+            Duration::ZERO
+        };
+        return Choice {
+            reply: Reply::Recorded(found),
+            wait,
+            mark,
+        };
+    }
+    let (code, message) = if recorded.is_empty() {
+        (
+            METHOD_NOT_FOUND,
+            format!("the mock holds no recorded {method}"),
+        )
+    } else {
+        let what = match (method, target_wanted) {
+            ("tools/call", Some(name)) => format!(" of the tool \"{name}\""),
+            ("resources/read", Some(uri)) => format!(" of the resource \"{uri}\""),
+            ("prompts/get", Some(name)) => format!(" of the prompt \"{name}\""),
+            _ => String::new(),
+        };
+        (
+            INVALID_PARAMS,
+            format!("the mock holds no recorded {method}{what} with these params"),
+        )
+    };
+    Choice {
+        reply: Reply::Refused { code, message },
+        wait: Duration::ZERO,
+        mark,
+    }
+}
+
+async fn answer_one(db: &Db, mock_id: &str, message: &Value) -> DbResult<Single> {
     let id = message.get("id");
     let method = message.get("method").and_then(Value::as_str);
     let Some(method) = method else {
         if message.get("result").is_some() || message.get("error").is_some() {
-            return Ok((None, None));
+            return Ok(Single::own(None));
         }
-        let refusal = error_response(
+        return Ok(Single::own(Some(error_response(
             id.unwrap_or(&Value::Null),
             INVALID_REQUEST,
             "not a JSON-RPC message",
-        );
-        return Ok((Some(refusal), None));
+        ))));
     };
     let Some(id) = id else {
-        return Ok((None, None));
+        return Ok(Single::own(None));
     };
     if method == "ping" {
         let pong = json!({"jsonrpc": "2.0", "id": id, "result": {}});
-        return Ok((Some(pong), None));
+        return Ok(Single::own(Some(pong)));
     }
-    let params = message.get("params");
-    let found: Option<(Option<String>, Option<String>)> = sqlx::query_as(
-        "SELECT result, error FROM mock_responses \
-         WHERE mock_id = ? AND method = ? AND params = ? ORDER BY position LIMIT 1",
-    )
-    .bind(mock_id)
-    .bind(method)
-    .bind(matching_params(params))
-    .fetch_optional(db.pool())
-    .await?;
-    if let Some((result, error)) = found {
-        let (member, text) = match error {
-            Some(error) => ("error", error),
-            None => ("result", result.unwrap_or_default()),
-        };
-        let recorded: Value = serde_json::from_str(&text)
-            .map_err(|e| DbError::Invalid(format!("corrupt mock response: {e}")))?;
-        let mut response = json!({"jsonrpc": "2.0", "id": id});
-        response[member] = recorded;
-        return Ok((Some(response), None));
-    }
-    let refusal = no_match(db, mock_id, id, method, params).await?;
-    Ok((Some(refusal), Some(MessageMark::NoMatch)))
-}
 
-/// The error for a request the mock holds no recorded response for.
-async fn no_match(
-    db: &Db,
-    mock_id: &str,
-    id: &Value,
-    method: &str,
-    params: Option<&Value>,
-) -> DbResult<Value> {
-    let known: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM mock_responses WHERE mock_id = ? AND method = ?)",
+    // One transaction, so that the options, the choice and its payload belong together. The options
+    // are read for every request: a change applies to the next one.
+    let mut tx = db.pool().begin().await?;
+    let options: Option<(String, bool)> =
+        sqlx::query_as("SELECT unmatched, latency FROM mocks WHERE id = ?")
+            .bind(mock_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let options = options
+        .map(|(unmatched, latency)| MockOptions::stored(&unmatched, latency))
+        .unwrap_or_default();
+    let recorded: Vec<Candidate> = sqlx::query_as(
+        "SELECT position, params, duration_ms FROM mock_responses \
+         WHERE mock_id = ? AND method = ? ORDER BY position",
     )
     .bind(mock_id)
     .bind(method)
-    .fetch_one(db.pool())
-    .await?;
-    if !known {
-        return Ok(error_response(
-            id,
-            METHOD_NOT_FOUND,
-            &format!("the mock holds no recorded {method}"),
-        ));
-    }
-    let target = |key: &str| params.and_then(|p| p[key].as_str());
-    let what = match method {
-        "tools/call" => target("name").map(|name| format!(" of the tool \"{name}\"")),
-        "resources/read" => target("uri").map(|uri| format!(" of the resource \"{uri}\"")),
-        "prompts/get" => target("name").map(|name| format!(" of the prompt \"{name}\"")),
-        _ => None,
+    .fetch_all(&mut *tx)
+    .await?
+    .into_iter()
+    .map(|(position, params, duration_ms)| Candidate {
+        position,
+        params,
+        duration_ms,
+    })
+    .collect();
+    let Choice { reply, wait, mark } = choose(method, message.get("params"), &recorded, options);
+    let message = match reply {
+        Reply::Refused { code, message } => error_response(id, code, &message),
+        Reply::Recorded(candidate) => {
+            let (result, error): (Option<String>, Option<String>) = sqlx::query_as(
+                "SELECT result, error FROM mock_responses WHERE mock_id = ? AND position = ?",
+            )
+            .bind(mock_id)
+            .bind(candidate.position)
+            .fetch_one(&mut *tx)
+            .await?;
+            let (member, text) = match error {
+                Some(error) => ("error", error),
+                None => ("result", result.unwrap_or_default()),
+            };
+            let payload: Value = serde_json::from_str(&text)
+                .map_err(|e| DbError::Invalid(format!("corrupt mock response: {e}")))?;
+            let mut response = json!({"jsonrpc": "2.0", "id": id});
+            response[member] = payload;
+            response
+        }
     };
-    Ok(error_response(
-        id,
-        INVALID_PARAMS,
-        &format!(
-            "the mock holds no recorded {method}{} with these params",
-            what.unwrap_or_default()
-        ),
-    ))
+    tx.commit().await?;
+    Ok(Single {
+        message: Some(message),
+        wait,
+        mark,
+    })
 }
 
 #[cfg(test)]
@@ -678,7 +848,8 @@ mod tests {
         ]);
         let answer = answer(&db, &mock.id, &batch).await.unwrap();
 
-        let recorded = exchange(50, &batch, &answer.marks, answer.message.as_ref());
+        let mut recorded = record_requests(50, &batch, &answer.marks);
+        recorded.extend(record_answers(&answer.message.unwrap()));
 
         let no_match = Some(MessageMark::NoMatch);
         assert_eq!(
@@ -704,7 +875,7 @@ mod tests {
     #[test]
     fn an_empty_batch_and_text_are_recorded_as_one_message() {
         for message in [json!([]), json!("{broken")] {
-            let recorded = exchange(1, &message, &[], None);
+            let recorded = record_requests(1, &message, &[]);
             assert_eq!(recorded.len(), 1);
             assert_eq!(recorded[0].payload, message);
         }
@@ -906,5 +1077,167 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(responses, 3);
+    }
+
+    fn candidate(position: i64, params: &Value, duration_ms: i64) -> Candidate {
+        Candidate {
+            position,
+            params: matching_params(Some(params)),
+            duration_ms,
+        }
+    }
+
+    const FIRST: MockOptions = MockOptions {
+        unmatched: Unmatched::FirstResponse,
+        latency: false,
+    };
+
+    #[test]
+    fn the_fallback_is_the_first_recorded_response_of_the_same_target() {
+        let calls = [
+            candidate(0, &call("sub", json!({"a": 1})), 0),
+            candidate(1, &call("add", json!({"a": 1})), 0),
+            candidate(2, &call("add", json!({"a": 2})), 0),
+        ];
+        let fallback = Some(MessageMark::NoMatchFallback);
+        let chosen = |arguments: Value| {
+            let choice = choose("tools/call", Some(&call("add", arguments)), &calls, FIRST);
+            (choice.reply, choice.mark)
+        };
+        assert_eq!(
+            chosen(json!({"a": 2})),
+            (Reply::Recorded(&calls[2]), None),
+            "an exact match comes first"
+        );
+        assert_eq!(
+            chosen(json!({"a": 9})),
+            (Reply::Recorded(&calls[1]), fallback)
+        );
+
+        for (method, asked, stored) in [
+            (
+                "resources/read",
+                json!({"uri": "file:///a", "x": 1}),
+                json!({"uri": "file:///a"}),
+            ),
+            (
+                "prompts/get",
+                json!({"name": "hi", "arguments": {"to": "b"}}),
+                json!({"name": "hi", "arguments": {"to": "a"}}),
+            ),
+        ] {
+            let recorded = [candidate(0, &stored, 0)];
+            let choice = choose(method, Some(&asked), &recorded, FIRST);
+            assert_eq!(choice.reply, Reply::Recorded(&recorded[0]), "{method}");
+            assert_eq!(choice.mark, fallback, "{method}");
+        }
+    }
+
+    #[test]
+    fn without_a_response_of_the_same_target_the_fallback_is_the_error() {
+        for (method, asked, stored) in [
+            (
+                "tools/call",
+                Some(call("sub", json!({}))),
+                call("add", json!({})),
+            ),
+            (
+                "resources/read",
+                Some(json!({"uri": "file:///b"})),
+                json!({"uri": "file:///a"}),
+            ),
+            (
+                "prompts/get",
+                Some(json!({"name": "bye"})),
+                json!({"name": "hi"}),
+            ),
+            // Neither names a tool, which does not make them the same tool.
+            ("tools/call", None, json!({"arguments": {}})),
+            // Only the three methods above have a fallback.
+            (
+                "tools/list",
+                Some(json!({"cursor": "2"})),
+                json!({"cursor": "1"}),
+            ),
+            (
+                "initialize",
+                Some(json!({"protocolVersion": "2"})),
+                json!({"protocolVersion": "1"}),
+            ),
+        ] {
+            let recorded = [candidate(0, &stored, 0)];
+            let choice = choose(method, asked.as_ref(), &recorded, FIRST);
+            assert!(
+                matches!(choice.reply, Reply::Refused { code: -32602, .. }),
+                "{method}: {choice:?}"
+            );
+            assert_eq!(choice.mark, Some(MessageMark::NoMatch), "{method}");
+        }
+        let nothing = choose("tools/call", Some(&call("a", json!({}))), &[], FIRST);
+        assert!(matches!(nothing.reply, Reply::Refused { code: -32601, .. }));
+    }
+
+    #[test]
+    fn an_answer_waits_as_long_as_recorded_up_to_a_minute_when_latency_is_on() {
+        let wait = |duration_ms: i64, latency: bool, arguments: Value| {
+            let recorded = [candidate(0, &call("a", json!({})), duration_ms)];
+            let options = MockOptions { latency, ..FIRST };
+            choose(
+                "tools/call",
+                Some(&call("a", arguments)),
+                &recorded,
+                options,
+            )
+            .wait
+            .as_millis()
+        };
+        assert_eq!(wait(1_500, true, json!({})), 1_500);
+        assert_eq!(wait(1_500, true, json!({"other": 1})), 1_500, "fallback");
+        assert_eq!(wait(60_001, true, json!({})), 60_000);
+        assert_eq!(wait(0, true, json!({})), 0);
+        assert_eq!(wait(1_500, false, json!({})), 0);
+        let unmatched = MockOptions {
+            unmatched: Unmatched::Error,
+            latency: true,
+        };
+        let recorded = [candidate(0, &call("a", json!({})), 1_500)];
+        let refused = choose("tools/call", None, &recorded, unmatched);
+        assert_eq!(refused.wait, Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn options_are_stored_per_mock_and_a_batch_waits_for_its_slowest_answer() {
+        let (db, mock) = one_call().await;
+        let other = create(&db, "s", "other").await.unwrap();
+        assert_eq!(mock.options, MockOptions::default());
+        let options = MockOptions {
+            latency: true,
+            ..FIRST
+        };
+        set_options(&db, &mock.id, options).await.unwrap();
+        let stored: Vec<_> = list(&db).await.unwrap();
+        assert_eq!(
+            stored
+                .iter()
+                .map(|m| (m.name.as_str(), m.options))
+                .collect::<Vec<_>>(),
+            [("other", MockOptions::default()), ("Sum", options)]
+        );
+
+        let batch = json!([
+            request(1, "ping", json!({})).1,
+            request(2, "tools/call", call("add", json!({"a": 9}))).1,
+        ]);
+        let slow = answer(&db, &mock.id, &batch).await.unwrap();
+        assert_eq!(slow.wait, Duration::from_millis(5));
+        assert_eq!(slow.marks, [None, Some(MessageMark::NoMatchFallback)]);
+        assert_eq!(slow.message.unwrap()[1]["result"]["text"], "3");
+        let at_once = answer(&db, &other.id, &batch).await.unwrap();
+        assert_eq!(at_once.wait, Duration::ZERO);
+
+        assert!(matches!(
+            set_options(&db, "gone", options).await,
+            Err(DbError::NotFound(_))
+        ));
     }
 }

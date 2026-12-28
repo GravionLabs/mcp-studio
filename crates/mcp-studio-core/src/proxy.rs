@@ -13,8 +13,10 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
@@ -369,6 +371,8 @@ fn record_mock(
 }
 
 /// Answers newline-delimited messages from a mock until the client ends its input or goes away.
+/// Other messages are read and answered while an answer waits; one that still waits at the end is
+/// dropped.
 async fn serve_mock<R, W>(
     db: &Db,
     mock_id: &str,
@@ -380,8 +384,23 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
+    let mut waiting = FuturesUnordered::new();
     let mut line = Vec::new();
-    while next_line(&mut reader, &mut line).await? {
+    loop {
+        let more = {
+            // Started once per line: a read that is started again would lose what it has read.
+            let read = next_line(&mut reader, &mut line);
+            tokio::pin!(read);
+            loop {
+                tokio::select! {
+                    more = &mut read => break more?,
+                    Some(answer) = waiting.next() => send_answer(writer, recorder, &answer).await?,
+                }
+            }
+        };
+        if !more {
+            return Ok(());
+        }
         let received = now_ms();
         let text = line.trim_ascii();
         if text.is_empty() {
@@ -390,6 +409,7 @@ where
         let null = serde_json::Value::Null;
         let unmarked = |message| mock::Answer {
             message: Some(message),
+            wait: Duration::ZERO,
             marks: Vec::new(),
         };
         let (message, answer) = match serde_json::from_slice::<serde_json::Value>(text) {
@@ -413,15 +433,33 @@ where
                 )),
             ),
         };
-        for recorded in mock::exchange(received, &message, &answer.marks, answer.message.as_ref()) {
-            recorder.record(recorded);
+        for request in mock::record_requests(received, &message, &answer.marks) {
+            recorder.record(request);
         }
-        if let Some(answer) = answer.message {
-            writer.write_all(format!("{answer}\n").as_bytes()).await?;
-            writer.flush().await?;
+        match answer.message {
+            None => {}
+            Some(message) if answer.wait.is_zero() => {
+                send_answer(writer, recorder, &message).await?;
+            }
+            Some(message) => waiting.push(async move {
+                tokio::time::sleep(answer.wait).await;
+                message
+            }),
         }
     }
-    Ok(())
+}
+
+/// Records an answer of a mock and writes it as one line.
+async fn send_answer<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    recorder: &dyn Recorder,
+    answer: &serde_json::Value,
+) -> std::io::Result<()> {
+    for answer in mock::record_answers(answer) {
+        recorder.record(answer);
+    }
+    writer.write_all(format!("{answer}\n").as_bytes()).await?;
+    writer.flush().await
 }
 
 /// Copies newline-delimited messages, recording each one. Bytes are forwarded exactly as read.
@@ -750,6 +788,95 @@ mod tests {
         let endless = BufReader::with_capacity(1 << 20, tokio::io::repeat(b'x'));
         let too_long = serve_mock(&db, &id, endless, &mut tokio::io::sink(), &unrecorded).await;
         assert_eq!(too_long.unwrap_err().to_string(), "message too large");
+    }
+
+    /// [`listing_mock`] whose `tools/list` took `duration_ms`, with latency on.
+    async fn slow_mock(duration_ms: i64) -> (Db, String) {
+        let (db, id) = listing_mock().await;
+        sqlx::query("UPDATE mock_responses SET duration_ms = ?")
+            .bind(duration_ms)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let options = mock::MockOptions {
+            latency: true,
+            ..Default::default()
+        };
+        mock::set_options(&db, &id, options).await.unwrap();
+        (db, id)
+    }
+
+    const LIST: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n";
+    const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+
+    #[tokio::test]
+    async fn a_mock_with_latency_answers_other_requests_while_an_answer_waits() {
+        let (db, id) = slow_mock(90_000).await;
+        tokio::time::pause();
+        // The clock moves only with `advance`: a running blocking task keeps it from jumping ahead
+        // while the test waits for the database.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let hold = tokio::task::spawn_blocking(move || held.recv());
+
+        let (client, app) = tokio::io::duplex(1024);
+        let serving = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(app);
+            serve_mock(&db, &id, BufReader::new(read), &mut write, &unrecorded).await
+        });
+        let (read, mut write) = tokio::io::split(client);
+        let mut answers = BufReader::new(read).lines();
+        // The ping arrives in two parts, and the wait ends between them.
+        let (start, rest) = PING.split_at(10);
+        write
+            .write_all(format!("{LIST}{PING}{start}").as_bytes())
+            .await
+            .unwrap();
+        let first = answers.next_line().await.unwrap().unwrap();
+        assert!(first.contains(r#""id":2"#), "{first}");
+
+        tokio::time::advance(Duration::from_secs(59)).await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        let early = futures_util::FutureExt::now_or_never(answers.next_line());
+        assert!(early.is_none(), "{early:?}");
+
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let second = answers.next_line().await.unwrap().unwrap();
+        assert!(second.contains(r#""tools":[]"#), "{second}");
+        write.write_all(rest.as_bytes()).await.unwrap();
+        let third = answers.next_line().await.unwrap().unwrap();
+        assert!(third.contains(r#""id":2"#), "{third}");
+
+        write.shutdown().await.unwrap();
+        serving.await.unwrap().unwrap();
+        drop(release);
+        let _ = hold.await;
+    }
+
+    #[tokio::test]
+    async fn a_waiting_answer_is_dropped_when_the_client_ends() {
+        let (db, id) = slow_mock(60_000).await;
+        let (tx, recorded) = std::sync::mpsc::channel();
+        let recorder = move |message: RecordedMessage| tx.send(message.direction).unwrap();
+        let mut output = Vec::new();
+        let serving = serve_mock(
+            &db,
+            &id,
+            BufReader::new(LIST.as_bytes()),
+            &mut output,
+            &recorder,
+        );
+        tokio::time::timeout(Duration::from_secs(30), serving)
+            .await
+            .expect("the end does not wait for the answer")
+            .unwrap();
+        assert!(output.is_empty());
+        assert_eq!(
+            recorded.try_iter().collect::<Vec<_>>(),
+            [Direction::Out],
+            "the request alone is recorded"
+        );
     }
 
     #[test]

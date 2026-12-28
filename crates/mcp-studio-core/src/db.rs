@@ -270,6 +270,38 @@ mod tests {
         assert_eq!(contents_with_mocks(db.pool()).await, before);
     }
 
+    #[tokio::test]
+    async fn a_mock_made_before_the_options_answers_as_before() {
+        let pool = filled_before_mock_sessions().await;
+        sqlx::migrate!("./migrations")
+            .run_to(17, &pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO mock_responses (mock_id, position, method, params, result, duration_ms) \
+             VALUES ('m', 1, 'tools/call', '{\"name\":\"a\"}', '{\"text\":\"a\"}', 5000)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = contents_with_mocks(&pool).await;
+
+        let db = Db::migrate(pool).await.unwrap();
+
+        assert_eq!(contents_with_mocks(db.pool()).await, before);
+        let ask = async |params: serde_json::Value| {
+            let request = serde_json::json!(
+                {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params}
+            );
+            crate::mock::answer(&db, "m", &request).await.unwrap()
+        };
+        let matched = ask(serde_json::json!({"name": "a"})).await;
+        assert_eq!(matched.message.unwrap()["result"]["text"], "a");
+        assert_eq!(matched.wait, Duration::ZERO);
+        let unmatched = ask(serde_json::json!({"name": "a", "arguments": {"b": 1}})).await;
+        assert_eq!(unmatched.message.unwrap()["error"]["code"], -32602);
+    }
+
     /// Runs all of a migration in a transaction that is never committed.
     async fn interrupt(pool: &SqlitePool, version: i64) {
         let migrator = sqlx::migrate!("./migrations");

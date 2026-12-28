@@ -1,18 +1,19 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
 import type { Mock, MockHandshake, ProxyInfo } from "../../core/bindings";
+import { RouterLink } from "@angular/router";
 import { DialogService } from "../../core/dialog.service";
 import { describeError } from "../../core/ipc-error";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
 import { MockClients } from "./mock-clients";
-import { describeHandshake } from "./mocks.model";
+import { describeHandshake, mockTabId } from "./mocks.model";
 import { MocksStore } from "./mocks.store";
 
-/** The mocks with their address and the client configurations; removes them. A mock is made in the inspector's session list. */
+/** The mocks with their address and the client configurations; removes them and leads to the options of each. A mock is made in the inspector's session list. */
 @Component({
-  imports: [MockClients],
+  imports: [MockClients, RouterLink],
   selector: "app-mocks-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mocks-page.html",
@@ -23,6 +24,7 @@ export class MocksPage implements OnInit {
   private readonly store = inject(MocksStore);
   private readonly dialogs = inject(DialogService);
   private readonly toasts = inject(ToastService);
+  private readonly tabs = inject(WorkspaceTabsService);
 
   protected readonly mocks = this.store.mocks;
   protected readonly problem = signal("");
@@ -30,7 +32,7 @@ export class MocksPage implements OnInit {
   protected readonly proxy = signal<ProxyInfo | null>(null);
 
   constructor() {
-    inject(WorkspaceTabsService).open({ id: "mocks", title: "Mocks", route: "/mocks" });
+    this.tabs.open({ id: "mocks", title: "Mocks", route: "/mocks" });
   }
 
   ngOnInit(): void {
@@ -65,6 +67,7 @@ export class MocksPage implements OnInit {
     if (!confirmed) return;
     try {
       await this.store.remove(mock.id);
+      this.tabs.close(mockTabId(mock.id));
     } catch (error) {
       this.toasts.fail("Could not remove the mock", error);
     }

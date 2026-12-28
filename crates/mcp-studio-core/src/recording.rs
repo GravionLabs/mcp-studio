@@ -26,12 +26,15 @@ pub enum Direction {
     In,
 }
 
-/// What a mock found for a request, when it did not answer with a recorded response.
+/// What a mock did with a request that matches no recorded one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MessageMark {
-    /// The mock holds no recorded response for the request.
+    /// The mock holds no recorded response for the request and answered with an error.
     NoMatch,
+    /// The mock holds no recorded response for the request; the fallback answered it with the first
+    /// one of the same tool, resource or prompt.
+    NoMatchFallback,
 }
 
 impl MessageMark {
@@ -39,12 +42,14 @@ impl MessageMark {
     pub fn as_str(self) -> &'static str {
         match self {
             MessageMark::NoMatch => "no_match",
+            MessageMark::NoMatchFallback => "no_match_fallback",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "no_match" => Some(MessageMark::NoMatch),
+            "no_match_fallback" => Some(MessageMark::NoMatchFallback),
             _ => None,
         }
     }

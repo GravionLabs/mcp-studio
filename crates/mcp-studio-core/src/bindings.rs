@@ -53,7 +53,7 @@ use crate::{
     },
     message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
-    mock::{Mock, MockHandshake},
+    mock::{Mock, MockHandshake, MockOptions, Unmatched},
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
     output_check::{OutputCheck, OutputViolation},
@@ -85,6 +85,8 @@ pub fn ipc_types() -> Types {
         .register::<McpRegistryRemote>()
         .register::<Mock>()
         .register::<MockHandshake>()
+        .register::<MockOptions>()
+        .register::<Unmatched>()
         .register::<TransportKind>()
         .register::<ServerInput>()
         .register::<ServerDefinition>()

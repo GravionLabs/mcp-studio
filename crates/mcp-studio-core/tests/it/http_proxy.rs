@@ -991,6 +991,66 @@ async fn a_mock_answers_while_nothing_can_be_written() {
 }
 
 #[tokio::test]
+async fn a_waiting_answer_of_a_mock_blocks_neither_other_clients_nor_the_end() {
+    let h = harness().await;
+    let url = listing_mock(&h).await;
+    let id = h.proxy.mocks().await.unwrap()[0].id.clone();
+    let options = mock::MockOptions {
+        latency: true,
+        ..Default::default()
+    };
+    mock::set_options(&h.db, &id, options).await.unwrap();
+    let recorded_as = async |duration_ms: i64| {
+        sqlx::query("UPDATE mock_responses SET duration_ms = ?")
+            .bind(duration_ms)
+            .execute(h.db.pool())
+            .await
+            .unwrap();
+    };
+    let ask = |id: u32, method: &str| {
+        reqwest::Client::new()
+            .post(&url)
+            .body(stateless_request(id, method, None).to_string())
+            .send()
+    };
+    // This client goes away while its answer waits; the wait of the next one ends later.
+    recorded_as(2_000).await;
+    let gone = tokio::spawn(ask(11, "tools/list"));
+    wait_for_row(
+        h.db.pool(),
+        "the waiting request to be recorded",
+        "SELECT COUNT(*) = 1 FROM messages WHERE jsonrpc_id = '11'",
+    )
+    .await;
+    gone.abort();
+    assert_eq!(ask(12, "tools/list").await.unwrap().status(), 200);
+
+    recorded_as(60_000).await;
+    let waiting = tokio::spawn(ask(13, "tools/list"));
+    wait_for_row(
+        h.db.pool(),
+        "the waiting request to be recorded",
+        "SELECT COUNT(*) = 1 FROM messages WHERE jsonrpc_id = '13'",
+    )
+    .await;
+    assert_eq!(ask(14, "ping").await.unwrap().status(), 200);
+    assert!(!waiting.is_finished());
+
+    tokio::time::timeout(std::time::Duration::from_secs(20), h.proxy.shutdown())
+        .await
+        .expect("the end does not wait for the answer");
+    waiting.abort();
+    let answered: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonrpc_id FROM messages \
+         WHERE session_id != 's' AND direction = 'in' ORDER BY id",
+    )
+    .fetch_all(h.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(answered, ["12", "14"]);
+}
+
+#[tokio::test]
 async fn a_mock_refuses_another_host_and_other_sites() {
     let h = harness().await;
     let url = listing_mock(&h).await;

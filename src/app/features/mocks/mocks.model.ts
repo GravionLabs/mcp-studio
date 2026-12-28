@@ -8,3 +8,8 @@ export function describeHandshake({ method, protocolVersion, client }: MockHands
   ].filter(Boolean);
   return details.length === 0 ? method : `${method} (${details.join(", ")})`;
 }
+
+/** The workspace tab of the page of one mock. */
+export function mockTabId(id: string): string {
+  return `mock:${id}`;
+}

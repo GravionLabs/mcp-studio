@@ -106,10 +106,8 @@
         @if (serverless(message); as session) {
           <span class="meta muted serverless" [title]="session.source">{{ session.origin }}</span>
         }
-        @if (matchMark(message); as text) {
-          <span class="meta mark" title="The mock holds no recorded response for this request">{{
-            text
-          }}</span>
+        @if (matchMark(message); as match) {
+          <span class="meta mark" [title]="match.hint">{{ match.text }}</span>
         }
         @if (mark(message); as text) {
           <span class="meta mark" title="The result breaks the outputSchema of the tool">{{
@@ -182,11 +180,11 @@
           <button type="button" class="ghost" (click)="copy(d.text)">Copy JSON</button>
         }
       </div>
-      @if (matchMark(d.message); as text) {
+      @if (matchMark(d.message); as match) {
         <div class="summary invalid">
           <p role="status">
-            <strong>{{ text }}</strong
-            >: the mock holds no recorded response for this request
+            <strong>{{ match.text }}</strong
+            >: {{ match.hint }}
           </p>
         </div>
       }

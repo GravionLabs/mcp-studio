@@ -1,0 +1,37 @@
+<section class="page">
+  @if (mock(); as mock) {
+    <h2>{{ mock.name }}</h2>
+    <p class="muted">
+      A change applies to the next request, also of a client that is connected already.
+    </p>
+    <label class="option">
+      Unmatched requests get
+      <select [disabled]="saving()" (change)="changeUnmatched($event)">
+        <option value="error" [selected]="mock.options.unmatched === 'error'">an error</option>
+        <option value="firstResponse" [selected]="mock.options.unmatched === 'firstResponse'">
+          the first response
+        </option>
+      </select>
+    </label>
+    <p class="muted">
+      The first response is the first one recorded for the same tool, resource or prompt. Without
+      one, and for every other method, a request still gets an error.
+    </p>
+    <label class="option">
+      <input
+        type="checkbox"
+        [checked]="mock.options.latency"
+        [disabled]="saving()"
+        (change)="changeLatency($event)"
+      />
+      Answers take as long as recorded
+    </label>
+    <p class="muted">At most 60 seconds. When off, every answer comes at once.</p>
+  } @else if (missing()) {
+    <p class="muted">There is no such mock.</p>
+  }
+  @if (problem()) {
+    <p class="problem" role="alert">{{ problem() }}</p>
+  }
+  <a routerLink="/mocks">All mocks</a>
+</section>
