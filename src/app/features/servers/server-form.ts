@@ -13,6 +13,7 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { KeyValueEditor } from "../../ui/key-value-editor/key-value-editor";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
+import { ServerDraft } from "./server-draft";
 import type { ServerFormState } from "./server-form.model";
 import {
   AZURE_DEVOPS_URL,
@@ -41,6 +42,7 @@ export class ServerForm {
   private readonly toasts = inject(ToastService);
   private readonly ipc = inject(TauriIpcService);
   private readonly tabs = inject(WorkspaceTabsService);
+  private readonly draft = inject(ServerDraft);
 
   protected readonly form = signal<ServerFormState>(emptyForm());
   protected readonly submitted = signal(false);
@@ -53,7 +55,10 @@ export class ServerForm {
     effect(() => {
       const id = this.id();
       const existing = id ? this.store.byId().get(id) : undefined;
-      this.form.set(existing ? inputToForm(existing) : emptyForm());
+      const draft = id ? null : this.draft.take();
+      this.form.set(existing ? inputToForm(existing) : (draft ?? emptyForm()));
+      // A filled form names what is missing at once, an empty one after the first try to save.
+      this.submitted.set(draft !== null);
       this.tabs.open({
         id: id ? `server-edit:${id}` : "server-new",
         title: existing ? `Edit ${existing.name}` : "New server",

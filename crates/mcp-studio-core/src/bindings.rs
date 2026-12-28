@@ -47,7 +47,10 @@ use crate::{
         Completion, CompletionRequest, ContentBlock, Message, ProviderSettings, ProviderStatus,
         ProviderTestResult, Role, StopReason, StreamEvent, ToolDefinition, Usage,
     },
-    mcp_registry::{McpRegistryPackage, McpRegistryPage, McpRegistryRemote, McpRegistryServer},
+    mcp_registry::{
+        McpRegistryDraft, McpRegistryMissingArg, McpRegistryMissingEnv, McpRegistryPackage,
+        McpRegistryPage, McpRegistryRemote, McpRegistryServer,
+    },
     message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
     mock::{Mock, MockHandshake},
@@ -75,6 +78,9 @@ pub fn ipc_types() -> Types {
         .register::<McpRegistryPage>()
         .register::<McpRegistryServer>()
         .register::<McpRegistryPackage>()
+        .register::<McpRegistryDraft>()
+        .register::<McpRegistryMissingArg>()
+        .register::<McpRegistryMissingEnv>()
         .register::<McpRegistryRemote>()
         .register::<Mock>()
         .register::<MockHandshake>()

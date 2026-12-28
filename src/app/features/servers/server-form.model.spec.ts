@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { McpRegistryDraft } from "../../core/bindings";
 import {
+  draftToForm,
   emptyForm,
   formToInput,
   formToInputWithSecrets,
@@ -292,5 +294,106 @@ describe("secrets in the form", () => {
       { key: "TOKEN", value: "", secret: true, stored: "keyring:abc" },
       { key: "PLAIN", value: "v" },
     ]);
+  });
+});
+
+describe("a package of the MCP Registry in the form", () => {
+  const draft = (over: Partial<McpRegistryDraft> = {}): McpRegistryDraft => ({
+    input: {
+      ...formToInput({ ...emptyForm(), name: "Weather", command: "npx" }),
+      args: ["-y", "@acme/weather@1.0.0"],
+    },
+    secretEnv: [],
+    missingArgs: [],
+    missingEnv: [],
+    ...over,
+  });
+
+  it("fills command, arguments and variables and can be saved when nothing is missing", () => {
+    const { input } = draft();
+    const args = [...input.args, "a b", `say "hi"`];
+    const form = draftToForm(draft({ input: { ...input, args, env: { UNITS: "celsius" } } }), [
+      "Other",
+    ]);
+
+    expect(validateForm(form)).toEqual([]);
+    expect(formToInput(form)).toEqual({ ...input, args, env: { UNITS: "celsius" } });
+  });
+
+  it("gives a name that exists a number", () => {
+    const name = (...taken: string[]) => draftToForm(draft(), taken).name;
+    expect(name()).toBe("Weather");
+    expect(name("weather")).toBe("Weather (2)");
+    expect(name("Weather", "Weather (2)")).toBe("Weather (3)");
+  });
+
+  it("lists an argument as a problem while its <name> is there", () => {
+    const { input } = draft();
+    const args = [...input.args, "--mount", "src=<source path>,dst=/project"];
+    const form = draftToForm(
+      draft({
+        input: { ...input, args },
+        missingArgs: [{ name: "source path", secret: false }],
+      }),
+      [],
+    );
+
+    expect(validateForm(form)).toEqual(["Replace <source path> in the arguments with a value."]);
+    const filled = { ...form, args: form.args.replace("<source path>", "/data") };
+    expect(validateForm(filled)).toEqual([]);
+  });
+
+  it("asks for a {{variable}} where an argument is a secret", () => {
+    const { input } = draft();
+    const form = draftToForm(
+      draft({
+        input: { ...input, args: [...input.args, "--token", "<token>"] },
+        missingArgs: [{ name: "token", secret: true }],
+      }),
+      [],
+    );
+
+    expect(validateForm(form)).toEqual([
+      expect.stringMatching(/<token>.*\{\{variable\}\}.*secret value/),
+    ]);
+    const filled = { ...form, args: form.args.replace("<token>", "{{token}}") };
+    expect(validateForm(filled)).toEqual([]);
+  });
+
+  it("lists a required variable while it is empty and sends a secret one to the keyring", () => {
+    const form = draftToForm(
+      draft({
+        input: { ...draft().input, env: { API_KEY: "", AUTH: "", UNITS: "celsius" } },
+        secretEnv: ["API_KEY"],
+        missingEnv: [
+          { name: "API_KEY", pattern: null },
+          { name: "AUTH", pattern: "Bearer <token>" },
+        ],
+      }),
+      [],
+    );
+    expect(form.env).toEqual([
+      { key: "API_KEY", value: "", secret: true },
+      { key: "AUTH", value: "", secret: false },
+      { key: "UNITS", value: "celsius", secret: false },
+    ]);
+    expect(validateForm(form)).toEqual([
+      "Environment variable API_KEY needs a value.",
+      "Environment variable AUTH needs a value like Bearer <token>.",
+    ]);
+
+    const values: Record<string, string> = { API_KEY: "s3cr3t", AUTH: "Bearer x" };
+    const filled = {
+      ...form,
+      env: form.env.map((row) => ({ ...row, value: values[row.key] ?? row.value })),
+    };
+    expect(validateForm(filled)).toEqual([]);
+    const { input, writes } = formToInputWithSecrets(filled, () => "generated");
+    expect(input.env).toEqual({
+      API_KEY: "keyring:generated",
+      AUTH: "Bearer x",
+      UNITS: "celsius",
+    });
+    expect(writes).toEqual([{ name: "generated", value: "s3cr3t" }]);
   });
 });

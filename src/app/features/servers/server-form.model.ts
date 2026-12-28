@@ -1,4 +1,10 @@
-import type { ServerInput, TransportKind } from "../../core/bindings";
+import type {
+  McpRegistryDraft,
+  McpRegistryMissingArg,
+  McpRegistryMissingEnv,
+  ServerInput,
+  TransportKind,
+} from "../../core/bindings";
 import type { KeyValueRow } from "../../ui/key-value-editor/key-value-row";
 import type { SecretWrite } from "../../ui/key-value-editor/key-value-rows";
 import { recordToRows, rowsToRecord } from "../../ui/key-value-editor/key-value-rows";
@@ -30,6 +36,8 @@ export interface ServerFormState {
   roots: string;
   /** The protocol version to connect with; empty is automatic. */
   protocolVersion: string;
+  /** Values a package of the MCP Registry needs; each is a problem until the user gives it. */
+  missing: { args: McpRegistryMissingArg[]; env: McpRegistryMissingEnv[] };
 }
 
 /**
@@ -75,6 +83,7 @@ export function emptyForm(transport: TransportKind = "stdio"): ServerFormState {
     azureCredentials: false,
     roots: "",
     protocolVersion: "",
+    missing: { args: [], env: [] },
   };
 }
 
@@ -200,7 +209,55 @@ export function inputToForm(input: ServerInput): ServerFormState {
     azureCredentials: input.azureCredentials ?? false,
     roots: (input.roots ?? []).join("\n"),
     protocolVersion: input.protocolVersion ?? "",
+    missing: { args: [], env: [] },
   };
+}
+
+/** The form for a package of the MCP Registry; `taken` are the names of the user's servers. */
+export function draftToForm(draft: McpRegistryDraft, taken: readonly string[]): ServerFormState {
+  return {
+    ...inputToForm(draft.input),
+    name: freeName(draft.input.name, taken),
+    // Not read as stored values: no text of the registry may become a `keyring:` reference.
+    env: Object.entries(draft.input.env).map(([key, value]) => ({
+      key,
+      value,
+      secret: draft.secretEnv.includes(key),
+    })),
+    missing: { args: draft.missingArgs, env: draft.missingEnv },
+  };
+}
+
+/** The name, with a number when a server has it already (upper and lower case count as the same). */
+function freeName(name: string, taken: readonly string[]): string {
+  const used = new Set(taken.map((other) => other.toLowerCase()));
+  let free = name;
+  for (let number = 2; used.has(free.toLowerCase()); number++) free = `${name} (${number})`;
+  return free;
+}
+
+/** What a package still needs: `<name>` left in the arguments, a variable left empty. */
+function missingValues(form: ServerFormState): string[] {
+  const args = parseArgs(form.args);
+  const problems: string[] = [];
+  for (const { name, secret } of form.missing.args) {
+    if (!args.some((arg) => arg.includes(`<${name}>`))) continue;
+    problems.push(
+      secret
+        ? `Replace <${name}> in the arguments with a {{variable}} of an environment that has a secret value: arguments are stored in the database, not in the keyring.`
+        : `Replace <${name}> in the arguments with a value.`,
+    );
+  }
+  for (const { name, pattern } of form.missing.env) {
+    const empty = form.env.some(
+      (row) => row.key.trim() === name && row.value.trim() === "" && !row.stored,
+    );
+    if (!empty) continue;
+    problems.push(
+      `Environment variable ${name} needs a value${pattern ? ` like ${pattern}` : ""}.`,
+    );
+  }
+  return problems;
 }
 
 /** A TCP port from text, or `null` when empty or not a valid port. */
@@ -215,6 +272,7 @@ export function validateForm(form: ServerFormState): string[] {
   if (form.name.trim() === "") problems.push("Name is required.");
   if (form.transport === "stdio") {
     if (form.command.trim() === "") problems.push("Command is required for stdio servers.");
+    problems.push(...missingValues(form));
   } else {
     const url = form.url.trim();
     if (url === "") problems.push("URL is required for HTTP servers.");
