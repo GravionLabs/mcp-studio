@@ -12,7 +12,11 @@
         class="mono"
         [type]="row.secret ? 'password' : 'text'"
         [value]="row.value"
-        [placeholder]="row.stored ? 'stored in keyring – type to replace' : valuePlaceholder()"
+        [placeholder]="
+          row.stored
+            ? 'stored in keyring – type to replace'
+            : (row.placeholder ?? valuePlaceholder())
+        "
         (input)="edit(i, { value: text($event) })"
         autocomplete="off"
         aria-label="Value"

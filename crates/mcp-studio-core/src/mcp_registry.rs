@@ -6,9 +6,10 @@
 //! field of another type counts as absent and an entry without a name is left out. Icons are never
 //! read. (`registry.rs` is something else: the servers of the user.)
 //!
-//! A package that `npx`, `uvx` or `docker` can start comes with a [`McpRegistryDraft`], the content
-//! of the server form. Its texts are foreign and become a command, so everything MCP Studio would
-//! read as more than text (`{{variable}}`, `keyring:`) turns **Add** off instead.
+//! A package that `npx`, `uvx` or `docker` can start and a remote over Streamable HTTP come with a
+//! [`McpRegistryDraft`], the content of the server form. Its texts are foreign and become a command,
+//! or an address and headers, so everything MCP Studio would read as more than text
+//! (`{{variable}}`, `keyring:`) turns **Add** off instead.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -19,7 +20,9 @@ use thiserror::Error;
 use url::Url;
 
 use crate::{
+    client_import::SSE_UNSUPPORTED,
     db::{DbError, DbResult},
+    http_proxy::is_loopback,
     registry::{ServerInput, TransportKind},
     secrets::REFERENCE_PREFIX,
     settings::Settings,
@@ -33,6 +36,8 @@ pub const BASE_URL: &str = "https://registry.modelcontextprotocol.io";
 const PAGE_SIZE: &str = "50";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BYTES: usize = 10 * 1024 * 1024;
+/// Why a remote with another address cannot be added.
+const NOT_HTTPS: &str = "the address is neither https nor http to this computer";
 const OFFICIAL_META: &str = "io.modelcontextprotocol.registry/official";
 
 /// Why a page could not be read. The text completes "The registry could not be read: …".
@@ -142,20 +147,26 @@ pub struct McpRegistryPackage {
     pub blocked: Option<String>,
 }
 
-/// A server that is not saved yet, made from a package. The user checks and completes it.
+/// A server that is not saved yet, made from a package or a remote. The user checks and completes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct McpRegistryDraft {
     pub input: ServerInput,
     /// The names in `input.env` whose values belong in the keyring.
     pub secret_env: Vec<String>,
+    /// The names in `input.headers` whose values belong in the keyring.
+    pub secret_headers: Vec<String>,
     /// Each is `<name>` in `input.args`.
     pub missing_args: Vec<McpRegistryMissingArg>,
     /// Each is empty in `input.env`.
     pub missing_env: Vec<McpRegistryMissingEnv>,
+    /// Each is `<name>` in `input.url`.
+    pub missing_url: Vec<McpRegistryMissingArg>,
+    /// Each is empty in `input.headers`.
+    pub missing_headers: Vec<McpRegistryMissingHeader>,
 }
 
-/// A value of the arguments that only the user can give.
+/// A value of the arguments or the address that only the user can give.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct McpRegistryMissingArg {
@@ -172,11 +183,27 @@ pub struct McpRegistryMissingEnv {
     pub pattern: Option<String>,
 }
 
+/// A header whose value only the user can give.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct McpRegistryMissingHeader {
+    pub name: String,
+    /// The form of the value when the entry fixes a part of it, for example `Bearer <token>`.
+    pub pattern: Option<String>,
+    /// Without it the header is not sent while it is empty.
+    pub required: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct McpRegistryRemote {
+    /// For example `streamable-http` or `sse`.
     pub transport: String,
     pub url: String,
+    /// What **Add** puts into the server form; `None` when it is off.
+    pub draft: Option<McpRegistryDraft>,
+    /// Why **Add** is off.
+    pub blocked: Option<String>,
 }
 
 /// Reads the pages of one registry.
@@ -317,10 +344,7 @@ fn parse_server(entry: &Value) -> Option<McpRegistryServer> {
         version: text(server, "version").unwrap_or_default(),
         packages: items(server, "packages")
             .filter_map(|package| {
-                let (draft, blocked) = match draft(server, package) {
-                    Ok(draft) => (Some(draft), None),
-                    Err(reason) => (None, Some(reason)),
-                };
+                let (draft, blocked) = offer(package_draft(server, package));
                 Some(McpRegistryPackage {
                     registry_type: text(package, "registryType").unwrap_or_default(),
                     identifier: text(package, "identifier")?,
@@ -333,9 +357,13 @@ fn parse_server(entry: &Value) -> Option<McpRegistryServer> {
             .collect(),
         remotes: items(server, "remotes")
             .filter_map(|remote| {
+                let url = text(remote, "url")?;
+                let (draft, blocked) = offer(remote_draft(server, remote, &url));
                 Some(McpRegistryRemote {
                     transport: text(remote, "type").unwrap_or_default(),
-                    url: text(remote, "url")?,
+                    url,
+                    draft,
+                    blocked,
                 })
             })
             .collect(),
@@ -343,6 +371,14 @@ fn parse_server(entry: &Value) -> Option<McpRegistryServer> {
         deprecated,
         status_message: meta.and_then(|m| text(m, "statusMessage")),
     })
+}
+
+/// The two fields of an entry that say whether **Add** is on.
+fn offer(draft: Result<McpRegistryDraft, String>) -> (Option<McpRegistryDraft>, Option<String>) {
+    match draft {
+        Ok(draft) => (Some(draft), None),
+        Err(reason) => (None, Some(reason)),
+    }
 }
 
 /// The program that starts a type of package, and what it may fetch.
@@ -381,7 +417,7 @@ fn runner(registry_type: &str) -> Option<Runner> {
 }
 
 /// The server form for one package of an entry, or why it cannot be added.
-fn draft(server: &Value, package: &Value) -> Result<McpRegistryDraft, String> {
+fn package_draft(server: &Value, package: &Value) -> Result<McpRegistryDraft, String> {
     let registry_type = text(package, "registryType").unwrap_or_default();
     let runner = runner(&registry_type).ok_or("only npm, PyPI and OCI packages can be added")?;
     if package.pointer("/transport/type").and_then(Value::as_str) != Some("stdio") {
@@ -435,36 +471,103 @@ fn draft(server: &Value, package: &Value) -> Result<McpRegistryDraft, String> {
         check_text(text)?;
     }
     for value in env.values.values() {
-        check_text(value)?;
-        if value.starts_with(REFERENCE_PREFIX) {
-            return Err(format!(
-                "a value starts with {REFERENCE_PREFIX}, which would read a secret of your keyring"
-            ));
-        }
+        check_value(value)?;
     }
     Ok(McpRegistryDraft {
         input: ServerInput {
-            name,
-            transport: TransportKind::Stdio,
             command: Some(runner.command.into()),
             args,
             env: env.values,
-            cwd: None,
-            url: None,
-            headers: BTreeMap::new(),
-            tags: Vec::new(),
-            oauth: false,
-            oauth_client_id: None,
-            oauth_scopes: None,
-            oauth_callback_port: None,
-            azure_credentials: false,
-            roots: Vec::new(),
-            protocol_version: None,
+            ..blank(name, TransportKind::Stdio)
         },
         secret_env: env.secret,
+        secret_headers: Vec::new(),
         missing_args,
         missing_env: env.missing,
+        missing_url: Vec::new(),
+        missing_headers: Vec::new(),
     })
+}
+
+/// The server form for one remote of an entry, or why it cannot be added.
+fn remote_draft(server: &Value, remote: &Value, url: &str) -> Result<McpRegistryDraft, String> {
+    match remote.get("type").and_then(Value::as_str) {
+        Some("streamable-http") => {}
+        Some("sse") => return Err(SSE_UNSUPPORTED.into()),
+        _ => return Err("only remotes with the transport streamable-http can be added".into()),
+    }
+    let address = expand(url, remote.get("variables"), Undeclared::Open)?;
+    check_text(&address.text)?;
+    check_remote_address(&address)?;
+    let mut missing_url: Vec<McpRegistryMissingArg> = Vec::new();
+    for new in address.missing {
+        if !missing_url.contains(&new) {
+            missing_url.push(new);
+        }
+    }
+    let headers = headers(remote)?;
+    let name = server_name(server);
+    check_text(&name)?;
+    Ok(McpRegistryDraft {
+        input: ServerInput {
+            url: Some(address.text),
+            headers: headers.values,
+            ..blank(name, TransportKind::Http)
+        },
+        secret_env: Vec::new(),
+        secret_headers: headers.secret,
+        missing_args: Vec::new(),
+        missing_env: Vec::new(),
+        missing_url,
+        missing_headers: headers.missing,
+    })
+}
+
+/// A server with nothing but a name and a transport.
+fn blank(name: String, transport: TransportKind) -> ServerInput {
+    ServerInput {
+        name,
+        transport,
+        command: None,
+        args: Vec::new(),
+        env: BTreeMap::new(),
+        cwd: None,
+        url: None,
+        headers: BTreeMap::new(),
+        tags: Vec::new(),
+        oauth: false,
+        oauth_client_id: None,
+        oauth_scopes: None,
+        oauth_callback_port: None,
+        azure_credentials: false,
+        roots: Vec::new(),
+        protocol_version: None,
+    }
+}
+
+/// Lets an address through that is `https`, or `http` to this computer, whatever the user enters
+/// for its missing values.
+fn check_remote_address(address: &Resolved) -> Result<(), String> {
+    // `<name>` is no part of a valid host or port, so a number stands in for it.
+    let with = |number: &str| {
+        let filled = address.missing.iter().fold(address.text.clone(), |url, m| {
+            url.replace(&format!("<{}>", m.name), number)
+        });
+        Url::parse(&filled).ok()
+    };
+    let (Some(one), Some(two)) = (with("1"), with("2")) else {
+        return Err(NOT_HTTPS.into());
+    };
+    if !one.username().is_empty() || one.password().is_some() {
+        return Err("the address holds a user name or a password".into());
+    }
+    // A host that depends on a missing value may become any host.
+    let local = one.host() == two.host() && one.host_str().is_some_and(is_loopback);
+    match one.scheme() {
+        "https" => Ok(()),
+        "http" if local => Ok(()),
+        _ => Err(NOT_HTTPS.into()),
+    }
 }
 
 /// A field that is there at all, of whatever type.
@@ -533,7 +636,27 @@ fn check_text(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The value of an argument or an environment variable.
+/// Refuses a value that would be read as a reference to a stored secret, and what [`check_text`] does.
+fn check_value(value: &str) -> Result<(), String> {
+    if value.starts_with(REFERENCE_PREFIX) {
+        return Err(format!(
+            "a value starts with {REFERENCE_PREFIX}, which would read a secret of your keyring"
+        ));
+    }
+    check_text(value)
+}
+
+/// What a `{name}` without an entry in `variables` is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Undeclared {
+    /// Text, for example in an argument that is JSON.
+    Text,
+    /// A value the user has to give. Entries of remotes often leave the declaration out.
+    Open,
+}
+
+/// The value of an argument, an environment variable, a header or an address.
+#[derive(Default)]
 struct Resolved {
     /// Holds `<name>` for each missing value.
     text: String,
@@ -542,63 +665,95 @@ struct Resolved {
     fixed: bool,
     /// The input or a variable in it is a secret.
     secret: bool,
+    /// The input or a missing variable in it is required.
+    needed: bool,
+}
+
+fn flag(value: &Value, key: &str) -> bool {
+    value.get(key).and_then(Value::as_bool) == Some(true)
 }
 
 /// Resolves an input as `server.json` describes: its `value` with the `variables` in it, else its
-/// `default`. `None` leaves the input out: it is optional and has no value.
-fn resolve(input: &Value, label: &str) -> Result<Option<Resolved>, String> {
-    let flag = |value: &Value, key| value.get(key).and_then(Value::as_bool) == Some(true);
-    let required = flag(input, "isRequired");
-    let mut resolved = Resolved {
-        text: String::new(),
-        missing: Vec::new(),
-        fixed: false,
-        secret: flag(input, "isSecret"),
-    };
-    let Some(template) = text(input, "value") else {
-        if let Some(default) = text(input, "default") {
-            resolved.text = default;
-        } else if required {
-            resolved.text = format!("<{label}>");
-            resolved.missing.push(McpRegistryMissingArg {
-                name: label.to_owned(),
-                secret: resolved.secret,
-            });
-        } else {
-            return Ok(None);
+/// `default`, else `<label>` as a missing value.
+fn read_input(input: &Value, label: &str, undeclared: Undeclared) -> Result<Resolved, String> {
+    let secret = flag(input, "isSecret");
+    let mut resolved = if let Some(template) = text(input, "value") {
+        expand(&template, input.get("variables"), undeclared)?
+    } else if let Some(default) = text(input, "default") {
+        Resolved {
+            text: default,
+            ..Resolved::default()
         }
-        return Ok(Some(resolved));
+    } else {
+        Resolved {
+            text: format!("<{label}>"),
+            missing: vec![McpRegistryMissingArg {
+                name: label.to_owned(),
+                secret,
+            }],
+            ..Resolved::default()
+        }
     };
-    check_text(&template)?;
-    resolved.fixed = true;
-    let mut needed = required;
-    let mut rest = template.as_str();
+    resolved.secret |= secret;
+    resolved.needed |= flag(input, "isRequired");
+    for missing in &mut resolved.missing {
+        missing.secret |= secret;
+    }
+    Ok(resolved)
+}
+
+/// Like [`read_input`]; `None` leaves the input out: it is optional and has no value.
+fn resolve(input: &Value, label: &str) -> Result<Option<Resolved>, String> {
+    let resolved = read_input(input, label, Undeclared::Text)?;
+    Ok((resolved.missing.is_empty() || resolved.needed).then_some(resolved))
+}
+
+/// Puts the value or the default of each `{name}` into a text, or `<name>` when it has none.
+fn expand(
+    template: &str,
+    variables: Option<&Value>,
+    undeclared: Undeclared,
+) -> Result<Resolved, String> {
+    check_text(template)?;
+    let is_name = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-.".contains(c))
+    };
+    let mut resolved = Resolved {
+        fixed: true,
+        ..Resolved::default()
+    };
+    let mut rest = template;
     while let Some((before, after)) = rest.split_once('{') {
         resolved.text.push_str(before);
         let variable = after.split_once('}').and_then(|(name, tail)| {
-            let variable = input.get("variables")?.get(name)?;
-            Some((name, variable, tail))
+            let declared = variables.and_then(|variables| variables.get(name));
+            let open = undeclared == Undeclared::Open && is_name(name);
+            Some((name, declared.or(open.then_some(&Value::Null))?, tail))
         });
         let Some((name, variable, tail)) = variable else {
             resolved.text.push('{');
             rest = after;
             continue;
         };
-        resolved.secret |= flag(variable, "isSecret");
+        let secret = flag(variable, "isSecret");
+        resolved.secret |= secret;
         if let Some(value) = text(variable, "value").or_else(|| text(variable, "default")) {
             resolved.text.push_str(&value);
         } else {
-            needed |= flag(variable, "isRequired");
+            resolved.needed |= flag(variable, "isRequired");
             resolved.text.push_str(&format!("<{name}>"));
             resolved.missing.push(McpRegistryMissingArg {
                 name: name.to_owned(),
-                secret: flag(variable, "isSecret") || flag(input, "isSecret"),
+                secret,
             });
         }
         rest = tail;
     }
     resolved.text.push_str(rest);
-    Ok((resolved.missing.is_empty() || needed).then_some(resolved))
+    Ok(resolved)
 }
 
 /// The arguments of one list: a named one is its name and its value, a positional one its value.
@@ -667,6 +822,44 @@ fn environment(package: &Value) -> Result<Environment, String> {
         env.values.insert(name, value);
     }
     Ok(env)
+}
+
+#[derive(Default)]
+struct Headers {
+    values: BTreeMap<String, String>,
+    secret: Vec<String>,
+    missing: Vec<McpRegistryMissingHeader>,
+}
+
+/// The headers of a remote. Unlike an environment variable, an optional one without a value stays:
+/// the form shows what the server takes.
+fn headers(remote: &Value) -> Result<Headers, String> {
+    let mut headers = Headers::default();
+    for header in items(remote, "headers") {
+        let name = text(header, "name")
+            .filter(|name| http::HeaderName::from_bytes(name.as_bytes()).is_ok())
+            .ok_or("a header has no usable name")?;
+        let resolved = read_input(header, &name, Undeclared::Open)?;
+        check_value(&resolved.text)?;
+        if headers.values.keys().any(|k| k.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        if resolved.secret {
+            headers.secret.push(name.clone());
+        }
+        let value = if resolved.missing.is_empty() {
+            resolved.text
+        } else {
+            headers.missing.push(McpRegistryMissingHeader {
+                name: name.clone(),
+                pattern: resolved.fixed.then_some(resolved.text),
+                required: resolved.needed,
+            });
+            String::new()
+        };
+        headers.values.insert(name, value);
+    }
+    Ok(headers)
 }
 
 #[cfg(test)]
@@ -1118,5 +1311,189 @@ mod tests {
         assert!(!page.servers[0].deprecated);
         assert_eq!(page.servers[0].status_message, None);
         assert_eq!(page.next_cursor.as_deref(), Some("c"));
+    }
+
+    /// The first remote of an entry of the type `streamable-http` with `fields`.
+    fn remote(fields: Value) -> McpRegistryRemote {
+        let mut remote = json!({ "type": "streamable-http", "url": "https://acme.example/mcp" });
+        remote
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let server = json!({ "name": "io.github.acme/weather", "remotes": [remote] });
+        let body = json!({ "servers": [{ "server": server }] }).to_string();
+        let mut page = parse_page(body.as_bytes()).unwrap();
+        page.servers.remove(0).remotes.remove(0)
+    }
+
+    fn added_remote(fields: Value) -> McpRegistryDraft {
+        let remote = remote(fields);
+        assert_eq!(remote.blocked, None);
+        remote.draft.expect("a draft")
+    }
+
+    #[test]
+    fn a_remote_becomes_an_http_server_with_a_value_per_header() {
+        let draft = added_remote(json!({ "headers": [
+            { "name": "X-Region", "value": "{region}-1",
+              "variables": { "region": { "default": "eu" } } },
+            { "name": "X-Units", "default": "celsius" },
+            { "name": "x-units", "default": "again" },
+            { "name": "X-Trace" }] }));
+
+        assert_eq!(draft.input.name, "weather");
+        assert_eq!(draft.input.transport, TransportKind::Http);
+        assert_eq!(draft.input.command, None);
+        assert_eq!(draft.input.url.as_deref(), Some("https://acme.example/mcp"));
+        let headers = draft.input.headers.iter();
+        let headers: Vec<_> = headers.map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            headers,
+            [
+                ("X-Region", "eu-1"),
+                ("X-Trace", ""),
+                ("X-Units", "celsius")
+            ]
+        );
+        assert!(draft.secret_headers.is_empty() && draft.missing_url.is_empty());
+    }
+
+    #[test]
+    fn variables_of_the_address_are_resolved_or_named_as_missing() {
+        let table = [
+            (
+                "https://{region}.acme.example/{path}",
+                json!({ "region": { "value": "eu", "default": "us" }, "path": { "default": "mcp" } }),
+                "https://eu.acme.example/mcp",
+                vec![],
+            ),
+            (
+                "https://{tenant}.acme.example/{key}/{tenant}",
+                json!({ "tenant": {}, "key": { "isSecret": true, "isRequired": true } }),
+                "https://<tenant>.acme.example/<key>/<tenant>",
+                vec![("tenant", false), ("key", true)],
+            ),
+            // Not in `variables`: still nothing to send as it is.
+            (
+                "https://acme.example/{tenant}",
+                json!(null),
+                "https://acme.example/<tenant>",
+                vec![("tenant", false)],
+            ),
+            (
+                "http://localhost:{port}/mcp",
+                json!({ "port": {} }),
+                "http://localhost:<port>/mcp",
+                vec![("port", false)],
+            ),
+        ];
+        for (url, variables, expected, missing) in table {
+            let draft = added_remote(json!({ "url": url, "variables": variables }));
+
+            assert_eq!(draft.input.url.as_deref(), Some(expected));
+            let names = draft.missing_url.iter();
+            let names: Vec<_> = names.map(|m| (m.name.as_str(), m.secret)).collect();
+            assert_eq!(names, missing, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_header_with_an_open_value_is_empty_with_its_pattern() {
+        let draft = added_remote(json!({ "headers": [
+            { "name": "A-Key", "isRequired": true, "isSecret": true },
+            { "name": "Authorization", "isRequired": true, "value": "Bearer {token}",
+              "variables": { "token": { "isSecret": true } } },
+            { "name": "B-Undeclared", "isSecret": true, "value": "Bearer {token}" },
+            { "name": "C-Fixed", "value": "{key}",
+              "variables": { "key": { "isSecret": true, "default": "public" } } },
+            { "name": "D-Needed", "value": "{id}", "variables": { "id": { "isRequired": true } } },
+            { "name": "E-Json", "value": "{\"a\": 1}" }] }));
+
+        assert_eq!(
+            draft.secret_headers,
+            ["A-Key", "Authorization", "B-Undeclared", "C-Fixed"]
+        );
+        let missing = draft.missing_headers.iter();
+        let missing: Vec<_> = missing
+            .map(|m| (m.name.as_str(), m.pattern.as_deref(), m.required))
+            .collect();
+        assert_eq!(
+            missing,
+            [
+                ("A-Key", None, true),
+                ("Authorization", Some("Bearer <token>"), true),
+                ("B-Undeclared", Some("Bearer <token>"), false),
+                ("D-Needed", Some("<id>"), true),
+            ]
+        );
+        for header in missing {
+            assert_eq!(draft.input.headers[header.0], "");
+        }
+        assert_eq!(draft.input.headers["C-Fixed"], "public");
+        assert_eq!(draft.input.headers["E-Json"], "{\"a\": 1}");
+    }
+
+    #[test]
+    fn a_remote_that_cannot_be_added_says_why() {
+        let url = |url: &str| json!({ "url": url });
+        let header = |value: &str| json!({ "headers": [{ "name": "A", "value": value }] });
+        let table = [
+            (json!({ "type": "sse" }), "legacy SSE transport"),
+            (json!({ "type": "websocket" }), "streamable-http"),
+            (json!({ "type": null }), "streamable-http"),
+            (url("http://acme.example/mcp"), "neither https"),
+            (url("http://localhost.acme.example/mcp"), "neither https"),
+            (url("ftp://localhost/mcp"), "neither https"),
+            (url("acme.example/mcp"), "neither https"),
+            (url("{base}/mcp"), "neither https"),
+            // The user would decide what these are.
+            (url("http://{host}/mcp"), "neither https"),
+            (url("http://127.{rest}/mcp"), "neither https"),
+            (
+                json!({ "url": "{base}/mcp", "variables": { "base": { "default": "http://acme.example" } } }),
+                "neither https",
+            ),
+            (url("https://acme.example@evil.example/"), "user name"),
+            (url("https://{user}:{key}@acme.example/"), "user name"),
+            (url("https://acme.example/{{token}}"), "{{"),
+            (
+                json!({ "url": "https://acme.example/{a}", "variables": { "a": { "default": "{{token}}" } } }),
+                "{{",
+            ),
+            (url("https://acme.example/\nmcp"), "control character"),
+            (header("Bearer {{token}}"), "{{"),
+            (
+                json!({ "headers": [{ "name": "A", "default": "{{token}}" }] }),
+                "{{",
+            ),
+            (header("keyring:other"), "keyring:"),
+            (header("a\r\nB: c"), "control character"),
+            (
+                json!({ "headers": [{ "name": "{{token}}", "value": "a" }] }),
+                "no usable name",
+            ),
+            (json!({ "headers": [{ "value": "a" }] }), "no usable name"),
+        ];
+        for (fields, reason) in table {
+            let remote = remote(fields.clone());
+
+            assert_eq!(remote.draft, None, "{fields}");
+            let blocked = remote.blocked.expect("a reason");
+            assert!(blocked.contains(reason), "{fields}: {blocked}");
+        }
+    }
+
+    #[test]
+    fn http_to_this_computer_can_be_added() {
+        for url in [
+            "http://localhost:3000/mcp",
+            "http://127.0.0.1/mcp",
+            "http://[::1]:3000/mcp",
+        ] {
+            assert_eq!(
+                added_remote(json!({ "url": url })).input.url.as_deref(),
+                Some(url)
+            );
+        }
     }
 }

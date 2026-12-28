@@ -304,8 +304,11 @@ describe("a package of the MCP Registry in the form", () => {
       args: ["-y", "@acme/weather@1.0.0"],
     },
     secretEnv: [],
+    secretHeaders: [],
     missingArgs: [],
     missingEnv: [],
+    missingUrl: [],
+    missingHeaders: [],
     ...over,
   });
 
@@ -395,5 +398,88 @@ describe("a package of the MCP Registry in the form", () => {
       UNITS: "celsius",
     });
     expect(writes).toEqual([{ name: "generated", value: "s3cr3t" }]);
+  });
+});
+
+describe("a remote of the MCP Registry in the form", () => {
+  const draft = (over: Partial<McpRegistryDraft> = {}): McpRegistryDraft => ({
+    input: formToInput({ ...emptyForm("http"), name: "Weather", url: "https://acme.example/mcp" }),
+    secretEnv: [],
+    secretHeaders: [],
+    missingArgs: [],
+    missingEnv: [],
+    missingUrl: [],
+    missingHeaders: [],
+    ...over,
+  });
+
+  it("lists a variable of the address as a problem while its <name> is there", () => {
+    const url = "https://<tenant>.acme.example/<key>";
+    const form = draftToForm(
+      draft({
+        input: { ...draft().input, url },
+        missingUrl: [
+          { name: "tenant", secret: false },
+          { name: "key", secret: true },
+        ],
+      }),
+      [],
+    );
+
+    expect(form.url).toBe(url);
+    expect(validateForm(form)).toEqual([
+      "Replace <tenant> in the URL with a value.",
+      expect.stringMatching(/<key> in the URL.*\{\{variable\}\}.*secret value/),
+    ]);
+    const filled = { ...form, url: "https://acme.acme.example/{{key}}" };
+    expect(validateForm(filled)).toEqual([]);
+  });
+
+  it("lists a required header while it is empty and leaves an optional one out", () => {
+    const form = draftToForm(
+      draft({
+        input: {
+          ...draft().input,
+          headers: { "X-Key": "", Authorization: "", "X-Trace": "", "X-Units": "celsius" },
+        },
+        secretHeaders: ["X-Key", "Authorization"],
+        missingHeaders: [
+          { name: "X-Key", pattern: null, required: true },
+          { name: "Authorization", pattern: "Bearer <token>", required: true },
+          { name: "X-Trace", pattern: "id-<id>", required: false },
+        ],
+      }),
+      [],
+    );
+
+    expect(form.headers).toEqual([
+      { key: "X-Key", value: "", secret: true, optional: false },
+      {
+        key: "Authorization",
+        value: "",
+        secret: true,
+        placeholder: "Bearer <token>",
+        optional: false,
+      },
+      { key: "X-Trace", value: "", secret: false, placeholder: "id-<id>", optional: true },
+      { key: "X-Units", value: "celsius", secret: false },
+    ]);
+    expect(validateForm(form)).toEqual([
+      "Header X-Key needs a value.",
+      "Header Authorization needs a value like Bearer <token>.",
+    ]);
+
+    const filled = {
+      ...form,
+      headers: form.headers.map((row) => (row.secret ? { ...row, value: "s3cr3t" } : row)),
+    };
+    expect(validateForm(filled)).toEqual([]);
+    const { input, writes } = formToInputWithSecrets(filled, () => "generated");
+    expect(input.headers).toEqual({
+      "X-Key": "keyring:generated",
+      Authorization: "keyring:generated",
+      "X-Units": "celsius",
+    });
+    expect(writes).toHaveLength(2);
   });
 });

@@ -156,9 +156,11 @@ are wrapped by hand in `TauriIpcService`, one method per command.
   requests. The address is the official one unless the user stored another: `http` or `https` without
   user name, password, query or fragment.
   An npm, PyPI or OCI package over stdio comes with a draft of a `ServerInput` (`npx`, `uvx`,
-  `docker`), the names of its secret variables and the values that are missing; any other one with the
-  reason why **Add** is off. That is also so for a text with `{{` or an environment value that starts
-  with `keyring:`, because MCP Studio would replace them with a value of the user. The page hands the
+  `docker`), the names of its secret variables and the values that are missing, and a Streamable HTTP
+  remote with a draft of its address and headers; any other one with the reason why **Add** is off.
+  That is also so for an address that is neither `https` nor `http` to this computer or that holds a
+  user name or password, and for a text with `{{` or an environment or header value that starts with
+  `keyring:`, because MCP Studio would replace them with a value of the user. The page hands the
   draft to the server form through `ServerDraft`, which is read once.
 - **Reference servers**: `mcp-studio-testserver` (stdio, `--http`, `--oauth`) for deterministic
   integration tests, plus compatibility tests against `@modelcontextprotocol/server-everything`. Its
