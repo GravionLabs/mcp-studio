@@ -1,0 +1,9 @@
+{
+  "dialog-host.css": {
+    "declaration-property-value-disallowed-list": 3,
+    "function-disallowed-list": 2
+  },
+  "dialog-host.html": {
+    "helix/no-raw-control": 3
+  }
+}

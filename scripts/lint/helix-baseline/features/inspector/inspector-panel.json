@@ -1,0 +1,10 @@
+{
+  "inspector-panel.css": {
+    "declaration-property-value-allowed-list": 4,
+    "declaration-property-value-disallowed-list": 10,
+    "selector-disallowed-list": 2
+  },
+  "inspector-panel.html": {
+    "helix/no-raw-control": 16
+  }
+}

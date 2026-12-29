@@ -1,0 +1,10 @@
+{
+  "mcp-registry-page.css": {
+    "declaration-property-value-allowed-list": 1,
+    "declaration-property-value-disallowed-list": 3,
+    "selector-disallowed-list": 1
+  },
+  "mcp-registry-page.html": {
+    "helix/no-raw-control": 9
+  }
+}

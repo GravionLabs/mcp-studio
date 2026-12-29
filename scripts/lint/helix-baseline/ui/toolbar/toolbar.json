@@ -1,0 +1,8 @@
+{
+  "toolbar.css": {
+    "declaration-property-value-disallowed-list": 3
+  },
+  "toolbar.html": {
+    "helix/no-raw-control": 3
+  }
+}

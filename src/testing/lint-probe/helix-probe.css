@@ -1,0 +1,24 @@
+/* Lint probe (#520): one deliberate violation per Stylelint rule of the helix ratchet. */
+.hex {
+  color: #fff;
+}
+
+.function {
+  color: rgb(0 0 0);
+}
+
+.size {
+  font-size: 13px;
+}
+
+button {
+  margin: 0;
+}
+
+.token {
+  border-color: var(--border);
+}
+
+.allowed {
+  max-height: var(--json-max-height, var(--h-space-2));
+}

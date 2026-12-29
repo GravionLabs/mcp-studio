@@ -1,0 +1,9 @@
+{
+  "prices-page.css": {
+    "declaration-property-value-disallowed-list": 1,
+    "selector-disallowed-list": 1
+  },
+  "prices-page.html": {
+    "helix/no-raw-control": 8
+  }
+}

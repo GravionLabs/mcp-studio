@@ -1,0 +1,9 @@
+{
+  "baseline-panel.css": {
+    "declaration-property-value-disallowed-list": 6,
+    "selector-disallowed-list": 1
+  },
+  "baseline-panel.html": {
+    "helix/no-raw-control": 8
+  }
+}

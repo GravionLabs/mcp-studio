@@ -1,0 +1,8 @@
+{
+  "server-detail.css": {
+    "declaration-property-value-disallowed-list": 22
+  },
+  "server-detail.html": {
+    "helix/no-raw-control": 9
+  }
+}

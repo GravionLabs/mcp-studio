@@ -1,0 +1,7 @@
+{
+  "styles.css": {
+    "color-no-hex": 24,
+    "declaration-property-value-disallowed-list": 17,
+    "selector-disallowed-list": 11
+  }
+}
