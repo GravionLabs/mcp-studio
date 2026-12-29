@@ -1,36 +1,20 @@
-:root,
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #14161a;
-  --bg-elevated: #1b1e24;
-  --bg-hover: #242830;
-  --bg-active: #2b3140;
-  --border: #2a2e37;
-  --text: #e6e8eb;
-  --text-muted: #8b93a1;
-  --accent: #6ea8fe;
-  --accent-text: #0b1220;
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --danger: #f87171;
-  --radius: 6px;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f6f7f9;
-  --bg-elevated: #ffffff;
-  --bg-hover: #eceef2;
-  --bg-active: #dfe6f5;
-  --border: #d8dce3;
-  --text: #1c2129;
-  --text-muted: #5f6877;
-  --accent: #2563eb;
-  --accent-text: #ffffff;
-  --ok: #16a34a;
-  --warn: #b45309;
-  --danger: #dc2626;
+/* The app's own names for Helix tokens, until the pages that read them have moved to Helix (#396). The tokens
+   switch with the class `.app-dark`, which `HxTheme` sets on <html>. */
+:root {
+  --bg: var(--h-content-background);
+  --bg-elevated: var(--h-surface-card);
+  --bg-hover: var(--h-surface-hover);
+  --bg-active: var(--h-highlight-background);
+  --border: var(--h-content-border-color);
+  --text: var(--h-text-color);
+  --text-muted: var(--h-text-muted-color);
+  --accent: var(--h-primary-color);
+  --accent-text: var(--h-primary-contrast-color);
+  --ok: var(--h-message-success-color);
+  --warn: var(--h-message-warn-color);
+  --danger: var(--h-message-error-color);
+  --radius: var(--h-content-border-radius);
+  --font-mono: var(--h-font-family-mono);
 }
 
 * {
@@ -46,15 +30,13 @@ body {
 }
 
 /* The app's text size is set on <body> only: the root size belongs to Helix, whose controls are sized in rem
-   and whose density and UI font size settings change it (#342). */
+   and whose density and UI font size settings change it (#342). The family is the one of the Helix controls. */
 body {
-  font:
-    13px/1.45 system-ui,
-    sans-serif;
+  font: 13px/1.45 var(--h-font-family-sans);
 }
 
-/* A UI font size chosen on the Appearance page is written on <html>; the app's text follows it. The font family
-   needs no rule here: Helix's stylesheet brings its own. */
+/* A UI font size chosen on the Appearance page is written on <html>; the app's text follows it. A font family
+   chosen there needs no rule here: Helix's stylesheet brings its own. */
 html[style*="font-size"] body {
   font-size: inherit;
 }
