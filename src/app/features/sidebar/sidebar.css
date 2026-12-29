@@ -2,56 +2,19 @@ header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: var(--h-space-2) var(--h-space-3);
 
   h3 {
     margin: 0;
-    font-size: 11px;
+    font-size: var(--h-font-size-xs);
     text-transform: uppercase;
     letter-spacing: 0.06em;
-    color: var(--text-muted);
+    color: var(--h-text-muted-color);
   }
 }
 
-.add {
-  color: inherit;
-  text-decoration: none;
-  padding: 0 8px;
-  border-radius: var(--radius);
-  font-size: 16px;
-
-  &:hover {
-    background: var(--bg-hover);
-  }
-}
-
-ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-li a {
+.tools {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 12px;
-  color: inherit;
-  text-decoration: none;
-
-  &:hover {
-    background: var(--bg-hover);
-  }
-
-  &.active {
-    background: var(--bg-active);
-  }
-}
-
-.name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .dot {
@@ -59,41 +22,46 @@ li a {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--text-muted);
+  background: var(--h-text-muted-color);
   opacity: 0.5;
 
   &.connected {
-    background: var(--ok);
+    background: var(--h-message-success-color);
     opacity: 1;
   }
 
   &.connecting {
-    background: var(--warn);
+    background: var(--h-message-warn-color);
     opacity: 1;
   }
 
   &.error {
-    background: var(--danger);
+    background: var(--h-message-error-color);
     opacity: 1;
   }
 }
 
+/* The state of the connection in words, for screen readers; sighted users see the color of the dot. */
+.state {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .changed {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--warn);
+  font-size: var(--h-font-size-xs);
+  color: var(--h-message-warn-color);
 }
 
 .empty {
-  padding: 4px 12px;
+  padding: var(--h-space-1) var(--h-space-3);
 }
 
 .tree {
   list-style: none;
   margin: 0;
   padding: 0;
-}
-
-.tools {
-  display: flex;
 }

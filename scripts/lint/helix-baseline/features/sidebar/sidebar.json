@@ -1,9 +1,0 @@
-{
-  "sidebar.css": {
-    "declaration-property-value-allowed-list": 3,
-    "declaration-property-value-disallowed-list": 10
-  },
-  "sidebar.html": {
-    "helix/no-raw-control": 2
-  }
-}

@@ -1,83 +1,120 @@
 @let f = folder();
+@let open = store.expanded().has(f.node.id);
 <li class="folder">
-  <div class="row">
-    <button
-      type="button"
-      class="ghost toggle"
-      (click)="store.toggle(f.node.id)"
-      [attr.aria-expanded]="store.expanded().has(f.node.id)"
-    >
-      {{ store.expanded().has(f.node.id) ? "▾" : "▸" }}
-    </button>
-    <span class="name" (dblclick)="rename()" [title]="f.node.name">{{ f.node.name }}</span>
-    <span class="count muted">{{ count(f) }}</span>
-    <span class="actions">
+  <hx-list [attr.aria-label]="'Folder ' + f.node.name">
+    <div hxListItem>
       <button
+        hx-list-row
         type="button"
-        class="ghost"
+        class="toggle"
+        (click)="store.toggle(f.node.id)"
+        [attr.aria-expanded]="open"
+      >
+        <span class="hx-list-row-icon" aria-hidden="true">{{ open ? "▾" : "▸" }}</span>
+        <span class="hx-list-row-label" (dblclick)="rename()" [title]="f.node.name">{{
+          f.node.name
+        }}</span>
+        <span class="hx-list-row-meta">{{ count(f) }}</span>
+      </button>
+      <button
+        hx-button
+        hxListRowAction
+        type="button"
+        variant="text"
+        severity="secondary"
+        size="small"
+        iconOnly
         (click)="addFolder()"
         title="New subfolder"
-        aria-label="New subfolder"
+        [attr.aria-label]="'New subfolder in ' + f.node.name"
       >
         ＋
       </button>
       <button
+        hx-button
+        hxListRowAction
         type="button"
-        class="ghost"
+        variant="text"
+        severity="secondary"
+        size="small"
+        iconOnly
         (click)="rename()"
         title="Rename"
-        aria-label="Rename folder"
+        [attr.aria-label]="'Rename folder ' + f.node.name"
       >
         ✎
       </button>
       <button
+        hx-button
+        hxListRowAction
         type="button"
-        class="ghost"
+        variant="text"
+        severity="secondary"
+        size="small"
+        iconOnly
         (click)="export()"
         title="Export as JSON"
-        aria-label="Export folder"
+        [attr.aria-label]="'Export folder ' + f.node.name"
       >
         ⇪
       </button>
       <button
+        hx-button
+        hxListRowAction
         type="button"
-        class="ghost"
+        variant="outlined"
+        severity="danger"
+        size="small"
+        iconOnly
         (click)="remove()"
         title="Delete"
-        aria-label="Delete folder"
+        [attr.aria-label]="'Delete folder ' + f.node.name"
       >
         ✕
       </button>
-    </span>
-  </div>
-  @if (store.expanded().has(f.node.id)) {
-    <ul class="children">
-      @for (child of f.folders; track child.node.id) {
-        <app-collection-folder [folder]="child" />
+    </div>
+  </hx-list>
+  @if (open) {
+    <div class="children">
+      @if (f.folders.length > 0) {
+        <ul>
+          @for (child of f.folders; track child.node.id) {
+            <app-collection-folder [folder]="child" />
+          }
+        </ul>
       }
-      @for (request of f.requests; track request.id) {
-        <li class="request">
-          <button
-            type="button"
-            class="ghost open"
-            (click)="open(request)"
-            [title]="request.notes || request.name"
-          >
-            <span class="method mono">{{
-              request.method === "tools/call" ? "call" : request.method
-            }}</span>
-            {{ request.name }}
-          </button>
-          <button
-            type="button"
-            class="ghost del"
-            (click)="removeRequest(request)"
-            aria-label="Delete request"
-          >
-            ✕
-          </button>
-        </li>
+      @if (f.requests.length > 0) {
+        <hx-list [attr.aria-label]="'Requests in ' + f.node.name">
+          @for (request of f.requests; track request.id) {
+            <div hxListItem>
+              <button
+                hx-list-row
+                type="button"
+                (click)="openRequest(request)"
+                [title]="request.notes || request.name"
+              >
+                <span class="method mono">{{
+                  request.method === "tools/call" ? "call" : request.method
+                }}</span>
+                <span class="hx-list-row-label">{{ request.name }}</span>
+              </button>
+              <button
+                hx-button
+                hxListRowAction
+                type="button"
+                variant="outlined"
+                severity="danger"
+                size="small"
+                iconOnly
+                (click)="removeRequest(request)"
+                [attr.aria-label]="'Delete request ' + request.name"
+              >
+                ✕
+              </button>
+            </div>
+          }
+        </hx-list>
       }
-    </ul>
+    </div>
   }
 </li>

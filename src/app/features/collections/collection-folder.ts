@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject, input } from "@angular/core";
 import { Router } from "@angular/router";
+import { HxButton, HxList, HxListItem, HxListRow, HxListRowAction } from "@gravionlabs/helix-ui";
 import type { SavedRequest } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService, fileNameFor } from "../../core/file-dialog.service";
@@ -11,6 +12,7 @@ import { CollectionsStore } from "./collections.store";
 /** One folder of the collections tree, with its subfolders and requests. Recursive. */
 @Component({
   selector: "app-collection-folder",
+  imports: [HxButton, HxList, HxListItem, HxListRow, HxListRowAction],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./collection-folder.html",
   styleUrl: "./collection-folder.css",
@@ -66,7 +68,7 @@ export class CollectionFolder {
     });
   }
 
-  protected open(request: SavedRequest): void {
+  protected openRequest(request: SavedRequest): void {
     const { serverId, toolName } = request;
     if (!toolName) return;
     void this.router.navigate(["/servers", serverId, "tools", toolName], {
