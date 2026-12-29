@@ -1,10 +1,29 @@
 <div class="actions">
-  <button type="button" [disabled]="busy()" (click)="save()">Save baseline…</button>
-  <button type="button" [disabled]="busy()" (click)="compare()">Compare with baseline…</button>
+  <button
+    hx-button
+    type="button"
+    variant="outlined"
+    severity="secondary"
+    [disabled]="busy()"
+    (click)="save()"
+  >
+    Save baseline…
+  </button>
+  <button
+    hx-button
+    type="button"
+    variant="outlined"
+    severity="secondary"
+    [disabled]="busy()"
+    (click)="compare()"
+  >
+    Compare with baseline…
+  </button>
 </div>
 
 @if (pending(); as p) {
   <form
+    hxForm
     class="calls"
     aria-label="Calls of the baseline"
     (submit)="$event.preventDefault(); confirm()"
@@ -18,6 +37,7 @@
         <li>
           <label>
             <input
+              hx-checkbox
               type="checkbox"
               [checked]="row.selected"
               (change)="change(row.key, { selected: $any($event.target).checked })"
@@ -31,42 +51,56 @@
             <div class="options">
               <label>
                 <input
+                  hx-checkbox
                   type="checkbox"
                   [checked]="row.exact"
                   (change)="change(row.key, { exact: $any($event.target).checked })"
                 />
                 Compare exact values
               </label>
-              <label>
-                Paths to ignore
+              <hx-field class="ignore" label="Paths to ignore">
                 <textarea
+                  hx-input
+                  fluid
                   rows="1"
                   [value]="row.ignore"
                   (input)="change(row.key, { ignore: $any($event.target).value })"
                 ></textarea>
-              </label>
+              </hx-field>
             </div>
           }
         </li>
       }
     </ul>
     @if (p.mode === "save") {
-      <label>
-        Paths to ignore in every call
+      <hx-field
+        label="Paths to ignore in every call"
+        hint="One JSON pointer into the response per line; * stands for one level."
+      >
         <textarea
+          hx-input
+          fluid
           rows="2"
           placeholder="/content/*/text"
           [value]="p.ignore"
           (input)="ignoreInAll($any($event.target).value)"
         ></textarea>
-      </label>
-      <p class="muted">One JSON pointer into the response per line; * stands for one level.</p>
+      </hx-field>
     }
     <div class="actions">
-      <button type="submit" [disabled]="busy()">
+      <button hx-button type="submit" [disabled]="busy()">
         {{ p.mode === "save" ? "Run and save…" : "Run and compare" }}
       </button>
-      <button type="button" [disabled]="busy()" (click)="cancel()">Cancel</button>
+      <button
+        hx-button
+        type="button"
+        variant="text"
+        severity="secondary"
+        [disabled]="busy()"
+        (click)="cancel()"
+      >
+        Cancel
+      </button>
     </div>
   </form>
 }
@@ -96,24 +130,31 @@
             }
           </summary>
           @if (change.rows.length > 0) {
-            <table class="diff">
-              <thead>
-                <tr>
-                  <th>Field</th>
-                  <th>Baseline</th>
-                  <th>Now</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (row of change.rows; track row.path) {
+            <div
+              class="hx-table-scroll"
+              role="region"
+              tabindex="0"
+              [attr.aria-label]="'Changed fields: ' + change.target + ' — ' + change.message"
+            >
+              <table hx-table size="small" class="diff">
+                <thead>
                   <tr>
-                    <td class="mono">{{ row.path }}</td>
-                    <td class="text">{{ row.before }}</td>
-                    <td class="text">{{ row.after }}</td>
+                    <th>Field</th>
+                    <th>Baseline</th>
+                    <th>Now</th>
                   </tr>
-                }
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  @for (row of change.rows; track row.path) {
+                    <tr>
+                      <td class="mono">{{ row.path }}</td>
+                      <td class="text">{{ row.before }}</td>
+                      <td class="text">{{ row.after }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
           }
         </details>
       }
@@ -122,33 +163,35 @@
 
   <section aria-label="Tokens">
     <h3>Tokens of the tool definitions</h3>
-    <table class="tokens">
-      <thead>
-        <tr>
-          <th>Tool</th>
-          <th>Baseline</th>
-          <th>Now</th>
-          <th>Difference</th>
-        </tr>
-      </thead>
-      <tbody>
-        @for (row of v.tools; track $index) {
+    <div class="hx-table-scroll" role="region" tabindex="0" aria-label="Token table">
+      <table hx-table size="small" class="tokens">
+        <thead>
           <tr>
-            <td class="mono">{{ row.name }}</td>
-            <td>{{ row.before }}</td>
-            <td>{{ row.after }}</td>
-            <td>{{ row.delta }}</td>
+            <th>Tool</th>
+            <th>Baseline</th>
+            <th>Now</th>
+            <th>Difference</th>
           </tr>
-        }
-      </tbody>
-      <tfoot>
-        <tr>
-          <th scope="row">{{ v.server.name }}</th>
-          <td>{{ v.server.before }}</td>
-          <td>{{ v.server.after }}</td>
-          <td>{{ v.server.delta }}</td>
-        </tr>
-      </tfoot>
-    </table>
+        </thead>
+        <tbody>
+          @for (row of v.tools; track $index) {
+            <tr>
+              <td class="mono">{{ row.name }}</td>
+              <td>{{ row.before }}</td>
+              <td>{{ row.after }}</td>
+              <td>{{ row.delta }}</td>
+            </tr>
+          }
+        </tbody>
+        <tfoot>
+          <tr>
+            <th scope="row">{{ v.server.name }}</th>
+            <td>{{ v.server.before }}</td>
+            <td>{{ v.server.after }}</td>
+            <td>{{ v.server.delta }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
   </section>
 }

@@ -1,6 +1,16 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from "@angular/core";
+import {
+  HxButton,
+  HxField,
+  HxSelect,
+  HxTab,
+  HxTabContent,
+  HxTabList,
+  HxTabPanel,
+  HxTabPanels,
+  HxTabs,
+} from "@gravionlabs/helix-ui";
 import { ToastService } from "../../core/toast.service";
-import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 import type { ClientKind, SnippetTarget } from "./snippets";
 import { CLIENTS, snippetsFor } from "./snippets";
 
@@ -9,7 +19,17 @@ import { CLIENTS, snippetsFor } from "./snippets";
  * of the element is shown below the choice of the client.
  */
 @Component({
-  imports: [TabList, Tab, TabPanel],
+  imports: [
+    HxButton,
+    HxField,
+    HxSelect,
+    HxTab,
+    HxTabContent,
+    HxTabList,
+    HxTabPanel,
+    HxTabPanels,
+    HxTabs,
+  ],
   selector: "app-client-snippets",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./client-snippets.html",
@@ -20,8 +40,6 @@ export class ClientSnippets {
   readonly transport = input.required<"stdio" | "http">();
   readonly proxyBinary = input.required<string | null>();
   readonly url = input.required<string | null>();
-  /** Names the tab list; unique on the page. */
-  readonly group = input.required<string>();
 
   private readonly toasts = inject(ToastService);
 
@@ -38,18 +56,12 @@ export class ClientSnippets {
       this.client(),
     ),
   );
-  protected readonly selected = signal(0);
-  protected readonly current = computed(
-    () => this.snippets()[this.selected()] ?? this.snippets()[0],
-  );
+  /** The chosen tab: the position of its snippet. */
+  protected readonly selected = signal("0");
 
-  protected selectClient(event: Event): void {
-    const id = (event.target as HTMLSelectElement).value;
-    const known = CLIENTS.find((c) => c.id === id);
-    if (known) {
-      this.client.set(known.id);
-      this.selected.set(0);
-    }
+  protected selectClient(id: ClientKind): void {
+    this.client.set(id);
+    this.selected.set("0");
   }
 
   protected async copy(text: string): Promise<void> {

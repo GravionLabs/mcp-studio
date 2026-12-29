@@ -1,8 +1,0 @@
-{
-  "tool-docs.css": {
-    "declaration-property-value-disallowed-list": 5
-  },
-  "tool-docs.html": {
-    "helix/no-raw-control": 4
-  }
-}

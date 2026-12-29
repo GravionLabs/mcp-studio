@@ -91,7 +91,7 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   an `outputSchema` is checked against it: the result says "valid" or lists each violation.
 - **Inspect**: a live, filterable timeline of every JSON-RPC message with durations, sizes, estimated
   token counts for tool definitions, arguments, and results, a JSON
-  detail view, and a structural diff between two messages. A `tools/call` response that breaks the
+  detail view, and a side-by-side diff of two messages. A `tools/call` response that breaks the
   `outputSchema` listed in its session is marked "invalid output", also for proxied sessions, and
   the detail lists the violations.
 - **Flows**: a flow combines LLM calls and tool calls. The **Flows** page keeps a library and

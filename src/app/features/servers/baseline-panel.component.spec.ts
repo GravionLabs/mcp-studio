@@ -77,6 +77,12 @@ describe("BaselinePanel", () => {
     expect(textOf(page)).toContain("Compatible changes");
     expect(textOf(page)).toContain("Server Weather — version changed");
     expect(textOf(page.querySelector(".diff tbody")!)).toBe("/version1.0.02.0.0");
+    // Each table is a Helix table in a region that scrolls and takes the keyboard.
+    const tables = Array.from(page.querySelectorAll("table"));
+    expect(tables.map((table) => table.classList.contains("hx-table"))).toEqual([true, true]);
+    expect(
+      tables.map((table) => table.closest<HTMLElement>(".hx-table-scroll[role=region]")?.tabIndex),
+    ).toEqual([0, 0]);
 
     fixture.componentRef.setInput("serverId", "s2");
     await settle(fixture);
