@@ -1,15 +1,23 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SavedRequest, ServerDefinition, ToolInfo } from "../../core/bindings";
+import type {
+  FlowRecord,
+  SavedRequest,
+  ServerDefinition,
+  TestSuite,
+  ToolInfo,
+} from "../../core/bindings";
 import type { ConnectionState } from "../../core/connection-status.service";
 import { memoryStore } from "../../core/storage";
 import {
   connectionCommands,
   diffCommands,
   fixedCommands,
+  flowCommands,
   readRecent,
   readShortcuts,
   requestCommands,
   serverCommands,
+  suiteCommands,
   toolCommands,
   writeRecent,
   writeShortcuts,
@@ -202,6 +210,47 @@ describe("requestCommands", () => {
     const requests = [request({ toolName: null }), request({ id: "r2", serverId: "gone" })];
 
     expect(requestCommands(requests, FOLDERS, SERVERS, vi.fn())).toEqual([]);
+  });
+});
+
+describe("flowCommands", () => {
+  it("opens a flow in the editor and its run panel on the Flows page", () => {
+    const open = vi.fn();
+    const commands = flowCommands([{ id: "f1", flow: { name: "Triage" } } as FlowRecord], open);
+
+    expect(commands.map(({ id, title }) => [id, title])).toEqual([
+      ["flow:f1", "Triage"],
+      ["flow-run:f1", "Run Triage"],
+    ]);
+    commands[0]!.run();
+    commands[1]!.run();
+    expect(open.mock.calls).toEqual([
+      [["/flows", "f1", "edit"], undefined],
+      [["/flows"], { run: "f1" }],
+    ]);
+    expect(flowCommands([], open)).toEqual([]);
+  });
+});
+
+describe("suiteCommands", () => {
+  const suite = (id: string, serverId: string) => ({ id, serverId, name: "Smoke" }) as TestSuite;
+
+  it("opens the suite with its server and shows the name of the server", () => {
+    const open = vi.fn();
+    const [command] = suiteCommands([suite("s1", "b")], SERVERS, open);
+
+    expect(command).toMatchObject({
+      id: "suite:s1",
+      title: "Smoke",
+      detail: "Beta",
+      keywords: ["Beta"],
+    });
+    command!.run();
+    expect(open).toHaveBeenCalledWith(["/suites"], { server: "b", suite: "s1" });
+  });
+
+  it("leaves out a suite of a deleted server", () => {
+    expect(suiteCommands([suite("s1", "gone")], SERVERS, vi.fn())).toEqual([]);
   });
 });
 

@@ -4,6 +4,7 @@ import { HX_UPDATE_BACKEND, HxUpdateService } from "@gravionlabs/helix-app";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeIpc, type CannedAnswers, type FakeIpc } from "../testing/fake-ipc";
 import { layOutForFocus, openDialogs, settleDialogs } from "../testing/dialogs";
+import { DEMO_NOW, FLOW, FLOW_ID } from "../testing/sample-data";
 import { button, settle, textOf, type } from "../testing/screen";
 import { App } from "./app";
 import { appConfig } from "./app.config";
@@ -41,6 +42,7 @@ const ANSWERS: CannedAnswers = {
   serverList: [],
   sessionList: [],
   spansQuery: [],
+  testSuiteList: [],
   storageInfo: { databaseBytes: 0, messages: 0, historyEntries: 0 },
   toolDefinitionChanges: [],
   toolPolicyGet: {},
@@ -308,6 +310,30 @@ describe("App command palette", () => {
     await press("Enter");
 
     expect(router.url).toBe("/servers/s1/tools/echo_text");
+  });
+
+  it("opens the run panel of a flow with its Run entry, also a second time", async () => {
+    const { fixture, router, press, modK, search } = await start({
+      flowList: [{ id: FLOW_ID, flow: FLOW, updatedAt: DEMO_NOW }],
+      flowRunList: [],
+    });
+    const page = fixture.nativeElement as HTMLElement;
+    const choose = async () => {
+      await modK();
+      await search(`Run ${FLOW.name}`);
+      await press("Enter");
+      await settle(fixture);
+    };
+
+    await choose();
+    expect(textOf(page.querySelector("app-flow-run h3")!)).toBe(`Run ${FLOW.name}`);
+    expect(router.url).toBe("/flows");
+
+    button(page, "Hide run").click();
+    await settle(fixture);
+    await choose();
+    expect(page.querySelector("app-flow-run")).not.toBeNull();
+    expect(ipc.calls.filter((call) => call.command === "flowRunStart")).toEqual([]);
   });
 
   it("disconnects and connects a server without leaving the page, and finds its tools again", async () => {

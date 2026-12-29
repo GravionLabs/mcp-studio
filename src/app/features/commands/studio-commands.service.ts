@@ -1,8 +1,10 @@
-import { Service, computed, effect, inject, untracked } from "@angular/core";
+import { Service, computed, effect, inject, signal, untracked } from "@angular/core";
 import { Router } from "@angular/router";
 import { HxCommandRegistry, HxPaletteRegistry, HxShortcutRegistry } from "@gravionlabs/helix-app";
+import type { FlowRecord, TestSuite } from "../../core/bindings";
 import { ConnectionStatusService } from "../../core/connection-status.service";
 import { KEY_VALUE_STORE } from "../../core/storage";
+import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ThemeService } from "../../core/theme.service";
 import { ToastService } from "../../core/toast.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
@@ -17,10 +19,12 @@ import {
   connectionCommands,
   diffCommands,
   fixedCommands,
+  flowCommands,
   readRecent,
   readShortcuts,
   requestCommands,
   serverCommands,
+  suiteCommands,
   toolCommands,
   writeRecent,
   writeShortcuts,
@@ -28,8 +32,8 @@ import {
 
 /**
  * Registers the commands of the app with Helix, those that open, connect and disconnect every server,
- * one for every tool of a connected server and saved request too, and keeps what the palette ran
- * last and the chosen keys.
+ * one for every tool of a connected server, saved request, flow and test suite too, and keeps what
+ * the palette ran last and the chosen keys.
  */
 @Service()
 export class StudioCommands {
@@ -48,6 +52,11 @@ export class StudioCommands {
   private readonly status = inject(ConnectionStatusService);
   private readonly toasts = inject(ToastService);
   private readonly connection = inject(ServerConnection);
+  private readonly ipc = inject(TauriIpcService);
+  private readonly flows = signal<readonly FlowRecord[]>([]);
+  private readonly suites = signal<ReadonlyMap<string, readonly TestSuite[]>>(new Map());
+  /** Counts the openings of the palette; only the answers of the last one are taken. */
+  private opening = 0;
   private readonly registered = new Map<string, { command: StudioCommand; remove: () => void }>();
 
   private readonly entries = computed(() => {
@@ -68,6 +77,8 @@ export class StudioCommands {
         open,
       ),
       ...requestCommands(this.collections.requests(), this.collections.options(), servers, open),
+      ...flowCommands(this.flows(), open),
+      ...suiteCommands([...this.suites().values()].flat(), servers, open),
     ];
   });
 
@@ -99,7 +110,11 @@ export class StudioCommands {
       untracked(() => this.apply(wanted));
     });
     effect(() => {
-      if (this.palette.opened() > 0) untracked(() => this.loadTools());
+      if (this.palette.opened() === 0) return;
+      untracked(() => {
+        this.loadTools();
+        void this.loadEntries();
+      });
     });
     this.explorer
       .listen()
@@ -115,6 +130,33 @@ export class StudioCommands {
       // A failure stays in the snapshot of that server.
       if (this.isConnected(id)) void this.explorer.ensureLoaded(id);
     }
+  }
+
+  /** Reads the flows and suites again. What could not be read keeps its last known entries. */
+  private async loadEntries(): Promise<void> {
+    const opening = ++this.opening;
+    const failed: { what: string; error: unknown }[] = [];
+    const read = async <T>(what: string, answer: Promise<T>, take: (value: T) => void) => {
+      try {
+        const value = await answer;
+        if (opening === this.opening) take(value);
+      } catch (error) {
+        failed.push({ what, error });
+      }
+    };
+    await Promise.all([
+      read("the flows", this.ipc.flowList(), (flows) => this.flows.set(flows)),
+      ...this.servers
+        .servers()
+        .map(({ id, name }) =>
+          read(`the test suites of ${name}`, this.ipc.testSuiteList(id), (suites) =>
+            this.suites.update((all) => new Map(all).set(id, suites)),
+          ),
+        ),
+    ]);
+    const [first] = failed;
+    if (opening !== this.opening || !first) return;
+    this.toasts.fail(`Could not load ${failed.map(({ what }) => what).join(", ")}`, first.error);
   }
 
   private apply(wanted: readonly StudioCommand[]): void {

@@ -1,12 +1,22 @@
 import type { OnInit } from "@angular/core";
-import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from "@angular/core";
 import type { FlowRecord, ToolPolicy } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService, fileNameFor } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
-import { RouterLink } from "@angular/router";
+import { Router, RouterLink } from "@angular/router";
 import { HxButton, HxInput, HxList, HxListItem } from "@gravionlabs/helix-ui";
 import { FlowGenerate } from "./flow-generate";
 import { FlowRunPanel } from "./flow-run-panel";
@@ -21,6 +31,11 @@ import { describeFlow, newFlow } from "./flows.model";
   styleUrl: "./flows-page.css",
 })
 export class FlowsPage implements OnInit {
+  /** `?run=<id>` opens the run panel of that flow. Nothing is run. */
+  readonly run = input<string>();
+
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
   private readonly dialogs = inject(DialogService);
@@ -31,21 +46,47 @@ export class FlowsPage implements OnInit {
   protected readonly newName = signal("");
   /** The flow whose run panel is open. */
   protected readonly running = signal<FlowRecord | null>(null);
+  /** A list, so that the panel of another flow is a new one and keeps nothing of the last. */
+  protected readonly panels = computed(() => {
+    const record = this.running();
+    return record ? [record] : [];
+  });
   protected readonly policy = signal<ToolPolicy>({ allow: [] });
   protected readonly newAllowed = signal("");
   protected describe = describeFlow;
 
   constructor() {
     this.tabs.open({ id: "flows", title: "Flows", route: "/flows" });
+    effect(() => {
+      const id = this.run();
+      if (id) untracked(() => void this.openRun(id));
+    });
   }
 
   ngOnInit(): void {
-    void this.refresh();
+    // A link reads the flows itself.
+    if (!this.run()) void this.refresh();
     void this.loadPolicy();
   }
 
   protected toggleRun(record: FlowRecord): void {
     this.running.update((current) => (current?.id === record.id ? null : record));
+  }
+
+  /** Reads the flows again, so that one saved since the page opened is found. */
+  private async openRun(id: string): Promise<void> {
+    const read = await this.refresh();
+    // Left the page, or another link came first.
+    if (this.destroyRef.destroyed || this.run() !== id) return;
+    const record = this.flows().find((flow) => flow.id === id);
+    if (record) this.running.set(record);
+    else if (read) this.toasts.error("This flow does not exist");
+    // Without this, the same link again would be the same address and do nothing.
+    await this.router.navigate([], {
+      queryParams: { run: null },
+      queryParamsHandling: "merge",
+      replaceUrl: true,
+    });
   }
 
   private async loadPolicy(): Promise<void> {
@@ -75,11 +116,14 @@ export class FlowsPage implements OnInit {
     return this.savePolicy((this.policy().allow ?? []).filter((e) => e !== entry));
   }
 
-  protected async refresh(): Promise<void> {
+  /** Whether the flows could be read. */
+  protected async refresh(): Promise<boolean> {
     try {
       this.flows.set(await this.ipc.flowList());
+      return true;
     } catch (error) {
       this.toasts.fail("Could not load the flows", error);
+      return false;
     }
   }
 
