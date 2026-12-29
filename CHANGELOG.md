@@ -5,6 +5,23 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.6.0] — 2026-12-29
+
+### Bug Fixes
+- **test**: No server-everything process outlives its test run (#512)
+
+
+### Features
+- **settings**: The address of the MCP Registry can be changed (#509)
+- **proxy**: A mock is reachable over stdio, with ready-made client snippets (#510)
+- **registry**: Add a stdio server from a registry package (#513)
+- **inspector**: Requests to a mock are recorded, unmatched ones are marked (#514)
+- **registry**: Add an HTTP server from a registry remote (#515)
+- **mock**: Fallback for unmatched requests and recorded latency (#516)
+- **mock**: A mock is exported to a file and imported again (#517)
+- **mock**: Recorded entries of a mock are listed, edited and deleted (#518)
+
+
 ## [1.5.0] — 2026-12-27
 
 ### Features
