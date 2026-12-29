@@ -3,7 +3,7 @@ import { provideRouter } from "@angular/router";
 import { describe, expect, it, vi } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, settle, textOf } from "../../../testing/screen";
+import { button, choose as select, settle, textOf } from "../../../testing/screen";
 import type { Mock, ProxyInfo } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
@@ -65,7 +65,7 @@ async function open(canned: CannedAnswers, confirm = true, path: string | null =
     TestBed.inject(ToastService)
       .toasts()
       .map(({ message, detail }) => `${message} ${detail ?? ""}`.trim());
-  return { page, press, pick, called, pickSavePath, toasts };
+  return { fixture, page, press, pick, called, pickSavePath, toasts };
 }
 
 describe("the Mocks page", () => {
@@ -85,14 +85,14 @@ describe("the Mocks page", () => {
   });
 
   it("shows the client configuration of a mock for stdio and for HTTP", async () => {
-    const { page, pick } = await open({ mockList: [shop] });
+    const { fixture, page, pick } = await open({ mockList: [shop] });
     const snippet = () => page.querySelector("pre")?.textContent;
     expect(snippet()).toBe("claude mcp add Shop -- /opt/mcp-studio-proxy --mock Shop");
 
     await pick("Transport", "http");
     expect(snippet()).toBe(`claude mcp add --transport http Shop ${shop.url}`);
 
-    await pick("Client", "opencode");
+    await select(fixture, page, "Client", "OpenCode");
     expect(snippet()).toContain(`"url": "${shop.url}"`);
   });
 

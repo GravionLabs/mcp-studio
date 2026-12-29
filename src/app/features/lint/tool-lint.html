@@ -10,7 +10,13 @@
     <p>
       <span [class.ok]="r.findings.length === 0">{{ summary() }}</span>
       @if (r.findings.length > 0) {
-        <button type="button" class="ghost" (click)="open.set(!open())">
+        <button
+          hx-button
+          type="button"
+          variant="text"
+          severity="secondary"
+          (click)="open.set(!open())"
+        >
           {{ open() ? "Hide details" : "Show details" }}
         </button>
       }
@@ -28,7 +34,11 @@
             <ul>
               @for (finding of group.findings; track $index) {
                 <li [class]="finding.severity">
-                  <span class="badge">{{ finding.severity }}</span>
+                  <hx-tag
+                    class="badge"
+                    [value]="finding.severity"
+                    [severity]="tagSeverity(finding.severity)"
+                  />
                   <span class="title">{{ ruleTitle(finding.rule) }}:</span>
                   {{ finding.message }}
                 </li>

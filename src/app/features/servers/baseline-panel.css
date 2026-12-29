@@ -4,7 +4,7 @@
 }
 
 .failed {
-  color: var(--danger);
+  color: var(--h-message-error-color);
   white-space: pre-wrap;
 }
 
@@ -13,16 +13,11 @@ h3 {
 }
 
 .breaking h3 {
-  color: var(--danger);
+  color: var(--h-message-error-color);
 }
 
 .unknown h3 {
-  color: var(--warn);
-}
-
-table {
-  width: 100%;
-  border-collapse: collapse;
+  color: var(--h-message-warn-color);
 }
 
 .diff {
@@ -31,10 +26,7 @@ table {
 
 th,
 td {
-  text-align: left;
   vertical-align: top;
-  padding: 2px 6px;
-  border-top: 1px solid var(--border);
   word-break: break-word;
 }
 
@@ -49,7 +41,7 @@ td {
 
 .calls li {
   padding: 4px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--h-content-border-color);
   word-break: break-word;
 }
 
@@ -59,12 +51,11 @@ td {
   margin-left: 24px;
 }
 
-.calls textarea {
-  display: block;
+.calls .ignore {
   min-width: 240px;
 }
 
 .marked {
   margin-left: 8px;
-  color: var(--warn);
+  color: var(--h-message-warn-color);
 }

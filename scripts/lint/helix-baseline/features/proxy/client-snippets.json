@@ -1,8 +1,0 @@
-{
-  "client-snippets.css": {
-    "declaration-property-value-disallowed-list": 5
-  },
-  "client-snippets.html": {
-    "helix/no-raw-control": 3
-  }
-}

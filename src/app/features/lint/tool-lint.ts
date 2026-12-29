@@ -7,10 +7,11 @@ import {
   input,
   signal,
 } from "@angular/core";
+import { HxButton, HxTag } from "@gravionlabs/helix-ui";
 import type { LintReport } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ExplorerStore } from "../explorer/explorer.store";
-import { ruleTitle, sections, summarize } from "./lint.model";
+import { ruleTitle, sections, summarize, tagSeverity } from "./lint.model";
 
 /**
  * How good the tool definitions of a connected server are for a model that has to choose among them,
@@ -20,6 +21,7 @@ import { ruleTitle, sections, summarize } from "./lint.model";
  */
 @Component({
   selector: "app-tool-lint",
+  imports: [HxButton, HxTag],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./tool-lint.html",
   styleUrl: "./tool-lint.css",
@@ -41,6 +43,7 @@ export class ToolLint {
   });
   protected readonly open = signal(false);
   protected ruleTitle = ruleTitle;
+  protected tagSeverity = tagSeverity;
 
   constructor() {
     effect((onCleanup) => {

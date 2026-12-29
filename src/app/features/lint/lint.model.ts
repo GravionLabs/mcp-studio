@@ -57,6 +57,11 @@ export function countBySeverity(report: LintReport): Record<Severity, number> {
   return counts;
 }
 
+const TAG_SEVERITIES = { error: "danger", warning: "warn", info: "info" } as const;
+
+/** The color of the tag that names a severity. */
+export const tagSeverity = (severity: Severity) => TAG_SEVERITIES[severity];
+
 const RULE_TITLES: Record<LintRule, string> = {
   missingDescription: "No description",
   vagueDescription: "Vague description",
