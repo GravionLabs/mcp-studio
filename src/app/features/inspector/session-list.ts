@@ -1,13 +1,6 @@
-import type { ElementRef, OnInit } from "@angular/core";
-import {
-  ChangeDetectionStrategy,
-  Component,
-  inject,
-  output,
-  signal,
-  viewChild,
-  afterNextRender,
-} from "@angular/core";
+import type { OnInit } from "@angular/core";
+import { ChangeDetectionStrategy, Component, inject, output, signal } from "@angular/core";
+import { HxButton, HxDialog, HxDialogFooter, HxMessage } from "@gravionlabs/helix-ui";
 import type { SessionSummary } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -23,6 +16,7 @@ import { InspectorStore } from "./inspector.store";
  */
 @Component({
   selector: "app-session-list",
+  imports: [HxButton, HxDialog, HxDialogFooter, HxMessage],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./session-list.html",
   styleUrl: "./session-export.css",
@@ -37,17 +31,12 @@ export class SessionList implements OnInit {
   private readonly mocks = inject(MocksStore);
   private readonly dialogs = inject(DialogService);
   private readonly toasts = inject(ToastService);
-  private readonly dialog = viewChild.required<ElementRef<HTMLElement>>("dialog");
 
   protected readonly sessions = signal<SessionSummary[] | null>(null);
   protected readonly problem = signal("");
   protected readonly label = sessionLabel;
   protected readonly source = sessionSource;
   protected readonly actions = sessionActions;
-
-  constructor() {
-    afterNextRender(() => this.dialog().nativeElement.focus());
-  }
 
   ngOnInit(): void {
     void this.load();

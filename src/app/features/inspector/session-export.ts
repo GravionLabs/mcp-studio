@@ -1,4 +1,4 @@
-import type { ElementRef, OnInit } from "@angular/core";
+import type { OnInit } from "@angular/core";
 import {
   ChangeDetectionStrategy,
   Component,
@@ -7,10 +7,20 @@ import {
   input,
   output,
   signal,
-  viewChild,
-  afterNextRender,
   DestroyRef,
 } from "@angular/core";
+import {
+  HxButton,
+  HxDialog,
+  HxDialogFooter,
+  HxField,
+  HxFieldset,
+  HxInput,
+  HxMessage,
+  HxRadio,
+  HxSelect,
+  HxTooltip,
+} from "@gravionlabs/helix-ui";
 import type { MaskingRules, SessionExportPreview, SessionSummary } from "../../core/bindings";
 import { FileDialogService, fileNameFor } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -28,6 +38,18 @@ export const PREVIEW_DELAY_MS = 300;
  */
 @Component({
   selector: "app-session-export",
+  imports: [
+    HxButton,
+    HxDialog,
+    HxDialogFooter,
+    HxField,
+    HxFieldset,
+    HxInput,
+    HxMessage,
+    HxRadio,
+    HxSelect,
+    HxTooltip,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./session-export.html",
   styleUrl: "./session-export.css",
@@ -41,7 +63,6 @@ export class SessionExport implements OnInit {
   private readonly ipc = inject(TauriIpcService);
   private readonly files = inject(FileDialogService);
   private readonly toasts = inject(ToastService);
-  private readonly dialog = viewChild.required<ElementRef<HTMLElement>>("dialog");
 
   protected readonly serverId = signal("");
   protected readonly sessions = signal<SessionSummary[] | null>(null);
@@ -77,8 +98,11 @@ export class SessionExport implements OnInit {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
-    afterNextRender(() => this.dialog().nativeElement.focus());
-    inject(DestroyRef).onDestroy(() => clearTimeout(this.timer));
+    inject(DestroyRef).onDestroy(() => {
+      // However the dialog went away, a file picker that is still open must write nothing.
+      this.cancelled = true;
+      clearTimeout(this.timer);
+    });
   }
 
   ngOnInit(): void {
@@ -188,9 +212,5 @@ export class SessionExport implements OnInit {
   protected close(): void {
     this.cancelled = true;
     this.closed.emit();
-  }
-
-  protected value(event: Event): string {
-    return (event.target as HTMLSelectElement).value;
   }
 }

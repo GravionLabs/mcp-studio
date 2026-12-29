@@ -75,8 +75,9 @@ async function open(
   const fixture = TestBed.createComponent(InspectorPanel);
   await settle(fixture);
   const page = fixture.nativeElement as HTMLElement;
+  // The dialog of the list is in an overlay outside the component, and in front of the page.
   const press = async (label: string) => {
-    button(page, label).click();
+    button(document.querySelector<HTMLElement>("[role=dialog]") ?? page, label).click();
     await settle(fixture);
   };
   const click = async (selector: string) => {
@@ -111,11 +112,11 @@ describe("sessions of a mock in the inspector", () => {
   });
 
   it("are listed with only the action to open them", async () => {
-    const { page, press } = await open({ sessionList: [ofMock], messagesQuery: [] });
+    const { press } = await open({ sessionList: [ofMock], messagesQuery: [] });
 
     await press("Sessions…");
 
-    const entry = page.querySelector("app-session-list .session") as HTMLElement;
+    const entry = document.querySelector("[role=dialog] .session") as HTMLElement;
     expect(textOf(entry)).toContain("mock Shop");
     expect(Array.from(entry.querySelectorAll("button"), textOf)).toEqual(["Open"]);
   });
@@ -168,7 +169,7 @@ describe("imported sessions in the inspector", () => {
 
     await press("Sessions…");
 
-    const rows = Array.from(page.querySelectorAll("app-session-list .session"), textOf);
+    const rows = Array.from(document.querySelectorAll("[role=dialog] .session"), textOf);
     expect(rows).toHaveLength(2);
     expect(rows[0]).not.toContain("Remove");
     expect(rows[1]).toContain(`imported from given.json · server ${HOSTILE}`);
@@ -189,12 +190,12 @@ describe("imported sessions in the inspector", () => {
 
   it("makes a mock of every session and says where it is served", async () => {
     const url = "http://127.0.0.1:38465/mock/shop";
-    const { page, press, called } = await open({
+    const { press, called } = await open({
       mockCreate: { id: "m", name: "shop", url, createdAt: 1, responses: 1, handshakes: [] },
     });
     await press("Sessions…");
 
-    const buttons = Array.from(page.querySelectorAll("app-session-list button")).filter(
+    const buttons = Array.from(document.querySelectorAll("[role=dialog] button")).filter(
       (b) => textOf(b) === "Create mock…",
     );
     expect(buttons).toHaveLength(2);
@@ -267,4 +268,36 @@ describe("imported sessions in the inspector", () => {
     expect(page.querySelector("app-session-list")).toBeNull();
     expect(called("messagesQuery").at(-1)?.args[0]).toMatchObject({ sessionId: "rec" });
   });
+});
+
+describe.each([
+  { opener: "Sessions…", title: "Sessions" },
+  { opener: "Export session…", title: "Export session" },
+])("the dialog behind $opener", ({ opener, title }) => {
+  it.each(["Escape", "Close"])(
+    "holds the focus, closes with %s and returns the focus",
+    async (way) => {
+      const { page, press } = await open({ sessionExportRules: { patterns: [], paths: [] } });
+      const trigger = button(page, opener);
+      trigger.focus();
+      await press(opener);
+
+      const dialog = document.querySelector<HTMLElement>("[role=dialog]")!;
+      expect(textOf(dialog)).toContain(title);
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      if (way === "Escape") {
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }),
+        );
+      } else {
+        dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      }
+      await settle(TestBed.getLastFixture());
+
+      expect(document.querySelector("[role=dialog]")).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    },
+  );
 });
