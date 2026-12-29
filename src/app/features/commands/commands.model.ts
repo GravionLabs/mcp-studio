@@ -3,6 +3,7 @@
 import { hxSanitizeBindings } from "@gravionlabs/helix-app";
 import type { HxCommand } from "@gravionlabs/helix-app";
 import type { SavedRequest, ServerDefinition, ToolInfo } from "../../core/bindings";
+import type { ConnectionState } from "../../core/connection-status.service";
 import type { KeyValueStore } from "../../core/storage";
 import { ACTIVITY_PAGES } from "../../ui/activity-bar/activity-bar.items";
 import type { FolderOption } from "../collections/collections.model";
@@ -106,10 +107,15 @@ export function fixedCommands(deps: CommandDeps): readonly HxCommand[] {
   ];
 }
 
-/** A command for something the user made: it opens a route. */
-export interface EntryCommand extends HxCommand {
-  readonly path: readonly string[];
+/** A command for something the user made, registered and removed as that changes. */
+export interface StudioCommand extends HxCommand {
+  readonly path?: readonly string[];
   readonly queryParams?: Record<string, string>;
+}
+
+/** One that opens a route. */
+export interface EntryCommand extends StudioCommand {
+  readonly path: readonly string[];
 }
 
 export type OpenRoute = (path: readonly string[], queryParams?: Record<string, string>) => unknown;
@@ -125,6 +131,44 @@ export function serverCommands(
   return servers.map(({ id, name }) =>
     entry({ id: `server:${id}`, title: name, group: "Servers", path: ["/servers", id] }, open),
   );
+}
+
+/** How a server is connected now, and what changes that. */
+export interface ConnectionActions {
+  stateOf(serverId: string): ConnectionState;
+  /** Whether a call or a sign-in runs for the server. */
+  busy(serverId: string): boolean;
+  connect(serverId: string): Promise<void>;
+  disconnect(serverId: string): Promise<void>;
+}
+
+/**
+ * "Connect" and "Disconnect" for every server. `enabled` follows the state, so at most one of the two
+ * is listed, and none while the server is connecting or busy.
+ */
+export function connectionCommands(
+  servers: readonly ServerDefinition[],
+  connection: ConnectionActions,
+): readonly StudioCommand[] {
+  return servers.flatMap(({ id, name }): StudioCommand[] => [
+    {
+      id: `connect:${id}`,
+      title: `Connect ${name}`,
+      group: "Servers",
+      enabled: () => {
+        const state = connection.stateOf(id);
+        return (state === "disconnected" || state === "error") && !connection.busy(id);
+      },
+      run: () => connection.connect(id),
+    },
+    {
+      id: `disconnect:${id}`,
+      title: `Disconnect ${name}`,
+      group: "Servers",
+      enabled: () => connection.stateOf(id) === "connected" && !connection.busy(id),
+      run: () => connection.disconnect(id),
+    },
+  ]);
 }
 
 /** The tools of the given servers; `toolsOf` answers with none for a server that offers none now. */
@@ -182,14 +226,14 @@ export function requestCommands(
 }
 
 export interface CommandDiff {
-  readonly add: readonly EntryCommand[];
-  readonly replace: readonly EntryCommand[];
+  readonly add: readonly StudioCommand[];
+  readonly replace: readonly StudioCommand[];
   /** Ids. */
   readonly remove: readonly string[];
 }
 
 /** What a command shows and where it leads; `run` is a new function every time. */
-const content = (command: EntryCommand) =>
+const content = (command: StudioCommand) =>
   JSON.stringify([
     command.title,
     command.detail,
@@ -201,12 +245,12 @@ const content = (command: EntryCommand) =>
 
 /** What turns the registered commands into the wanted ones. Of two with one id, the last counts. */
 export function diffCommands(
-  registered: ReadonlyMap<string, EntryCommand>,
-  wanted: readonly EntryCommand[],
+  registered: ReadonlyMap<string, StudioCommand>,
+  wanted: readonly StudioCommand[],
 ): CommandDiff {
   const next = new Map(wanted.map((command) => [command.id, command]));
-  const add: EntryCommand[] = [];
-  const replace: EntryCommand[] = [];
+  const add: StudioCommand[] = [];
+  const replace: StudioCommand[] = [];
   for (const [id, command] of next) {
     const current = registered.get(id);
     if (!current) add.push(command);

@@ -310,6 +310,45 @@ describe("App command palette", () => {
     expect(router.url).toBe("/servers/s1/tools/echo_text");
   });
 
+  it("disconnects and connects a server without leaving the page, and finds its tools again", async () => {
+    const status = (state: string) => ipc.emit("mcp://status", { serverId: "s1", state });
+    const { router, press, modK, options, search } = await start({
+      serverList: [
+        {
+          id: "s1",
+          name: "Demo server",
+          transport: { type: "stdio", command: "demo", args: [], env: {} },
+        } as never,
+      ],
+      serverConnect: () => status("connected") as never,
+      serverDisconnect: () => status("disconnected") as never,
+      serverDetails: { name: "demo", version: "1", protocolVersion: "x" } as never,
+      toolsList: [{ name: "echo_text", title: "Echo" }],
+      resourcesList: [],
+      resourceTemplatesList: [],
+      promptsList: [],
+    });
+    await router.navigateByUrl("/flows");
+    status("connected");
+
+    await modK();
+    await search("connect demo");
+    expect(options()).toEqual([expect.stringContaining("Disconnect Demo server")]);
+    await press("Enter");
+    expect(ipc.calls.filter((call) => call.command === "serverDisconnect")).toHaveLength(1);
+
+    await modK();
+    await search("connect demo");
+    expect(options()).toEqual([expect.stringMatching(/^Connect Demo server/)]);
+    await press("Enter");
+    expect(ipc.calls.filter((call) => call.command === "serverConnect")).toHaveLength(1);
+    expect(router.url).toBe("/flows");
+
+    await modK();
+    await search("echo_t");
+    expect(options()).toEqual([expect.stringContaining("Echo")]);
+  });
+
   it("opens the shortcuts page with ?, but types it in a text field", async () => {
     const { fixture, router, press, textField } = await start();
     const input = textField();
