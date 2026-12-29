@@ -1,4 +1,4 @@
-import type { ToolChange } from "../../core/bindings";
+import type { ConnectionState, ToolChange } from "../../core/bindings";
 import { type DiffKind, diffJson } from "../../ui/json-diff/json-diff";
 
 /** One difference of a tool definition, both sides as the text to show. */
@@ -62,6 +62,18 @@ export function visibleTabs(connected: boolean): readonly ServerTabInfo[] {
 export function activeTab(selected: ServerTab | null, connected: boolean): ServerTab {
   if (selected && visibleTabs(connected).some((tab) => tab.id === selected)) return selected;
   return connected ? "explorer" : "settings";
+}
+
+const STATE_SEVERITIES = {
+  disconnected: "secondary",
+  connecting: "warn",
+  connected: "success",
+  error: "danger",
+} as const satisfies Record<ConnectionState, string>;
+
+/** The color of the tag that names the state of the connection. */
+export function stateSeverity(state: ConnectionState): (typeof STATE_SEVERITIES)[ConnectionState] {
+  return STATE_SEVERITIES[state];
 }
 
 /** Whether a connection error means that the Azure login is missing or has to be redone. */

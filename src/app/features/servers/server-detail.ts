@@ -9,6 +9,17 @@ import {
   signal,
 } from "@angular/core";
 import { Router, RouterLink } from "@angular/router";
+import {
+  HxBadge,
+  HxButton,
+  HxTab,
+  HxTabContent,
+  HxTabList,
+  HxTabPanel,
+  HxTabPanels,
+  HxTabs,
+  HxTag,
+} from "@gravionlabs/helix-ui";
 import { ConnectionStatusService } from "../../core/connection-status.service";
 import type { DefinitionChanges, LogEvent } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -30,11 +41,11 @@ import {
   definitionRows,
   needsAzureLogin,
   needsTenant,
+  stateSeverity,
   visibleTabs,
 } from "./server-detail.model";
 import { DefinitionChangesStore } from "./definition-changes.store";
 import { ServersStore } from "./servers.store";
-import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
 /** The page of one server: connect, sign in, edit and delete it; the explorer and the rest are tabs. */
 @Component({
@@ -48,9 +59,15 @@ import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
     ToolLint,
     ToolDocs,
     BaselinePanel,
-    TabList,
-    Tab,
-    TabPanel,
+    HxBadge,
+    HxButton,
+    HxTab,
+    HxTabContent,
+    HxTabList,
+    HxTabPanel,
+    HxTabPanels,
+    HxTabs,
+    HxTag,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./server-detail.html",
@@ -135,6 +152,13 @@ export class ServerDetail {
         });
       }
     });
+  }
+
+  protected readonly stateSeverity = stateSeverity;
+
+  protected select(section: string | null): void {
+    const picked = SERVER_TABS.find((t) => t.id === section);
+    if (picked) this.selectedTab.set(picked.id);
   }
 
   protected async markSeen(changes: DefinitionChanges): Promise<void> {
