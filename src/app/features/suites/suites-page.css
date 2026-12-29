@@ -7,38 +7,15 @@
   width: 240px;
   flex: none;
   padding: 12px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--h-content-border-color);
   display: flex;
   flex-direction: column;
   gap: 8px;
-
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-}
-
-.server {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.item {
-  width: 100%;
-  text-align: left;
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-
-  &.selected {
-    background: var(--bg-active);
-  }
+  overflow-y: auto;
 }
 
 .small {
-  font-size: 11px;
+  font-size: var(--h-font-size-sm);
 }
 
 .editor {
@@ -55,9 +32,7 @@
 }
 
 .field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+  display: block;
   margin-bottom: 10px;
 }
 
@@ -70,7 +45,7 @@
 .number {
   flex: none;
   width: 22px;
-  color: var(--text-muted);
+  color: var(--h-text-muted-color);
   text-align: right;
 }
 
@@ -84,17 +59,24 @@
 
 .expect {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
 
-  input {
-    flex: 1;
+  .kind {
+    flex: none;
+    width: 180px;
+  }
+
+  .value {
+    flex: 1 1 160px;
     min-width: 0;
   }
 }
 
 .problem {
   margin: 4px 0;
-  color: var(--danger);
+  color: var(--h-message-error-color);
 }
 
 .actions {

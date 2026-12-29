@@ -1,32 +1,41 @@
 <div class="page">
   <aside class="list">
-    <label class="server">
-      <span>Server</span>
-      <select aria-label="Server" (change)="chooseServer(text($event))">
-        @for (server of servers.servers(); track server.id) {
-          <option [value]="server.id" [selected]="server.id === serverId()">
-            {{ server.name }}
-          </option>
-        }
-      </select>
-    </label>
-    <button type="button" (click)="create()" [disabled]="serverId() === null">+ New suite</button>
-    <button type="button" class="ghost" (click)="importFile()">Import…</button>
-    <ul>
+    <hx-field label="Server">
+      <hx-select
+        fluid
+        optionLabel="name"
+        optionValue="id"
+        [options]="servers.servers()"
+        [value]="serverId()"
+        (valueChange)="$event && chooseServer($event)"
+      />
+    </hx-field>
+    <button
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="secondary"
+      [disabled]="serverId() === null"
+      (click)="create()"
+    >
+      + New suite
+    </button>
+    <button hx-button type="button" variant="text" severity="secondary" (click)="importFile()">
+      Import…
+    </button>
+    <hx-list aria-label="Suites">
       @for (suite of suites(); track suite.id) {
-        <li>
-          <button
-            type="button"
-            class="ghost item"
-            [class.selected]="draft()?.id === suite.id"
-            (click)="edit(suite)"
-          >
-            <span>{{ suite.name }}</span>
-            <span class="muted small">{{ suite.cases.length }} cases</span>
-          </button>
-        </li>
+        <button
+          hx-list-row
+          type="button"
+          [selected]="draft()?.id === suite.id"
+          (click)="edit(suite)"
+        >
+          <span class="hx-list-row-label">{{ suite.name }}</span>
+          <span class="hx-list-row-meta">{{ suite.cases.length }} cases</span>
+        </button>
       }
-    </ul>
+    </hx-list>
     @if (suites().length === 0 && serverId() !== null) {
       <p class="muted small">No suites for this server yet.</p>
     }
@@ -40,31 +49,27 @@
         might ask, and the tool the model should choose or what it should answer. The system prompt
         is tested together with the tool descriptions.
       </p>
-      <div class="field">
-        <label for="suite-name">Name</label>
-        <input id="suite-name" [value]="d.name" (input)="patch({ name: text($event) })" />
-      </div>
-      <div class="field">
-        <label for="suite-prompt">System prompt (optional)</label>
+      <hx-field class="field" label="Name">
+        <input hx-input fluid [value]="d.name" (input)="patch({ name: text($event) })" />
+      </hx-field>
+      <hx-field class="field" label="System prompt (optional)">
         <textarea
-          id="suite-prompt"
+          hx-input
+          fluid
           rows="3"
           [value]="d.systemPrompt"
           (input)="patch({ systemPrompt: text($event) })"
         ></textarea>
-      </div>
+      </hx-field>
 
       <h3>Cases</h3>
-      <datalist id="suite-tools">
-        @for (name of toolNames(); track name) {
-          <option [value]="name"></option>
-        }
-      </datalist>
       @for (c of d.cases; track c.key; let i = $index) {
         <div class="case">
           <span class="number">{{ i + 1 }}</span>
           <div class="fields">
             <textarea
+              hx-input
+              fluid
               rows="2"
               [attr.aria-label]="'Input of case ' + (i + 1)"
               placeholder="What the user asks, for example: Which issues are open in a/b?"
@@ -72,26 +77,35 @@
               (input)="patchCase(c.key, { input: text($event) })"
             ></textarea>
             <div class="expect">
-              <select
-                [attr.aria-label]="'Expectation of case ' + (i + 1)"
-                (change)="patchCase(c.key, { kind: $any(text($event)) })"
-              >
-                @for (kind of kinds; track kind.value) {
-                  <option [value]="kind.value" [selected]="kind.value === c.kind">
-                    {{ kind.label }}
-                  </option>
-                }
-              </select>
+              <hx-select
+                class="kind"
+                fluid
+                optionLabel="label"
+                optionValue="value"
+                [ariaLabel]="'Expectation of case ' + (i + 1)"
+                [options]="kinds"
+                [value]="c.kind"
+                (valueChange)="$event && patchCase(c.key, { kind: $event })"
+              />
               @if (c.kind === "tool") {
-                <input
-                  list="suite-tools"
-                  [attr.aria-label]="'Tool of case ' + (i + 1)"
+                <hx-auto-complete
+                  class="value"
+                  fluid
+                  dropdown
+                  delay="0"
                   placeholder="tool name"
+                  emptyMessage="No matching tool"
+                  [ariaLabel]="'Tool of case ' + (i + 1)"
+                  [suggestions]="suggestions()"
                   [value]="c.value"
-                  (input)="patchCase(c.key, { value: text($event) })"
+                  (focusin)="toolQuery.set('')"
+                  (complete)="toolQuery.set($event.query)"
+                  (valueChange)="patchCase(c.key, { value: $any($event) ?? '' })"
                 />
               } @else if (c.kind === "answer") {
                 <input
+                  hx-input
+                  class="value"
                   [attr.aria-label]="'Text of case ' + (i + 1)"
                   placeholder="text the answer contains"
                   [value]="c.value"
@@ -99,8 +113,11 @@
                 />
               }
               <button
+                hx-button
                 type="button"
-                class="ghost"
+                variant="text"
+                severity="secondary"
+                iconOnly
                 [attr.aria-label]="'Remove case ' + (i + 1)"
                 (click)="removeCase(c.key)"
               >
@@ -110,25 +127,36 @@
           </div>
         </div>
       }
-      <button type="button" class="ghost" (click)="addCase()">+ Add case</button>
+      <button hx-button type="button" variant="text" severity="secondary" (click)="addCase()">
+        + Add case
+      </button>
 
       @for (issue of issues(); track issue) {
         <p class="problem" role="alert">{{ issue }}</p>
       }
       <div class="actions">
-        <button type="button" class="primary" [disabled]="issues().length > 0" (click)="save()">
+        <button hx-button type="button" [disabled]="issues().length > 0" (click)="save()">
           Save
         </button>
         @if (d.id) {
           <button
+            hx-button
             type="button"
+            variant="outlined"
+            severity="secondary"
             [disabled]="unsaved()"
             [title]="unsaved() ? 'Save the suite to export your changes' : ''"
             (click)="exportFile({ id: d.id, name: d.name.trim() })"
           >
             Export…
           </button>
-          <button type="button" class="danger" (click)="remove({ id: d.id, name: d.name })">
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="danger"
+            (click)="remove({ id: d.id, name: d.name })"
+          >
             Delete
           </button>
         }

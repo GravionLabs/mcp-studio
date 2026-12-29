@@ -7,6 +7,7 @@ import {
   inject,
   signal,
 } from "@angular/core";
+import { HxButton, HxField, HxInput, HxSelect, HxTable, HxTag } from "@gravionlabs/helix-ui";
 import type { EvalEvent, TestSuite, Variant, VariantResult } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -27,6 +28,7 @@ import {
 @Component({
   selector: "app-compare-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [HxButton, HxField, HxInput, HxSelect, HxTable, HxTag],
   templateUrl: "./compare-page.html",
   styleUrl: "./compare-page.css",
 })
@@ -77,7 +79,7 @@ export class ComparePage implements OnDestroy {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement).value;
   }
 
   protected async chooseServer(id: string): Promise<void> {
