@@ -120,3 +120,20 @@ pre,
 .muted {
   color: var(--text-muted);
 }
+
+/* The messages of `ToastService` (`<hx-toast>`): above the status bar. A long detail keeps its line
+   breaks, wraps and scrolls, so it does not cover the window. */
+.hx-toast-bottom-right {
+  bottom: 2.5rem;
+}
+
+.hx-toast-summary,
+.hx-toast-detail {
+  overflow-wrap: anywhere;
+}
+
+.hx-toast-detail {
+  max-height: min(10rem, 30vh);
+  overflow: auto;
+  white-space: pre-wrap;
+}
