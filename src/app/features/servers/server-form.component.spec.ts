@@ -4,7 +4,7 @@ import { Router, provideRouter } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { SERVERS, WEATHER } from "../../../testing/sample-data";
 import { fakeIpc } from "../../../testing/fake-ipc";
-import { button, choose, field, settle, textOf, type } from "../../../testing/screen";
+import { button, choose, errorOf, field, settle, textOf, type } from "../../../testing/screen";
 import type { ServerInput } from "../../core/bindings";
 import { ServerForm } from "./server-form";
 import { ServersStore } from "./servers.store";
@@ -70,15 +70,6 @@ async function open(stored: ServerInput = weather) {
   };
   const calls = (command: string) => ipc.calls.filter((c) => c.command === command);
   return { fixture, ipc, page, press, calls };
-}
-
-/** The error text of the field that holds this control or group label. */
-function errorOf(page: HTMLElement, label: string): string {
-  const found = Array.from(page.querySelectorAll("hx-field")).find((element) => {
-    const own = element.querySelector(":scope > .hx-field-label");
-    return own && textOf(own).replace(/ \*$/, "") === label;
-  });
-  return textOf(found!.querySelector(":scope > .hx-field-error")!);
 }
 
 async function chooseTransport(
