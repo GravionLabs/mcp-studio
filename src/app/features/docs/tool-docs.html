@@ -6,11 +6,31 @@
     anywhere.
   </p>
   <div class="actions">
-    <button type="button" [disabled]="busy()" (click)="generate()">Preview</button>
-    <button type="button" [disabled]="busy()" (click)="copy()">Copy Markdown</button>
-    <button type="button" class="primary" [disabled]="busy()" (click)="save()">Save as .md…</button>
+    <button
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="secondary"
+      [disabled]="busy()"
+      (click)="generate()"
+    >
+      Preview
+    </button>
+    <button
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="secondary"
+      [disabled]="busy()"
+      (click)="copy()"
+    >
+      Copy Markdown
+    </button>
+    <button hx-button type="button" [disabled]="busy()" (click)="save()">Save as .md…</button>
     @if (markdown() !== null) {
-      <button type="button" class="ghost" (click)="hide()">Hide preview</button>
+      <button hx-button type="button" variant="text" severity="secondary" (click)="hide()">
+        Hide preview
+      </button>
     }
   </div>
   @if (markdown(); as text) {
