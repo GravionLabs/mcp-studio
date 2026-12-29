@@ -72,7 +72,7 @@
     }
   </hx-list>
 
-  @if (running(); as record) {
+  @for (record of panels(); track record.id) {
     <app-flow-run [record]="record" />
   }
 

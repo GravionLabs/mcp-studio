@@ -1,11 +1,13 @@
 import { signal } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
-import { describe, expect, it } from "vitest";
+import { provideRouter, Router } from "@angular/router";
+import { describe, expect, it, vi } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import { button, choose, field, settle, textOf, type } from "../../../testing/screen";
 import type { TestSuite, TestSuiteInput } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
+import { ToastService } from "../../core/toast.service";
 import { ExplorerStore } from "../explorer/explorer.store";
 import { ServersStore } from "../servers/servers.store";
 import { SuitesPage } from "./suites-page";
@@ -133,5 +135,102 @@ describe("the Test suites page", () => {
 
     const input = saved()[0]?.args[1] as TestSuiteInput;
     expect(input.cases[0]?.expectation).toEqual({ kind: "tool", name: "not_yet_there" });
+  });
+});
+
+describe("a link to a suite", () => {
+  const other: TestSuite = { ...suite, id: "s2", serverId: "two", name: "Pages", cases: [] };
+  const first: TestSuite = { ...suite, id: "s0", serverId: "one", name: "First", cases: [] };
+  const lists: Record<string, TestSuite[]> = { one: [first], two: [other] };
+
+  async function link(
+    server: string,
+    id: string,
+    testSuiteList: (serverId: unknown) => TestSuite[] | Promise<TestSuite[]> = (serverId) =>
+      lists[String(serverId)] ?? [],
+  ) {
+    const ipc = fakeIpc({ testSuiteList });
+    const servers = [
+      { id: "one", name: "One" },
+      { id: "two", name: "Two" },
+    ];
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        ...ipc.providers,
+        { provide: DialogService, useValue: {} },
+        { provide: FileDialogService, useValue: {} },
+        { provide: ServersStore, useValue: { servers: signal(servers) } },
+        { provide: ExplorerStore, useValue: { snapshot: () => ({ tools: [] }) } },
+      ],
+    });
+    const navigate = vi.spyOn(TestBed.inject(Router), "navigate").mockResolvedValue(true);
+    const fixture = TestBed.createComponent(SuitesPage);
+    const page = fixture.nativeElement as HTMLElement;
+    const follow = async (nextServer?: string, nextSuite?: string) => {
+      fixture.componentRef.setInput("server", nextServer);
+      fixture.componentRef.setInput("suite", nextSuite);
+      await settle(fixture);
+    };
+    await follow(server, id);
+    const rows = () => Array.from(page.querySelectorAll(".hx-list-row-label"), textOf);
+    const name = () => (page.querySelector(".editor h2") ? field(page, "Name").value : null);
+    const toasts = () =>
+      TestBed.inject(ToastService)
+        .toasts()
+        .map((t) => t.message);
+    const asked = () => ipc.calls.map((c) => c.args[0]);
+    return { fixture, navigate, follow, rows, name, toasts, asked };
+  }
+
+  it("chooses its server, not the first one, and follows the same link again", async () => {
+    const { navigate, follow, rows, name, asked } = await link("two", "s2");
+
+    expect(rows()).toEqual(["Pages"]);
+    expect(name()).toBe("Pages");
+    expect(asked()).toEqual(["two"]);
+    expect(navigate).toHaveBeenCalledWith([], {
+      queryParams: { server: null, suite: null },
+      queryParamsHandling: "merge",
+      replaceUrl: true,
+    });
+
+    await follow();
+    await follow("one", "s0");
+    expect(name()).toBe("First");
+    await follow();
+    await follow("two", "s2");
+    expect(name()).toBe("Pages");
+  });
+
+  it("says that a suite does not exist", async () => {
+    const { rows, name, toasts } = await link("two", "gone");
+
+    expect(rows()).toEqual(["Pages"]);
+    expect(name()).toBeNull();
+    expect(toasts()).toEqual(["This test suite does not exist"]);
+  });
+
+  it("shows the first server after a link to a server that does not exist", async () => {
+    const { follow, rows, toasts } = await link("gone", "s9");
+
+    expect(toasts()).toEqual(["This test suite does not exist"]);
+    await follow();
+    expect(rows()).toEqual(["First"]);
+  });
+
+  it("ignores the answer for a server that is no longer chosen", async () => {
+    let answerTwo: (suites: TestSuite[]) => void = () => undefined;
+    const { fixture, follow, rows, name, toasts } = await link("two", "s2", (serverId) =>
+      serverId === "two" ? new Promise((resolve) => (answerTwo = resolve)) : [first],
+    );
+
+    await follow("one", "s0");
+    answerTwo([other]);
+    await settle(fixture);
+
+    expect(rows()).toEqual(["First"]);
+    expect(name()).toBe("First");
+    expect(toasts()).toEqual([]);
   });
 });

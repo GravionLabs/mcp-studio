@@ -2,7 +2,13 @@
 
 import { hxSanitizeBindings } from "@gravionlabs/helix-app";
 import type { HxCommand } from "@gravionlabs/helix-app";
-import type { SavedRequest, ServerDefinition, ToolInfo } from "../../core/bindings";
+import type {
+  FlowRecord,
+  SavedRequest,
+  ServerDefinition,
+  TestSuite,
+  ToolInfo,
+} from "../../core/bindings";
 import type { KeyValueStore } from "../../core/storage";
 import { ACTIVITY_PAGES } from "../../ui/activity-bar/activity-bar.items";
 import type { FolderOption } from "../collections/collections.model";
@@ -135,6 +141,52 @@ export function requestCommands(
         group: "Saved requests",
         path: ["/servers", serverId, "tools", toolName],
         queryParams: { request: id },
+      },
+      open,
+    );
+  });
+}
+
+/** For every flow one command that opens it in the editor and one that opens its run panel. */
+export function flowCommands(
+  flows: readonly FlowRecord[],
+  open: OpenRoute,
+): readonly EntryCommand[] {
+  return flows.flatMap(({ id, flow: { name } }) => [
+    entry({ id: `flow:${id}`, title: name, group: "Flows", path: ["/flows", id, "edit"] }, open),
+    entry(
+      {
+        id: `flow-run:${id}`,
+        title: `Run ${name}`,
+        group: "Flows",
+        path: ["/flows"],
+        queryParams: { run: id },
+      },
+      open,
+    ),
+  ]);
+}
+
+/** The test suites of the given servers; one of a deleted server is left out. */
+export function suiteCommands(
+  suites: readonly TestSuite[],
+  servers: readonly ServerDefinition[],
+  open: OpenRoute,
+): readonly EntryCommand[] {
+  const names = new Map(servers.map((server) => [server.id, server.name]));
+  return suites.flatMap(({ id, name, serverId }) => {
+    const server = names.get(serverId);
+    if (server === undefined) return [];
+    return entry(
+      {
+        id: `suite:${id}`,
+        title: name,
+        detail: server,
+        // The palette does not search the detail.
+        keywords: [server],
+        group: "Test suites",
+        path: ["/suites"],
+        queryParams: { server: serverId, suite: id },
       },
       open,
     );

@@ -6,6 +6,7 @@ import { fakeIpc, type CannedAnswers } from "../../../testing/fake-ipc";
 import type { ServerDefinition } from "../../core/bindings";
 import { ConnectionStatusService } from "../../core/connection-status.service";
 import { KEY_VALUE_STORE, memoryStore } from "../../core/storage";
+import { ToastService } from "../../core/toast.service";
 import { ThemeService } from "../../core/theme.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
 import { ServersStore } from "../servers/servers.store";
@@ -99,6 +100,8 @@ describe("StudioCommands", () => {
         resourcesList: [],
         resourceTemplatesList: [],
         promptsList: [],
+        flowList: [],
+        testSuiteList: [],
       },
     );
     const store = TestBed.inject(ServersStore);
@@ -141,5 +144,101 @@ describe("StudioCommands", () => {
     await store.remove("a");
     await settle();
     expect(registry.get("server:a")).toBeUndefined();
+  });
+
+  describe("flows and suites", () => {
+    const flow = (id: string, name: string) => ({ id, flow: { name } });
+    const suite = (id: string, serverId: string) => ({ id, serverId, name: id });
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      TestBed.tick();
+    };
+
+    async function withServers(answers: CannedAnswers) {
+      const app = start(
+        {},
+        {
+          serverList: [
+            { id: "a", name: "Alpha" },
+            { id: "b", name: "Beta" },
+          ] as ServerDefinition[],
+          ...answers,
+        },
+      );
+      await TestBed.inject(ServersStore).load();
+      const ids = () =>
+        app.registry
+          .commands()
+          .map((c) => c.id)
+          .filter((id) => /^(flow|flow-run|suite):/.test(id))
+          .sort();
+      const open = async () => {
+        app.palette.open();
+        await settle();
+      };
+      const toasts = () => TestBed.inject(ToastService).toasts();
+      return { ...app, ids, open, toasts };
+    }
+
+    it("reads them at each opening and keeps the known ones until the answer is there", async () => {
+      let flows: unknown = [flow("f1", "One")];
+      const { ids, open, palette } = await withServers({
+        flowList: () => flows as never,
+        testSuiteList: (serverId) => [suite(`s-${String(serverId)}`, String(serverId))] as never,
+      });
+
+      await open();
+      expect(ids()).toEqual(["flow-run:f1", "flow:f1", "suite:s-a", "suite:s-b"]);
+
+      palette.close();
+      flows = new Promise(() => undefined);
+      await open();
+      expect(ids()).toEqual(["flow-run:f1", "flow:f1", "suite:s-a", "suite:s-b"]);
+
+      palette.close();
+      flows = [flow("f2", "Two")];
+      await open();
+      expect(ids()).toEqual(["flow-run:f2", "flow:f2", "suite:s-a", "suite:s-b"]);
+    });
+
+    it("keeps the known entries of a failed read, updates the others and says it once", async () => {
+      let broken = false;
+      const fail = () => Promise.reject(new Error("no disk"));
+      const { ids, open, palette, toasts } = await withServers({
+        flowList: () => (broken ? fail() : ([flow("f1", "One")] as never)),
+        testSuiteList: (serverId) =>
+          broken && serverId === "a"
+            ? fail()
+            : ([suite(`s-${String(serverId)}${broken ? "-new" : ""}`, String(serverId))] as never),
+      });
+      await open();
+
+      palette.close();
+      broken = true;
+      await open();
+
+      expect(ids()).toEqual(["flow-run:f1", "flow:f1", "suite:s-a", "suite:s-b-new"]);
+      expect(toasts().map((t) => [t.message, t.detail])).toEqual([
+        ["Could not load the flows, the test suites of Alpha", "no disk"],
+      ]);
+    });
+
+    it("ignores the answer of an older opening that arrives late", async () => {
+      const answers: ((flows: unknown) => void)[] = [];
+      const { ids, open, palette } = await withServers({
+        flowList: () => new Promise((resolve) => answers.push(resolve)) as never,
+        testSuiteList: [],
+      });
+      await open();
+      palette.close();
+      await open();
+
+      answers[1]!([flow("new", "New")]);
+      await settle();
+      answers[0]!([flow("old", "Old")]);
+      await settle();
+
+      expect(ids()).toEqual(["flow-run:new", "flow:new"]);
+    });
   });
 });
