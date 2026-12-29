@@ -4,12 +4,13 @@ import { Router, RouterOutlet, provideRouter } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, field, settle, textOf, type } from "../../../testing/screen";
+import { button, errorOf, field, settle, textOf, type } from "../../../testing/screen";
 import { App } from "../../app";
 import { routes } from "../../app.routes";
 import type { McpRegistryServer } from "../../core/bindings";
 import { IpcError } from "../../core/ipc-error";
 import { McpRegistryPage } from "./mcp-registry-page";
+import { SEARCH_PAUSE_MS } from "./mcp-registry.store";
 
 const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
   name: "io.github.acme/weather",
@@ -235,6 +236,27 @@ describe("Browse registry", () => {
     expect(textOf(page)).not.toContain("No server found.");
   });
 
+  it("asks again from the empty list", async () => {
+    const { ipc, page, press } = await open(listing());
+
+    await press(button(page.querySelector("hx-empty-state")!, "Try again"));
+
+    expect(commands(ipc)).toEqual(["mcpRegistryList", "mcpRegistryList"]);
+  });
+
+  it("offers to clear a search that found nothing", async () => {
+    const { ipc, page, press } = await open(listing());
+    type(page.querySelector("input")!, "abc");
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_PAUSE_MS + 50));
+    await settle(TestBed.getLastFixture());
+
+    await press(button(page.querySelector("hx-empty-state")!, "Clear search"));
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_PAUSE_MS + 50));
+
+    expect(page.querySelector("input")!.value).toBe("");
+    expect(ipc.calls.at(-1)?.args).toEqual([null, null]);
+  });
+
   it("says that three characters are needed", async () => {
     const { page } = await open(listing(server()));
     const input = page.querySelector("input")!;
@@ -304,11 +326,10 @@ describe("Add", () => {
     expect(field(page, "Name").value).toBe("Acme Weather");
     expect(field(page, "Command").value).toBe("npx");
     expect(field(page, "Arguments").value).toBe("-y @acme/weather@2.1.0 <city>");
-    const value = page.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+    const value = page.querySelector<HTMLInputElement>('input[aria-label^="Value, row "]')!;
     expect(value.type).toBe("password");
-    const problems = textOf(page.querySelector('[role="alert"]')!);
-    expect(problems).toContain("<city>");
-    expect(problems).toContain("API_KEY");
+    expect(errorOf(page, "Arguments")).toContain("<city>");
+    expect(errorOf(page, "Environment variables")).toContain("API_KEY");
     await press(button(page, "Save"));
     expect(changes(ipc)).toEqual([]);
 
@@ -338,7 +359,7 @@ describe("Add", () => {
     expect(field(page, "Streamable HTTP").checked).toBe(true);
     expect(field(page, "URL").value).toBe("https://<tenant>.acme.example/mcp");
     const inputs = (label: string) =>
-      Array.from(page.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`));
+      Array.from(page.querySelectorAll<HTMLInputElement>(`input[aria-label^="${label}, row "]`));
     expect(inputs("Name").map((input) => input.value)).toEqual(["Authorization", "X-Units"]);
     const [token, units] = inputs("Value");
     expect([token!.type, token!.value, token!.placeholder]).toEqual([
@@ -373,8 +394,9 @@ describe("Add", () => {
     expect(field(page, "Name").value).toBe("");
     expect(field(page, "Command").value).toBe("");
     expect(field(page, "Arguments").value).toBe("");
-    expect(page.querySelector('input[aria-label="Value"]')).toBeNull();
-    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(page.querySelector('input[aria-label^="Value, row "]')).toBeNull();
+    expect(errorOf(page, "Name")).toBe("");
+    expect(errorOf(page, "Command")).toBe("");
     expect(changes(ipc)).toEqual([]);
   });
 

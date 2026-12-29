@@ -16,6 +16,14 @@ import { DefinitionChangesStore } from "./definition-changes.store";
 import { ServerDetail } from "./server-detail";
 import { ServersStore } from "./servers.store";
 
+/** The tab with exactly this text. */
+function tab(page: HTMLElement, label: string): HTMLElement {
+  const all = Array.from(page.querySelectorAll<HTMLElement>("[role=tab]"));
+  const found = all.find((element) => textOf(element) === label);
+  if (!found) throw new Error(`no tab "${label}" among: ${all.map(textOf).join(" | ")}`);
+  return found;
+}
+
 describe("ServerDetail", () => {
   it("shows a connected server with its tools, logs and settings", async () => {
     const ipc = fakeIpc({
@@ -58,14 +66,15 @@ describe("ServerDetail", () => {
     expect(button(page, "Edit").getAttribute("href")).toBe(`/servers/${WEATHER}/edit`);
     expect(button(page, "Delete")).toBeTruthy();
     expect(textOf(page)).toContain("Get forecast");
-    expect(button(page, "Logs 1")).toBeTruthy();
+    expect(tab(page, "Logs 1")).toBeTruthy();
+    expect(page.querySelector("app-baseline-panel")).toBeNull();
 
-    button(page, "Baseline").click();
+    tab(page, "Baseline").click();
     await settle(fixture);
     expect(button(page, "Save baseline…")).toBeTruthy();
     expect(button(page, "Compare with baseline…")).toBeTruthy();
 
-    button(page, "Settings").click();
+    tab(page, "Settings").click();
     await settle(fixture);
     expect(textOf(page.querySelector("dl")!)).toContain("URLhttps://weather.example.com/mcp");
 
@@ -73,6 +82,49 @@ describe("ServerDetail", () => {
     await settle(fixture);
     expect(ipc.calls).toContainEqual({ command: "serverDisconnect", args: [WEATHER] });
     expect(ipc.unanswered).toEqual([]);
+  });
+
+  it("changes the section with the arrow keys", async () => {
+    const ipc = fakeIpc({ serverList: SERVERS, serverLogs: [] });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
+    await TestBed.inject(ServersStore).load();
+
+    const fixture = TestBed.createComponent(ServerDetail);
+    fixture.componentRef.setInput("id", WEATHER);
+    const page = fixture.nativeElement as HTMLElement;
+    await settle(fixture);
+    expect(page.querySelector("app-proxy-panel")).toBeNull();
+
+    tab(page, "Settings").dispatchEvent(
+      new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+    );
+    await settle(fixture);
+
+    expect(tab(page, "Record a client").getAttribute("aria-selected")).toBe("true");
+    expect(page.querySelector("app-proxy-panel")).not.toBeNull();
+    expect(page.querySelector("dl")).toBeNull();
+  });
+
+  it("shows each log line on its own line, without indentation", async () => {
+    const log = { serverId: WEATHER, source: "studio", level: "info", ts: 0 };
+    const ipc = fakeIpc({
+      serverList: SERVERS,
+      serverLogs: [
+        { ...log, line: "first" },
+        { ...log, line: "second" },
+      ],
+    });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
+    await TestBed.inject(ServersStore).load();
+
+    const fixture = TestBed.createComponent(ServerDetail);
+    fixture.componentRef.setInput("id", WEATHER);
+    const page = fixture.nativeElement as HTMLElement;
+    await settle(fixture);
+    tab(page, "Logs 2").click();
+    await settle(fixture);
+
+    expect(page.querySelector("pre")!.textContent).toBe("[studio] first\n[studio] second\n");
   });
 
   it("shows changed definitions as text until they are marked as seen", async () => {

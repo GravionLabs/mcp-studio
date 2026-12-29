@@ -1,21 +1,33 @@
 @for (row of rows(); track row.index) {
   <div class="row">
-    <input
-      [attr.aria-label]="keyLabel() + ' name'"
-      [placeholder]="keyLabel()"
-      [value]="row.key"
-      (change)="rename(row.key, text($event))"
-    />
-    <input
-      class="wide"
-      [attr.aria-label]="'Value of ' + row.key"
-      [placeholder]="valuePlaceholder()"
-      [value]="row.value"
-      (change)="setValue(row.key, text($event))"
-    />
+    <hx-field>
+      <input
+        hx-input
+        size="small"
+        [attr.aria-label]="keyLabel() + ' name, row ' + (row.index + 1)"
+        [placeholder]="keyLabel()"
+        [value]="row.key"
+        (change)="rename(row.key, text($event))"
+      />
+    </hx-field>
+    <hx-field class="wide">
+      <input
+        hx-input
+        fluid
+        size="small"
+        [attr.aria-label]="'Value of ' + row.key"
+        [placeholder]="valuePlaceholder()"
+        [value]="row.value"
+        (change)="setValue(row.key, text($event))"
+      />
+    </hx-field>
     <button
+      hx-button
       type="button"
-      class="ghost"
+      size="small"
+      variant="text"
+      severity="secondary"
+      iconOnly
       [attr.aria-label]="'Remove ' + row.key"
       (click)="remove(row.key)"
     >
@@ -23,4 +35,14 @@
     </button>
   </div>
 }
-<button type="button" class="ghost" (click)="add()">+ Add {{ keyLabel() }}</button>
+<button
+  #addButton
+  hx-button
+  type="button"
+  size="small"
+  variant="text"
+  severity="secondary"
+  (click)="add()"
+>
+  + Add {{ keyLabel() }}
+</button>

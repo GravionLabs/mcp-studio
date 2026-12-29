@@ -3,7 +3,7 @@ import { provideRouter } from "@angular/router";
 import { describe, expect, it, vi } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, settle, textOf } from "../../../testing/screen";
+import { button, choose, settle, textOf } from "../../../testing/screen";
 import type { Mock, ProxyInfo } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
@@ -28,13 +28,6 @@ const proxy: ProxyInfo = {
   httpPort: 38465,
 };
 
-function choose(page: HTMLElement, label: string, value: string): void {
-  const select = page.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
-  if (!select) throw new Error(`no choice "${label}"`);
-  select.value = value;
-  select.dispatchEvent(new Event("change"));
-}
-
 async function open(canned: CannedAnswers, confirm = true, path: string | null = null) {
   const ipc = fakeIpc({ proxyInfo: proxy, ...canned });
   const pickSavePath = vi.fn((_name: string) => Promise.resolve(path));
@@ -57,15 +50,11 @@ async function open(canned: CannedAnswers, confirm = true, path: string | null =
     await settle(fixture);
   };
   const called = (command: string) => ipc.calls.filter((call) => call.command === command);
-  const pick = async (label: string, value: string) => {
-    choose(page, label, value);
-    await settle(fixture);
-  };
   const toasts = () =>
     TestBed.inject(ToastService)
       .toasts()
       .map(({ message, detail }) => `${message} ${detail ?? ""}`.trim());
-  return { page, press, pick, called, pickSavePath, toasts };
+  return { fixture, page, press, called, pickSavePath, toasts };
 }
 
 describe("the Mocks page", () => {
@@ -85,25 +74,25 @@ describe("the Mocks page", () => {
   });
 
   it("shows the client configuration of a mock for stdio and for HTTP", async () => {
-    const { page, pick } = await open({ mockList: [shop] });
+    const { fixture, page } = await open({ mockList: [shop] });
     const snippet = () => page.querySelector("pre")?.textContent;
     expect(snippet()).toBe("claude mcp add Shop -- /opt/mcp-studio-proxy --mock Shop");
 
-    await pick("Transport", "http");
+    await choose(fixture, page, "Transport", "HTTP");
     expect(snippet()).toBe(`claude mcp add --transport http Shop ${shop.url}`);
 
-    await pick("Client", "opencode");
+    await choose(fixture, page, "Client", "OpenCode");
     expect(snippet()).toContain(`"url": "${shop.url}"`);
   });
 
   it("offers HTTP when the proxy program was not found", async () => {
-    const { page, pick } = await open({
+    const { fixture, page } = await open({
       mockList: [shop],
       proxyInfo: { ...proxy, proxyBinary: null },
     });
     expect(textOf(page)).toContain("program was not found");
 
-    await pick("Transport", "http");
+    await choose(fixture, page, "Transport", "HTTP");
     expect(page.querySelector("pre")?.textContent).toContain(shop.url);
   });
 

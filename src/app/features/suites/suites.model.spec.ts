@@ -6,6 +6,7 @@ import {
   exportSuite,
   importSuite,
   isUnsaved,
+  matchingTools,
   newCase,
   newSuite,
   problems,
@@ -194,5 +195,22 @@ describe("isUnsaved", () => {
     expect(isUnsaved("srv", { ...draft, name: "Other" }, [suite])).toBe(true);
     expect(isUnsaved("srv", { ...draft, cases: draft.cases.slice(1) }, [suite])).toBe(true);
     expect(isUnsaved("srv", newSuite(), [suite])).toBe(false);
+  });
+});
+
+describe("matchingTools", () => {
+  const names = ["list_issues", "create_issue", "getUser"];
+
+  it("offers every tool for no text", () => {
+    expect(matchingTools(names, "")).toEqual(names);
+  });
+
+  it("offers the names that contain the text, ignoring case", () => {
+    expect(matchingTools(names, "ISSUE")).toEqual(["list_issues", "create_issue"]);
+    expect(matchingTools(names, "user")).toEqual(["getUser"]);
+  });
+
+  it("offers nothing when no name matches", () => {
+    expect(matchingTools(names, "delete")).toEqual([]);
   });
 });

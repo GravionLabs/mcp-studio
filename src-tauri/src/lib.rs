@@ -51,8 +51,6 @@ pub struct AppState {
     pub proxy: ProxyService,
     pub http_proxy: HttpProxy,
     pub discovery_file: PathBuf,
-    /// The update found by the last check, waiting to be installed.
-    pub pending_update: Mutex<Option<tauri_plugin_updater::Update>>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -61,7 +59,8 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Sets `tauri-plugin-updater` up itself; registering that one here too fails at the start.
+        .plugin(tauri_plugin_helix::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.show();
@@ -144,7 +143,6 @@ pub fn run() {
                 proxy,
                 http_proxy,
                 discovery_file,
-                pending_update: Mutex::new(None),
             });
             Ok(())
         })
@@ -154,8 +152,6 @@ pub fn run() {
             commands::mcp_registry_address,
             commands::mcp_registry_set_address,
             commands::mcp_registry_open_link,
-            commands::update_check,
-            commands::update_install,
             commands::spans_query,
             commands::trace_export_config,
             commands::trace_export_set_config,

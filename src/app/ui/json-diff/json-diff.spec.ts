@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { diffJson, preview, summarizeDiff } from "./json-diff";
+import { diffJson, diffText, summarizeDiff } from "./json-diff";
 
 describe("diffJson", () => {
   it("returns nothing for equal values", () => {
@@ -52,12 +52,6 @@ describe("diffJson", () => {
 });
 
 describe("helpers", () => {
-  it("previews values and truncates long ones", () => {
-    expect(preview({ a: 1 })).toBe('{"a":1}');
-    expect(preview(undefined)).toBe("");
-    expect(preview("x".repeat(200), 10)).toHaveLength(10);
-  });
-
   it("summarizes entries", () => {
     expect(
       summarizeDiff([
@@ -67,5 +61,31 @@ describe("helpers", () => {
         { path: "/d", kind: "changed" },
       ]),
     ).toEqual({ added: 1, removed: 1, changed: 2 });
+  });
+});
+
+describe("diffText", () => {
+  it("writes keys sorted at every level with two spaces", () => {
+    expect(diffText({ b: [{ d: 1, c: 2 }], a: null })).toBe(
+      '{\n  "a": null,\n  "b": [\n    {\n      "c": 2,\n      "d": 1\n    }\n  ]\n}',
+    );
+  });
+
+  it("gives the same text for another order of keys", () => {
+    expect(diffText({ a: 1, b: { c: 2, d: 3 } })).toBe(diffText({ b: { d: 3, c: 2 }, a: 1 }));
+  });
+
+  it("leaves out ignored top-level keys, but not nested ones", () => {
+    expect(diffText({ id: 1, params: { id: 2 } }, { ignoreTopLevel: ["id"] })).toBe(
+      '{\n  "params": {\n    "id": 2\n  }\n}',
+    );
+    expect(diffText([{ id: 1 }], { ignoreTopLevel: ["id"] })).toBe('[\n  {\n    "id": 1\n  }\n]');
+  });
+
+  it("writes plain values and nothing for undefined", () => {
+    expect(diffText("a")).toBe('"a"');
+    expect(diffText(null)).toBe("null");
+    expect(diffText({})).toBe("{}");
+    expect(diffText(undefined)).toBe("");
   });
 });

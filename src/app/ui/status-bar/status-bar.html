@@ -1,36 +1,15 @@
-<footer class="bar">
-  <span class="item"><span class="dot ok"></span>{{ status.connectedCount() }} connected</span>
+<hx-status-bar>
+  <hx-status-item slot="start">{{ status.connectedCount() }} connected</hx-status-item>
   @if (status.errorCount() > 0) {
-    <span class="item"><span class="dot err"></span>{{ status.errorCount() }} with errors</span>
+    <hx-status-item slot="start" tone="error">{{ status.errorCount() }} with errors</hx-status-item>
   }
-  <span class="spacer"></span>
-  @for (s of status.statuses(); track s.serverId) {
-    @if (s.state === "error" && s.message) {
-      <span class="item err-text" [title]="s.message">{{ s.message }}</span>
+  <!-- One root per block carries the slot: a block with several roots projects nothing. -->
+  <ng-container ngProjectAs="[slot=end]">
+    @for (s of status.statuses(); track s.serverId) {
+      @if (s.state === "error" && s.message) {
+        <hx-status-item tone="error" [title]="s.message">Error: {{ s.message }}</hx-status-item>
+      }
     }
-  }
-  @switch (updates.state()) {
-    @case ("checking") {
-      <span class="item">Checking for updates…</span>
-    }
-    @case ("upToDate") {
-      <span class="item">MCP Studio is up to date</span>
-    }
-    @case ("available") {
-      <span class="item" [title]="updates.info()?.notes ?? ''">
-        Version {{ updates.info()?.version }} is available
-      </span>
-      <button type="button" class="link" (click)="updates.install()">Install and restart</button>
-    }
-    @case ("installing") {
-      <span class="item">Installing update…</span>
-    }
-    @case ("error") {
-      <span class="item err-text" [title]="updates.error() ?? ''">{{ updates.error() }}</span>
-      <button type="button" class="link" (click)="updates.check()">Retry</button>
-    }
-    @default {
-      <button type="button" class="link" (click)="updates.check()">Check for updates</button>
-    }
-  }
-</footer>
+    <hx-status-update [alwaysVisible]="true" />
+  </ng-container>
+</hx-status-bar>

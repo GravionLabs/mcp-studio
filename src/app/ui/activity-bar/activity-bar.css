@@ -1,0 +1,9 @@
+/* The shell frames a bar that is its direct child; this element stands in that place. It scrolls when
+   the window is lower than the items. */
+:host {
+  display: flex;
+  flex: none;
+  min-height: 0;
+  overflow-y: auto;
+  margin-inline-end: var(--h-space-1);
+}

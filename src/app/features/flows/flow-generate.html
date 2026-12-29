@@ -5,42 +5,38 @@
     the flow is checked, and opens in the editor only when it is valid. Generating never runs it.
     The goal and the definitions of those tools are sent to the provider of the model.
   </p>
-  <label class="field">
-    <span>Goal</span>
+  <hx-field class="field" label="Goal">
     <textarea
-      aria-label="Goal"
+      hx-input
+      fluid
       rows="3"
       placeholder="Summarize the open issues of a repository and list the three most urgent"
       [value]="goal()"
       (input)="goal.set(text($event))"
     ></textarea>
-  </label>
-  <fieldset class="servers">
-    <legend>Servers whose tools it may use</legend>
-    @for (server of servers.servers(); track server.id) {
-      <label>
-        <input
-          type="checkbox"
-          [checked]="serverIds().includes(server.id)"
-          (change)="toggle(server.id)"
-        />
-        {{ server.name }}
-      </label>
-    } @empty {
-      <span class="muted">No servers registered.</span>
-    }
-  </fieldset>
-  <label class="field">
-    <span>Model</span>
-    <input aria-label="Model" [value]="model()" (input)="model.set(text($event))" />
-  </label>
+  </hx-field>
+  <hx-fieldset class="field" legend="Servers whose tools it may use">
+    <div class="servers">
+      @for (server of servers.servers(); track server.id) {
+        <label>
+          <input
+            type="checkbox"
+            hx-checkbox
+            [checked]="serverIds().includes(server.id)"
+            (change)="toggle(server.id)"
+          />
+          {{ server.name }}
+        </label>
+      } @empty {
+        <span class="muted">No servers registered.</span>
+      }
+    </div>
+  </hx-fieldset>
+  <hx-field class="field" label="Model">
+    <input hx-input fluid [value]="model()" (input)="model.set(text($event))" />
+  </hx-field>
   <div class="actions">
-    <button
-      type="button"
-      class="primary"
-      (click)="generate()"
-      [disabled]="blocked() !== null || busy()"
-    >
+    <button hx-button type="button" (click)="generate()" [disabled]="blocked() !== null || busy()">
       {{ busy() ? "Generating…" : "Generate" }}
     </button>
     @if (blocked(); as why) {

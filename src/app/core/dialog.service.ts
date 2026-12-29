@@ -1,36 +1,30 @@
-import { Injectable, computed, signal } from "@angular/core";
-
-export interface DialogRequest {
-  kind: "confirm" | "prompt";
-  message: string;
-  /** Initial text of a prompt. */
-  initial: string;
-  confirmLabel: string;
-  danger: boolean;
-  resolve: (value: boolean | string | null) => void;
-}
+import { Injectable, inject } from "@angular/core";
+import { HxConfirmationService, HxDialogService } from "@gravionlabs/helix-ui";
+import { firstValueFrom } from "rxjs";
+import { PromptDialog, type PromptDialogData } from "../ui/dialog/prompt-dialog";
 
 /**
- * In-app confirm and prompt dialogs. Native `window.confirm` / `window.prompt` are unreliable in
- * desktop webviews, so the app renders its own (see DialogHost). Requests are queued.
+ * In-app confirm and prompt dialogs, a thin adapter over the Helix dialogs: native `window.confirm` /
+ * `window.prompt` are unreliable in desktop webviews. Questions are asked one after the other. A confirm needs the
+ * `<hx-confirm-dialog />` of the root component.
  */
 @Injectable({ providedIn: "root" })
 export class DialogService {
-  private readonly queue = signal<DialogRequest[]>([]);
-  readonly current = computed(() => this.queue()[0] ?? null);
+  private readonly confirmations = inject(HxConfirmationService);
+  private readonly dialogs = inject(HxDialogService);
+  /** Settles when the question asked last is answered. */
+  private last: Promise<unknown> = Promise.resolve();
 
   confirm(
     message: string,
     options: { confirmLabel?: string; danger?: boolean } = {},
   ): Promise<boolean> {
-    return new Promise((resolve) =>
-      this.enqueue({
-        kind: "confirm",
+    return this.inTurn(() =>
+      this.confirmations.confirmAsync({
         message,
-        initial: "",
-        confirmLabel: options.confirmLabel ?? "OK",
-        danger: options.danger ?? false,
-        resolve: (value) => resolve(value === true),
+        acceptLabel: options.confirmLabel ?? "OK",
+        rejectLabel: "Cancel",
+        acceptSeverity: options.danger ? "danger" : "primary",
       }),
     );
   }
@@ -45,30 +39,22 @@ export class DialogService {
     confirmLabel = "OK",
     allowEmpty = false,
   ): Promise<string | null> {
-    return new Promise((resolve) =>
-      this.enqueue({
-        kind: "prompt",
-        message,
-        initial,
-        confirmLabel,
-        danger: false,
-        resolve: (value) => {
-          const text = typeof value === "string" ? value.trim() : null;
-          resolve(text === "" && !allowEmpty ? null : text);
-        },
-      }),
-    );
+    return this.inTurn(async () => {
+      const ref = this.dialogs.open<PromptDialog, string, PromptDialogData>(PromptDialog, {
+        data: { message, initial, confirmLabel },
+        ariaLabel: message,
+        width: "28rem",
+      });
+      const text = (await firstValueFrom(ref.closed))?.trim() ?? null;
+      return text === "" && !allowEmpty ? null : text;
+    });
   }
 
-  /** Answers the dialog currently shown: `true`/text to confirm, `false`/`null` to cancel. */
-  respond(value: boolean | string | null): void {
-    const first = this.queue()[0];
-    if (!first) return;
-    this.queue.update((q) => q.slice(1));
-    first.resolve(value);
-  }
-
-  private enqueue(request: DialogRequest): void {
-    this.queue.update((q) => [...q, request]);
+  /** Asks once every earlier question is answered, so that only one is open at a time. */
+  private inTurn<T>(ask: () => Promise<T>): Promise<T> {
+    const answer = this.last.then(ask);
+    // A question that could not be asked must not hold up the next one; its caller gets the error.
+    this.last = answer.catch(() => undefined);
+    return answer;
   }
 }

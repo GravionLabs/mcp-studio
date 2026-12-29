@@ -1,6 +1,7 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { Router, RouterLink } from "@angular/router";
+import { HxButton } from "@gravionlabs/helix-ui";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { ServersStore } from "../servers/servers.store";
@@ -9,7 +10,7 @@ import { demoServerInput, findDemoServer, recentServers } from "./welcome.model"
 /** The start page: the first steps for a new user and the servers used last. */
 @Component({
   selector: "app-welcome",
-  imports: [RouterLink],
+  imports: [HxButton, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./welcome.html",
   styleUrl: "./welcome.css",

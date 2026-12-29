@@ -127,14 +127,17 @@
     // the rule allows one argument by default, as Jest does.
     "vitest/valid-expect": ["error", { "maxArgs": 2 }],
     // Component templates live in .html files, so ESLint sees them all.
-    "mcp-studio/no-inline-template": "error"
+    "mcp-studio/no-inline-template": "error",
+    // Component styles live in .css files, so Stylelint sees them all.
+    "mcp-studio/no-inline-styles": "error"
   },
   "overrides": [
     {
       "files": ["**/*.spec.ts"],
       "rules": {
-        // Test hosts may keep their templates inline.
+        // Test hosts may keep their templates and styles inline.
         "mcp-studio/no-inline-template": "off",
+        "mcp-studio/no-inline-styles": "off",
         // A spec asserts the value exists; if it does not, the test fails, which is the point.
         "typescript/no-non-null-assertion": "off",
         // vi.fn infers its type from the implementation, and the mocks are cast to the typed

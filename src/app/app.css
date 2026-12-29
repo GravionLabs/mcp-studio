@@ -1,36 +1,17 @@
-.shell {
-  display: flex;
-  flex-direction: column;
+:host {
+  display: block;
   height: 100vh;
 }
 
-.columns {
-  flex: 1;
-  min-height: 0;
-  display: flex;
+/* In a window too narrow for the stored widths the inspector gives way, so that no pane and no splitter
+   leaves the window. */
+:host ::ng-deep .hx-app-shell-panel {
+  flex-shrink: 1;
+  min-width: 0;
 }
 
-.sidebar,
-.inspector {
-  flex: none;
-  min-width: 0;
+app-inspector-panel {
   overflow: auto;
-  background: var(--bg-elevated);
-}
-
-.sidebar {
-  border-right: 1px solid var(--border);
-}
-
-.inspector {
-  border-left: 1px solid var(--border);
-}
-
-.workspace {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
 }
 
 .content {

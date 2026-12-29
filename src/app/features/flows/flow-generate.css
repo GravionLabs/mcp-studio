@@ -2,19 +2,20 @@
   margin: 12px 0;
 }
 
-.field,
-.servers {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.field {
   margin: 8px 0;
 }
 
 .servers {
-  flex-flow: row wrap;
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
-  border: 1px solid var(--border);
-  padding: 6px 10px;
+
+  label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
 }
 
 .actions {

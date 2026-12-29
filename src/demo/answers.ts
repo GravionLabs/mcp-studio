@@ -273,7 +273,6 @@ export function createDemoBackend(): DemoBackend {
   const answers: Answers = {
     // App shell, sidebar and start page
     app_info: () => ({ name: "MCP Studio", version: "1.0.0" }),
-    update_check: () => null,
     demo_server_path: () => "/opt/mcp-studio/mcp-studio-testserver",
     server_list: () => SERVERS,
     tool_definition_changes: () => [],

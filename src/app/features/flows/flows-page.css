@@ -8,15 +8,13 @@
   gap: 8px;
   margin: 12px 0;
 
-  input {
+  .wide {
     min-width: 260px;
   }
 }
 
 .list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+  gap: 0;
 }
 
 .item {
@@ -24,7 +22,7 @@
   align-items: center;
   gap: 12px;
   padding: 6px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--h-content-border-color);
 }
 
 .name {
@@ -36,23 +34,11 @@
 }
 
 .allowed {
-  list-style: none;
   margin: 0 0 8px;
-  padding: 0;
+  gap: 0;
 
-  li {
-    display: flex;
-    align-items: center;
+  [hxListItem] {
     gap: 12px;
     padding: 2px 0;
   }
-}
-
-.button {
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: inherit;
-  text-decoration: none;
-  background: var(--bg-elevated);
 }

@@ -1,13 +1,14 @@
 .history {
-  padding: 20px;
+  padding: var(--h-space-5);
   max-width: 1000px;
 }
 
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--h-space-3);
 
   h2 {
     margin: 0;
@@ -16,30 +17,50 @@ header {
 
 .filters {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--h-space-2);
+  min-width: 0;
+}
+
+.filters > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.filters > .server-filter {
+  width: 180px;
 }
 
 .entries {
   list-style: none;
-  margin: 12px 0 0;
+  margin: var(--h-space-3) 0 0;
   padding: 0;
 }
 
 .entry {
-  border-bottom: 1px solid var(--border);
-  padding: 6px 0;
+  border-bottom: 1px solid var(--h-content-border-color);
+  padding: var(--h-space-1) 0;
 }
 
 .line {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: var(--h-space-2);
 }
 
 .title {
   flex: 1;
+  min-width: 130px;
+
+  > .toggle {
+    max-width: 100%;
+  }
+}
+
+.label {
   min-width: 0;
-  text-align: left;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -47,8 +68,8 @@ header {
 }
 
 .kind {
-  color: var(--accent);
-  font-size: 11px;
+  color: var(--h-primary-color);
+  font-size: var(--h-font-size-sm);
   min-width: 56px;
 }
 
@@ -59,44 +80,30 @@ header {
   white-space: nowrap;
 }
 
-.badge {
+.status {
+  display: flex;
+  justify-content: center;
   min-width: 68px;
-  text-align: center;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 12px;
-
-  &.ok {
-    color: var(--ok);
-  }
-
-  &.error {
-    color: var(--danger);
-  }
-
-  &.cancelled {
-    color: var(--warn);
-  }
 }
 
 .actions {
   display: flex;
-  gap: 4px;
+  margin-left: auto;
+  gap: var(--h-space-1);
 }
 
 .details {
-  padding: 4px 0 8px 24px;
+  padding: var(--h-space-1) 0 var(--h-space-2) var(--h-space-5);
 
   h4 {
-    margin: 8px 0 4px;
+    margin: var(--h-space-2) 0 var(--h-space-1);
   }
 }
 
 .failure {
-  color: var(--danger);
+  color: var(--h-message-error-simple-color);
 }
 
 .empty {
-  padding: 16px 0;
+  padding: var(--h-space-4) 0;
 }

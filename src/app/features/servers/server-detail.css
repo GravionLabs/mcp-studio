@@ -13,35 +13,8 @@ header {
   gap: 8px;
 }
 
-.button {
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  color: inherit;
-  text-decoration: none;
-  background: var(--bg-elevated);
-}
-
-.tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
+.sections {
   margin-top: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-
-  .active {
-    background: var(--bg-active);
-  }
-}
-
-.count {
-  color: var(--text-muted);
-  margin-left: 4px;
-}
-
-.panel {
-  padding-top: 12px;
 }
 
 dl {
@@ -52,7 +25,7 @@ dl {
 }
 
 dt {
-  color: var(--text-muted);
+  color: var(--h-text-muted-color);
 }
 
 dd {
@@ -63,8 +36,8 @@ dd {
 .definitions {
   margin-top: 12px;
   padding: 0 12px 8px;
-  border: 1px solid var(--warn);
-  border-radius: var(--radius);
+  border: 1px solid var(--h-message-warn-color);
+  border-radius: var(--h-content-border-radius);
   max-height: 50vh;
   overflow: auto;
 
@@ -79,7 +52,7 @@ dd {
     text-align: left;
     vertical-align: top;
     padding: 2px 6px;
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--h-content-border-color);
     word-break: break-word;
   }
 
@@ -96,29 +69,9 @@ dd {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: var(--text-muted);
-
-  .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--text-muted);
-  }
-
-  &.connected .dot {
-    background: var(--ok);
-  }
-
-  &.connecting .dot {
-    background: var(--warn);
-  }
-
-  &.error .dot {
-    background: var(--danger);
-  }
 
   .error {
-    color: var(--danger);
+    color: var(--h-message-error-color);
   }
 }
 
@@ -127,21 +80,21 @@ dd {
   overflow: auto;
   padding: 8px;
   margin: 0;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--h-surface-card);
+  border: 1px solid var(--h-content-border-color);
+  border-radius: var(--h-content-border-radius);
   white-space: pre-wrap;
   word-break: break-word;
 
   .src {
-    color: var(--text-muted);
+    color: var(--h-text-muted-color);
   }
 
   .warning {
-    color: var(--warn);
+    color: var(--h-message-warn-color);
   }
 
   .error {
-    color: var(--danger);
+    color: var(--h-message-error-color);
   }
 }

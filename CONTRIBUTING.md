@@ -62,11 +62,18 @@ requests and deploys it on a push to `main`. `.github/social-preview.png`, when 
 
 ## Release builds and the CSP
 
-`pnpm tauri dev` runs without a Content Security Policy (`devCsp` is `null`), but installed builds
-apply the one in `src-tauri/tauri.conf.json`. Problems that only appear there look like a missing
-stylesheet or script. Tauri adds nonces and hashes to the CSP for inline `<style>` tags, and once a
-hash is present browsers ignore `'unsafe-inline'`, which blocks Angular's component styles. That is
-why `style-src` is excluded with `dangerousDisableAssetCspModification`. Scripts stay protected.
+`src-tauri/tauri.conf.json` holds two policies: `csp` for installed builds and `devCsp`, the same
+policy plus the live-reload socket of the dev server (`ws://localhost:1420`); change them together.
+`pnpm lint` ends with `helix-lint tauri`, which fails when a policy, the `style-src` exclusion below or
+the minimum window size gets lost (rules:
+[Tauri config](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md#tauri-config)).
+
+On desktop, Tauri adds the policy to the files it serves itself, not to the pages `pnpm tauri dev`
+loads from the dev server. So CSP problems can still appear in installed builds only, where they look
+like a missing stylesheet or script. Tauri adds nonces and hashes to the CSP for inline `<style>`
+tags, and once a hash is present browsers ignore `'unsafe-inline'`, which blocks Angular's component
+styles. That is why `style-src` is excluded with `dangerousDisableAssetCspModification`. Scripts stay
+protected.
 Before a release, try an installed build (or `pnpm tauri build --debug`), not only `tauri dev`.
 
 ## Layout
@@ -105,7 +112,7 @@ test is a module there, not a new file directly under `tests/`. Run one topic wi
 condition with `wait_until` of `tests/it/support.rs`, never with a fixed `sleep`.
 
 The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.html)
-(`.oxfmtrc.json`, `pnpm format`) and linted by two tools (ADR 0006 of GravionLabs/skills):
+(`.oxfmtrc.json`, `pnpm format`) and linted by these tools (ADR 0006 of GravionLabs/skills):
 
 - **oxlint** (`.oxlintrc.json`) lints every `.ts` and `.js` file, with type-aware rules
   (`oxlint-tsgolint`) and the Angular class rules (`@angular-eslint/eslint-plugin` as a JS plugin).
@@ -113,10 +120,17 @@ The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.h
 - **ESLint** (`eslint.config.mjs`) lints only the Angular templates (`**/*.html`), because oxlint
   cannot parse them. So every component keeps its template in a `.html` file next to it; an inline
   `template:` outside a spec file fails `mcp-studio/no-inline-template`.
+- **helix-lint** ([rules](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md)) checks what
+  the app has to use of Helix, and fails on the first finding. Its template rules are part of
+  `eslint.config.mjs`; **Stylelint** (`stylelint.config.mjs`) runs its style rules on every CSS file
+  below `src/`. So every component keeps its styles in a `.css` file next to it; inline `styles`
+  outside a spec file fail `mcp-studio/no-inline-styles`. One style rule is of this repository:
+  `var(--…)` is allowed only for `--h-*` and `--json-max-height`. Disable comments are ignored: an
+  exception that has to stay is a `helixAllow` entry with its reason in one of the two configs.
 - A rule that is turned off or lowered carries its reason as a comment in `.oxlintrc.json`.
 - `src/testing/lint-probe/` breaks known rules on purpose and is left out of `pnpm lint`;
-  `src/testing/lint-probe.spec.ts` fails when oxlint or ESLint stops reporting one of them, for
-  example after an update. oxlint, oxfmt and oxlint-tsgolint are pinned to exact versions: raise
+  `src/testing/lint-probe.spec.ts` fails when oxlint, ESLint or Stylelint stops reporting one of
+  them, for example after an update. oxlint, oxfmt and oxlint-tsgolint are pinned to exact versions: raise
   them together and only with a green probe.
 
 Types that cross the IPC boundary derive `specta::Type`. After changing them, run `pnpm bindings`
@@ -158,7 +172,14 @@ stops the release. The version comes from GitVersion. So `main` only receives re
   regenerates it and commits it to `main` (`chore: update the changelog`).
 
 The app updates itself from the latest release (`latest.json`, checked only when the user clicks
-**Check for updates**). Update packages are signed with a Tauri updater key:
+**Check for updates**). [Helix](https://github.com/GravionLabs/helix/blob/main/docs/HELIX-TAURI.md)
+does this: `HxStatusUpdate` in the status bar and the crate `tauri-plugin-helix`, which registers
+`tauri-plugin-updater` itself; registering that one a second time fails at the start. Helix would also
+check at the start; `HX_UPDATE_AUTO_CHECK` in `src/app/app.config.ts` keeps that off. The tag of the
+crate in `src-tauri/Cargo.toml` is the version of the `@gravionlabs/helix-*` packages: raise them
+together (`src/app/core/updater-setup.spec.ts` fails when they differ).
+
+Update packages are signed with a Tauri updater key:
 
 - the public key is in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`)
 - the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and

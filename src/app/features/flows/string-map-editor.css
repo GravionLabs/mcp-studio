@@ -1,0 +1,10 @@
+.row {
+  display: flex;
+  gap: var(--h-space-1);
+  margin-bottom: var(--h-space-1);
+}
+
+.wide {
+  flex: 1;
+  min-width: 0;
+}

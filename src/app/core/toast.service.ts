@@ -1,4 +1,5 @@
-import { Injectable, signal } from "@angular/core";
+import { computed, inject, Injectable } from "@angular/core";
+import { HxMessageService, type HxToastMessage } from "@gravionlabs/helix-ui";
 
 export type ToastKind = "info" | "success" | "error";
 
@@ -6,18 +7,24 @@ export interface Toast {
   id: number;
   kind: ToastKind;
   message: string;
-  /** Extra technical detail, shown on demand. */
+  /** Extra technical detail, shown below the message. */
   detail?: string;
 }
 
 const LIFETIME_MS: Record<ToastKind, number> = { info: 4000, success: 3000, error: 10000 };
 
-/** Transient notifications. Errors linger longer and can carry details. */
+function toToast({ id, severity, summary, detail }: HxToastMessage): Toast {
+  return { id, kind: severity as ToastKind, message: summary ?? "", detail };
+}
+
+/**
+ * Transient notifications, shown by the `<hx-toast>` of the app root. Errors linger longer and can
+ * carry details. The only code that knows `HxMessageService`.
+ */
 @Injectable({ providedIn: "root" })
 export class ToastService {
-  private nextId = 1;
-  private readonly _toasts = signal<Toast[]>([]);
-  readonly toasts = this._toasts.asReadonly();
+  private readonly messages = inject(HxMessageService);
+  readonly toasts = computed(() => this.messages.messages().map(toToast));
 
   info(message: string): number {
     return this.push("info", message);
@@ -38,13 +45,11 @@ export class ToastService {
   }
 
   dismiss(id: number): void {
-    this._toasts.update((list) => list.filter((t) => t.id !== id));
+    this.messages.remove(id);
   }
 
-  private push(kind: ToastKind, message: string, detail?: string): number {
-    const id = this.nextId++;
-    this._toasts.update((list) => [...list, { id, kind, message, detail }]);
-    setTimeout(() => this.dismiss(id), LIFETIME_MS[kind]);
-    return id;
+  /** `<hx-toast>` removes the message after `life`, and waits while it is hovered or focused. */
+  private push(kind: ToastKind, summary: string, detail?: string): number {
+    return this.messages.add({ severity: kind, summary, detail, life: LIFETIME_MS[kind] });
   }
 }

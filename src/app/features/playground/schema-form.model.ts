@@ -128,6 +128,35 @@ export function defaultValue(schema: JsonSchema, root: JsonSchema = schema, dept
   }
 }
 
+/**
+ * What a number field gives out for its text: nothing when empty, and the number when it can be sent
+ * exactly as typed, with `.` as the decimal point. Any other text is given out as it is, so that
+ * validation refuses the call and no other or no value is sent in its place.
+ */
+export function parseNumber(text: string): number | string | undefined {
+  const typed = text.trim();
+  if (typed === "") return undefined;
+  if (!/^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/.test(typed)) return typed;
+  const parsed = Number(typed);
+  return Number.isFinite(parsed) && digitsOf(typed) === digitsOf(String(parsed)) ? parsed : typed;
+}
+
+/** A value as a field shows it: no value as nothing, a number without separators. */
+export function formatValue(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+/** The size of a decimal number as its significant digits and their power of ten. */
+function digitsOf(text: string): string {
+  const [mantissa = "", exponent = "0"] = text.replace(/^[+-]/, "").split(/[eE]/);
+  const [whole = "", fraction = ""] = mantissa.split(".");
+  const digits = (whole + fraction).replace(/^0+/, "");
+  const significant = digits.replace(/0+$/, "");
+  if (significant === "") return "0";
+  return `${significant}e${Number(exponent) - fraction.length + digits.length - significant.length}`;
+}
+
 function typeName(value: unknown): string {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";

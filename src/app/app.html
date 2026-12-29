@@ -1,36 +1,44 @@
-<div class="shell">
-  <app-toolbar />
-  <div class="columns">
-    <aside class="sidebar" [style.width.px]="layout.sidebarWidth()">
-      <app-sidebar />
-    </aside>
-    <div
-      [appResizeHandle]="layout.sidebarWidth()"
-      edge="right"
-      (resized)="layout.setSidebarWidth($event)"
-    ></div>
+<!-- `servers` is the one view of the sidebar, so choosing it again collapses the sidebar. -->
+<hx-app-shell
+  #shell
+  activeId="servers"
+  [sidebarWidth]="layout.sidebarWidth()"
+  [minWidth]="sidebarLimits.min"
+  [maxWidth]="sidebarLimits.max"
+  (sidebarWidthChange)="layout.setSidebarWidth($event)"
+  panelResizable
+  [panelOpen]="layout.inspectorOpen()"
+  [panelWidth]="layout.inspectorWidth()"
+  [minPanelWidth]="inspectorLimits.min"
+  [maxPanelWidth]="inspectorLimits.max"
+  (panelWidthChange)="layout.setInspectorWidth($event)"
+  panelResizerLabel="Resize inspector"
+>
+  <app-toolbar slot="toolbar" />
+  <app-activity-bar
+    slot="activity"
+    [sidebarOpen]="!shell.collapsed()"
+    (serversSelected)="shell.selectView('servers')"
+  />
+  <app-sidebar slot="sidebar" />
 
-    <main class="workspace">
-      <app-tabs />
-      <div class="content" [appTabPanel]="tabs.activeId() ?? 'none'" tabPanelGroup="workspace">
-        <router-outlet />
-      </div>
-    </main>
-
-    @if (layout.inspectorOpen()) {
-      <div
-        [appResizeHandle]="layout.inspectorWidth()"
-        edge="left"
-        (resized)="layout.setInspectorWidth($event)"
-      ></div>
-      <aside class="inspector" [style.width.px]="layout.inspectorWidth()">
-        <app-inspector-panel />
-      </aside>
-    }
+  <app-tabs />
+  <!-- The tabs have no ids a panel could refer to, so it takes the title of the open one as its name. -->
+  <div
+    class="content"
+    tabindex="0"
+    [attr.role]="tabs.active() ? 'tabpanel' : null"
+    [attr.aria-label]="tabs.active()?.title ?? null"
+  >
+    <router-outlet />
   </div>
-  <app-status-bar />
-  <app-toasts />
-  <app-dialog-host />
-  <app-flow-confirmations />
-  <app-client-requests />
-</div>
+
+  @if (layout.inspectorOpen()) {
+    <app-inspector-panel slot="panel" />
+  }
+  <app-status-bar slot="status" />
+</hx-app-shell>
+<hx-toast position="bottom-right" />
+<hx-confirm-dialog />
+<app-flow-confirmations />
+<app-client-requests />

@@ -8,6 +8,15 @@ import {
   signal,
 } from "@angular/core";
 import { Router } from "@angular/router";
+import {
+  HxButton,
+  HxCheckbox,
+  HxField,
+  HxForm,
+  HxInput,
+  HxRadio,
+  HxSelect,
+} from "@gravionlabs/helix-ui";
 import type { TransportKind } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -18,6 +27,7 @@ import type { ServerFormState } from "./server-form.model";
 import {
   AZURE_DEVOPS_URL,
   emptyForm,
+  fieldErrors,
   formToInputWithSecrets,
   inputToForm,
   protocolOptions,
@@ -28,7 +38,7 @@ import { ServersStore } from "./servers.store";
 /** Creates a server (`/servers/new`) or edits one (`/servers/:id/edit`). */
 @Component({
   selector: "app-server-form",
-  imports: [KeyValueEditor],
+  imports: [HxButton, HxCheckbox, HxField, HxForm, HxInput, HxRadio, HxSelect, KeyValueEditor],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./server-form.html",
   styleUrl: "./server-form.css",
@@ -47,7 +57,8 @@ export class ServerForm {
   protected readonly form = signal<ServerFormState>(emptyForm());
   protected readonly submitted = signal(false);
   protected readonly saving = signal(false);
-  protected readonly problems = computed(() => validateForm(this.form()));
+  /** What each field shows; nothing before the first try to save. */
+  protected readonly errors = computed(() => (this.submitted() ? fieldErrors(this.form()) : {}));
   protected readonly versions = computed(() => protocolOptions(this.form().protocolVersion));
   protected readonly editing = computed(() => this.id() !== undefined);
 
@@ -72,7 +83,7 @@ export class ServerForm {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement).value;
+    return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
   }
 
   /** OAuth sign-in and the Azure login are alternatives; turning one on turns the other off. */
@@ -95,7 +106,7 @@ export class ServerForm {
 
   protected async save(): Promise<void> {
     this.submitted.set(true);
-    if (this.problems().length > 0) return;
+    if (validateForm(this.form()).length > 0) return;
     this.saving.set(true);
     try {
       const { input, writes } = formToInputWithSecrets(this.form());

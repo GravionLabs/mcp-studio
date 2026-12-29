@@ -6,6 +6,15 @@ import {
   inject,
   signal,
 } from "@angular/core";
+import {
+  HxButton,
+  HxField,
+  HxForm,
+  HxInput,
+  HxList,
+  HxListRow,
+  HxTag,
+} from "@gravionlabs/helix-ui";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { DialogService } from "../../core/dialog.service";
 import { ToastService } from "../../core/toast.service";
@@ -19,7 +28,7 @@ import { EnvironmentsStore } from "./environments.store";
 /** Manage environments: `{{variable}}` sets that are applied when connecting and calling tools. */
 @Component({
   selector: "app-environments-page",
-  imports: [KeyValueEditor],
+  imports: [HxButton, HxField, HxForm, HxInput, HxList, HxListRow, HxTag, KeyValueEditor],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./environments-page.html",
   styleUrl: "./environments-page.css",

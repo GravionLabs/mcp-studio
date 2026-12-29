@@ -1,14 +1,14 @@
 .rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--h-space-1);
 }
 
 .row {
   display: grid;
   grid-template-columns: 1fr 2fr auto auto;
   align-items: center;
-  gap: 4px;
+  gap: var(--h-space-1);
 }
 
 .add {
@@ -18,7 +18,7 @@
 .secret {
   display: flex;
   align-items: center;
-  gap: 4px;
-  color: var(--text-muted);
+  gap: var(--h-space-1);
+  color: var(--h-text-muted-color);
   white-space: nowrap;
 }

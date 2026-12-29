@@ -5,12 +5,12 @@
   overflow: hidden;
 }
 
-/* The header editor of the OpenTelemetry page; a fieldset so that it disables all its controls at once. */
+/* The header editor of the OpenTelemetry page; `inert` disables all its controls at once. */
 .headers {
   align-self: stretch;
-  min-width: 0;
   max-width: 640px;
-  margin: 0;
-  padding: 0;
-  border: 0;
+
+  &[inert] {
+    opacity: var(--h-disabled-opacity);
+  }
 }

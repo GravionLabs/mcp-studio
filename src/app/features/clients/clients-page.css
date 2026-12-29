@@ -17,10 +17,6 @@ h3 {
 }
 
 .problem {
-  padding: 6px 10px;
-  color: var(--danger);
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
   word-break: break-word;
 }
 
@@ -30,20 +26,10 @@ h3 {
 
 table {
   width: 100%;
-  border-collapse: collapse;
-}
-
-th {
-  text-align: left;
-  font-weight: normal;
-  color: var(--text-muted);
-  padding: 4px 6px;
 }
 
 td {
-  padding: 6px;
   vertical-align: top;
-  border-top: 1px solid var(--border);
 }
 
 .summary {
@@ -60,8 +46,8 @@ td {
   flex-direction: column;
   gap: 8px;
   padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--h-content-border-color);
+  border-radius: var(--h-content-border-radius);
 
   ul {
     margin: 0;
@@ -77,8 +63,8 @@ td {
     margin: 0;
     padding: 6px;
     overflow: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border: 1px solid var(--h-content-border-color);
+    border-radius: var(--h-content-border-radius);
   }
 }
 

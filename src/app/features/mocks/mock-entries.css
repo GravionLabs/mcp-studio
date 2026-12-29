@@ -5,7 +5,7 @@ ul {
 
 .entry {
   padding: 4px 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--h-content-border-color);
 }
 
 .head {

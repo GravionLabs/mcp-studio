@@ -1,38 +1,5 @@
-:root,
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --bg: #14161a;
-  --bg-elevated: #1b1e24;
-  --bg-hover: #242830;
-  --bg-active: #2b3140;
-  --border: #2a2e37;
-  --text: #e6e8eb;
-  --text-muted: #8b93a1;
-  --accent: #6ea8fe;
-  --accent-text: #0b1220;
-  --ok: #4ade80;
-  --warn: #fbbf24;
-  --danger: #f87171;
-  --radius: 6px;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-  --bg: #f6f7f9;
-  --bg-elevated: #ffffff;
-  --bg-hover: #eceef2;
-  --bg-active: #dfe6f5;
-  --border: #d8dce3;
-  --text: #1c2129;
-  --text-muted: #5f6877;
-  --accent: #2563eb;
-  --accent-text: #ffffff;
-  --ok: #16a34a;
-  --warn: #b45309;
-  --danger: #dc2626;
-}
-
+/* The layout of the document and the classes the pages share; colors and sizes are Helix tokens (`--h-*`), which
+   switch with the class `.app-dark` that `HxTheme` sets on <html>. */
 * {
   box-sizing: border-box;
 }
@@ -41,100 +8,45 @@ html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--h-content-background);
+  color: var(--h-text-color);
 }
 
 /* The app's text size is set on <body> only: the root size belongs to Helix, whose controls are sized in rem
-   and whose density and UI font size settings change it (#342). */
+   and whose density and UI font size settings change it (#342). The family is the one of the Helix controls. */
 body {
-  font:
-    13px/1.45 system-ui,
-    sans-serif;
+  font: 13px/1.45 var(--h-font-family-sans);
 }
 
-/* A UI font size chosen on the Appearance page is written on <html>; the app's text follows it. The font family
-   needs no rule here: Helix's stylesheet brings its own. */
+/* A UI font size chosen on the Appearance page is written on <html>; the app's text follows it. A font family
+   chosen there needs no rule here: Helix's stylesheet brings its own. */
 html[style*="font-size"] body {
   font-size: inherit;
-}
-
-/* Helix controls carry an `hx-` class and style themselves, so the element rules skip them; `:where()` keeps
-   the specificity of a bare element (#341). */
-button:where(:not([class*="hx-"])),
-input:where(:not([class*="hx-"])),
-select:where(:not([class*="hx-"])),
-textarea:where(:not([class*="hx-"])) {
-  font: inherit;
-  color: inherit;
-}
-
-button:where(:not([class*="hx-"])) {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 4px 10px;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    background: var(--bg-hover);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  &.primary {
-    background: var(--accent);
-    color: var(--accent-text);
-    border-color: var(--accent);
-  }
-
-  &.danger {
-    color: var(--danger);
-  }
-
-  &.ghost {
-    background: transparent;
-    border-color: transparent;
-  }
-}
-
-input:where(:not([class*="hx-"])),
-select:where(:not([class*="hx-"])),
-textarea:where(:not([class*="hx-"])) {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 4px 8px;
-}
-
-input:where(:not([class*="hx-"])):focus-visible,
-select:where(:not([class*="hx-"])):focus-visible,
-textarea:where(:not([class*="hx-"])):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
 }
 
 code,
 pre,
 .mono {
-  font-family: var(--font-mono);
-}
-
-.resize-handle {
-  width: 5px;
-  cursor: col-resize;
-  background: transparent;
-  flex: none;
-
-  &:hover {
-    background: var(--accent);
-    opacity: 0.5;
-  }
+  font-family: var(--h-font-family-mono);
 }
 
 .muted {
-  color: var(--text-muted);
+  color: var(--h-text-muted-color);
+}
+
+/* The messages of `ToastService` (`<hx-toast>`): above the status bar. A long detail keeps its line
+   breaks, wraps and scrolls, so it does not cover the window. */
+.hx-toast-bottom-right {
+  bottom: 2.5rem;
+}
+
+.hx-toast-summary,
+.hx-toast-detail {
+  overflow-wrap: anywhere;
+}
+
+.hx-toast-detail {
+  max-height: min(10rem, 30vh);
+  overflow: auto;
+  white-space: pre-wrap;
 }

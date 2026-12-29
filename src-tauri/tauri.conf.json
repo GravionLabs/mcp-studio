@@ -31,7 +31,15 @@
         "media-src": "'self' data: blob:",
         "connect-src": "ipc: http://ipc.localhost"
       },
-      "devCsp": null,
+      "devCsp": {
+        "default-src": "'self'",
+        "script-src": "'self'",
+        "style-src": "'self' 'unsafe-inline'",
+        "img-src": "'self' data: blob:",
+        "font-src": "'self' data:",
+        "media-src": "'self' data: blob:",
+        "connect-src": "ipc: http://ipc.localhost ws://localhost:1420"
+      },
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },

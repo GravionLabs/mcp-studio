@@ -12,8 +12,10 @@
           <span class="name">{{ entry.name }}</span>
           <span class="muted">{{ entry.durationMs }} ms</span>
           <button
+            hx-button
             type="button"
-            class="ghost"
+            variant="text"
+            severity="secondary"
             [disabled]="busy()"
             [attr.aria-expanded]="opened()?.position === entry.position"
             [attr.aria-label]="'Edit ' + describe(entry)"
@@ -22,8 +24,10 @@
             Edit
           </button>
           <button
+            hx-button
             type="button"
-            class="ghost"
+            variant="outlined"
+            severity="danger"
             [disabled]="busy()"
             [attr.aria-label]="'Delete ' + describe(entry)"
             (click)="remove(entry)"

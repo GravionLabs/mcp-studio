@@ -7,6 +7,7 @@
   </p>
   <label class="check">
     <input
+      hx-checkbox
       type="checkbox"
       [checked]="settings.enabled()"
       [disabled]="settings.busy()"
@@ -14,35 +15,43 @@
     />
     Export spans
   </label>
-  <label class="field">
-    <span>Endpoint</span>
+  <hx-field class="field" label="Endpoint" [error]="errorAt('endpoint')">
     <input
+      hx-input
+      fluid
       [value]="settings.endpoint()"
       [disabled]="settings.busy()"
-      (input)="settings.setEndpoint(text($event))"
+      (input)="setEndpoint(text($event))"
       placeholder="http://localhost:4318"
       aria-label="Collector endpoint"
     />
-  </label>
-  <div class="field">
-    <span>Headers, for example an API key (secret values are kept in the OS keyring)</span>
+  </hx-field>
+  <hx-field
+    group
+    class="field"
+    label="Headers, for example an API key (secret values are kept in the OS keyring)"
+    [error]="errorAt('headers')"
+  >
     <app-key-value-editor
       [rows]="settings.rows()"
       keyPlaceholder="header name"
-      (rowsChange)="settings.setRows($event)"
+      (rowsChange)="setRows($event)"
     />
-  </div>
+  </hx-field>
   <div class="actions">
     <button
+      hx-button
       type="button"
-      class="primary"
       [disabled]="settings.busy() || !settings.dirty()"
       (click)="save()"
     >
       Save
     </button>
     <button
+      hx-button
       type="button"
+      variant="outlined"
+      severity="secondary"
       [disabled]="settings.busy() || !settings.exporting()"
       (click)="settings.exportNow()"
     >

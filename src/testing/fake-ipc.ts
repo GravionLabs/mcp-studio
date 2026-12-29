@@ -7,11 +7,16 @@ import { TauriIpcService } from "../app/core/tauri-ipc.service";
 /** The methods that are commands; `call`, `listen` and `eventSignal` are the plumbing around them. */
 type Command = Exclude<keyof TauriIpcService, "call" | "listen" | "eventSignal">;
 
-/** Per command: the value it resolves to, or a function of the arguments that returns it. */
+/**
+ * Per command: the value it resolves to, or a function of the arguments that returns it. A function
+ * may return a promise, for an answer the test sends later.
+ */
 export type CannedAnswers = {
   [K in Command]?:
     | Awaited<ReturnType<TauriIpcService[K]>>
-    | ((...args: Parameters<TauriIpcService[K]>) => Awaited<ReturnType<TauriIpcService[K]>>);
+    | ((
+        ...args: Parameters<TauriIpcService[K]>
+      ) => Awaited<ReturnType<TauriIpcService[K]>> | ReturnType<TauriIpcService[K]>);
 };
 
 export interface FakeIpc {
@@ -47,7 +52,7 @@ export function fakeIpc(answers: CannedAnswers): FakeIpc {
       const value =
         typeof answer === "function" ? (answer as (...a: unknown[]) => unknown)(...args) : answer;
       // A copy, so the code under test cannot change the sample data.
-      return structuredClone(value);
+      return structuredClone(await value);
     };
 
   // The real class is never built, so no call can reach Tauri. `call` and `eventSignal` stay

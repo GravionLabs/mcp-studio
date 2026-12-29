@@ -4,6 +4,7 @@ import {
   needsAzureLogin,
   needsTenant,
   definitionRows,
+  stateSeverity,
   visibleTabs,
 } from "./server-detail.model";
 
@@ -104,5 +105,13 @@ describe("definitionRows", () => {
     expect(
       definitionRows({ name: "a", kind: "removed", before: tool, after: null }).map((r) => r.kind),
     ).toEqual(["removed", "removed"]);
+  });
+});
+
+describe("stateSeverity", () => {
+  it("colors each state of the connection", () => {
+    expect(
+      (["disconnected", "connecting", "connected", "error"] as const).map(stateSeverity),
+    ).toEqual(["secondary", "warn", "success", "danger"]);
   });
 });

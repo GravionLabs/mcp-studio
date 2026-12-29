@@ -1,6 +1,23 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from "@angular/core";
+import { NgTemplateOutlet } from "@angular/common";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  linkedSignal,
+  output,
+  signal,
+} from "@angular/core";
+import {
+  HxButton,
+  HxCheckbox,
+  HxField,
+  HxFieldset,
+  HxInput,
+  HxSelect,
+} from "@gravionlabs/helix-ui";
 import type { FieldKind, JsonSchema } from "./schema-form.model";
-import { defaultValue, kindOf, resolve } from "./schema-form.model";
+import { defaultValue, formatValue, kindOf, parseNumber, resolve } from "./schema-form.model";
 
 /**
  * Renders a form for a JSON Schema value. Recursive: objects and arrays render this component for
@@ -8,6 +25,7 @@ import { defaultValue, kindOf, resolve } from "./schema-form.model";
  */
 @Component({
   selector: "app-schema-form",
+  imports: [NgTemplateOutlet, HxButton, HxCheckbox, HxField, HxFieldset, HxInput, HxSelect],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./schema-form.html",
   styleUrl: "./schema-form.css",
@@ -42,7 +60,32 @@ export class SchemaForm {
     const value = this.value();
     return value === undefined ? "" : JSON.stringify(value, null, 2);
   });
-  protected jsonInvalid = false;
+  protected readonly jsonInvalid = signal(false);
+  /** What the number field shows: the typed text for as long as it stands for the value. */
+  protected readonly numberText = linkedSignal<unknown, string>({
+    source: this.value,
+    computation: (value, previous) =>
+      previous && Object.is(parseNumber(previous.value), value)
+        ? previous.value
+        : formatValue(value),
+  });
+  protected readonly numberError = computed(() =>
+    typeof parseNumber(this.numberText()) === "string"
+      ? "Not a number that can be sent as typed. Use . as the decimal point."
+      : null,
+  );
+  /** The options of an enum by position, so that each keeps the type of its value. */
+  protected readonly enumChoices = computed(() => {
+    const options = (this.resolved().enum ?? []).map((option, value) => ({
+      label: formatValue(option),
+      value,
+    }));
+    return this.required() ? options : [{ label: "—", value: -1 }, ...options];
+  });
+  protected readonly enumIndex = computed(() => {
+    const current = JSON.stringify(this.value());
+    return (this.resolved().enum ?? []).findIndex((o) => JSON.stringify(o) === current);
+  });
 
   protected field(name: string, next: unknown): void {
     this.valueChange.emit({ ...this.record(), [name]: next });
@@ -66,46 +109,46 @@ export class SchemaForm {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
   }
 
-  protected numberValue(event: Event): number | undefined {
-    const raw = this.text(event).trim();
-    if (raw === "") return undefined;
-    const parsed = Number(raw);
-    return Number.isNaN(parsed) ? undefined : parsed;
+  protected checked(event: Event): boolean {
+    return (event.target as HTMLInputElement).checked;
   }
 
-  protected enumOptions(): unknown[] {
-    return this.resolved().enum ?? [];
+  protected setNumber(event: Event): void {
+    const raw = this.text(event);
+    this.numberText.set(raw);
+    this.valueChange.emit(parseNumber(raw));
   }
 
-  protected selectEnum(event: Event): void {
-    const index = Number(this.text(event));
-    this.valueChange.emit(Number.isNaN(index) ? undefined : this.enumOptions()[index]);
-  }
-
-  protected enumIndex(): number {
-    const current = JSON.stringify(this.value());
-    return this.enumOptions().findIndex((o) => JSON.stringify(o) === current);
+  protected selectEnum(index: unknown): void {
+    this.valueChange.emit(
+      typeof index === "number" ? (this.resolved().enum ?? [])[index] : undefined,
+    );
   }
 
   protected setJson(event: Event): void {
     const raw = this.text(event);
     if (raw.trim() === "") {
-      this.jsonInvalid = false;
+      this.jsonInvalid.set(false);
       this.valueChange.emit(undefined);
       return;
     }
     try {
       this.valueChange.emit(JSON.parse(raw));
-      this.jsonInvalid = false;
+      this.jsonInvalid.set(false);
     } catch {
-      this.jsonInvalid = true;
+      this.jsonInvalid.set(true);
     }
   }
 
   protected title(): string {
     return this.label() || this.resolved().title || "";
+  }
+
+  /** A group has no required marker of its own, so its name carries it. */
+  protected legend(): string {
+    return this.required() ? `${this.title()} *` : this.title();
   }
 }

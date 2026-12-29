@@ -1,0 +1,14 @@
+<hx-field [label]="data.message">
+  <input hx-input #input [value]="data.initial" (keydown.enter)="accept($event)" />
+</hx-field>
+<button
+  hxDialogFooter
+  hx-button
+  type="button"
+  variant="text"
+  severity="secondary"
+  (click)="cancel()"
+>
+  Cancel
+</button>
+<button hxDialogFooter hx-button type="button" (click)="accept()">{{ data.confirmLabel }}</button>

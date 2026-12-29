@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ConfirmRequest, Flow, RunEvent } from "../../core/bindings";
 import {
+  statusSeverity,
   applyEvent,
   describeArguments,
   describeCall,
@@ -176,5 +177,13 @@ describe("formatting", () => {
     };
     expect(describeCall(request)).toBe("github / list_issues");
     expect(describeArguments(request)).toBe('{\n  "repo": "a/b"\n}');
+  });
+});
+
+describe("statusSeverity", () => {
+  it("colors the statuses that ended well, badly or still run, and leaves the rest quiet", () => {
+    expect(
+      (["succeeded", "failed", "running", "skipped", "cancelled"] as const).map(statusSeverity),
+    ).toEqual(["success", "danger", "warn", "secondary", "secondary"]);
   });
 });

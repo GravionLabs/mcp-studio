@@ -8,7 +8,10 @@
   <div class="sources">
     @for (source of sources(); track source.path) {
       <button
+        hx-button
         type="button"
+        variant="outlined"
+        severity="secondary"
         [disabled]="!source.exists || loading()"
         (click)="preview(source.path)"
         [title]="source.path"
@@ -19,19 +22,43 @@
         }
       </button>
     }
-    <button type="button" (click)="choose()" [disabled]="loading()">Choose a file…</button>
+    <button
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="secondary"
+      (click)="choose()"
+      [disabled]="loading()"
+    >
+      Choose a file…
+    </button>
   </div>
 
   @if (path(); as file) {
     <p class="muted mono file">{{ file }}</p>
     @if (rows().length === 0) {
-      <p class="muted">This file defines no servers.</p>
+      <hx-empty-state [title]="'This file defines no servers.'">
+        <button
+          hx-button
+          type="button"
+          variant="outlined"
+          severity="secondary"
+          [disabled]="loading()"
+          (click)="choose()"
+        >
+          Choose a file…
+        </button>
+      </hx-empty-state>
     } @else {
       <div class="bulk">
-        <button type="button" class="ghost" (click)="selectAll()">Select all</button>
-        <button type="button" class="ghost" (click)="selectNone()">Select none</button>
+        <button hx-button type="button" variant="text" severity="secondary" (click)="selectAll()">
+          Select all
+        </button>
+        <button hx-button type="button" variant="text" severity="secondary" (click)="selectNone()">
+          Select none
+        </button>
       </div>
-      <table>
+      <table hx-table size="small">
         <thead>
           <tr>
             <th></th>
@@ -46,6 +73,7 @@
             <tr [class.disabled]="!!row.candidate.unsupported">
               <td>
                 <input
+                  hx-checkbox
                   type="checkbox"
                   [checked]="selected().has(row.index)"
                   [disabled]="!!row.candidate.unsupported"
@@ -58,17 +86,21 @@
               <td class="muted">{{ row.candidate.origin }}</td>
               <td class="flags">
                 @if (row.candidate.duplicate) {
-                  <span class="badge dup" title="A server with this name or command already exists"
-                    >already exists</span
-                  >
+                  <hx-tag
+                    severity="warn"
+                    value="already exists"
+                    title="A server with this name or command already exists"
+                  />
                 }
                 @if (row.candidate.unsupported; as reason) {
-                  <span class="badge no" [title]="reason">not supported</span>
+                  <hx-tag severity="danger" value="not supported" [title]="reason" />
                 }
                 @if (row.secrets > 0) {
-                  <span class="badge" title="Moved to the OS keyring"
-                    >{{ row.secrets }} secret(s)</span
-                  >
+                  <hx-tag
+                    severity="secondary"
+                    [value]="row.secrets + ' secret(s)'"
+                    title="Moved to the OS keyring"
+                  />
                 }
               </td>
             </tr>
@@ -77,8 +109,8 @@
       </table>
       <div class="actions">
         <button
+          hx-button
           type="button"
-          class="primary"
           [disabled]="selectedCount() === 0 || importing()"
           (click)="run()"
         >
