@@ -1,6 +1,6 @@
 import { TestBed } from "@angular/core/testing";
 import { provideRouter } from "@angular/router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
 import { field, settle, textOf } from "../../../testing/screen";
@@ -60,8 +60,12 @@ describe("the page of a mock", () => {
       "m2",
     );
 
-    const listed = Array.from(page.querySelectorAll(".entry")).map(textOf);
-    expect(listed).toHaveLength(1);
+    // The entries are read after the page shows its mock, which `settle` does not always wait for.
+    const listed = await vi.waitFor(() => {
+      const entries = Array.from(page.querySelectorAll(".entry")).map(textOf);
+      expect(entries).toHaveLength(1);
+      return entries;
+    });
     expect(listed[0]).toContain("tools/call");
     expect(listed[0]).toContain("add");
   });
