@@ -4,7 +4,9 @@ import { describe, expect, it, vi } from "vitest";
 import type { MessageRecord } from "../../core/bindings";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import { button, choose, field, settle, textOf } from "../../../testing/screen";
+import { VirtualList } from "../../ui/virtual-list/virtual-list";
 import { InspectorPanel } from "./inspector-panel";
+import { InspectorStore } from "./inspector.store";
 
 describe("InspectorPanel", () => {
   const message = (id: number, changes: Partial<MessageRecord> = {}): MessageRecord => ({
@@ -47,6 +49,34 @@ describe("InspectorPanel", () => {
     };
     return { ipc, fixture, page, rows, click };
   };
+
+  it("scrolls a message that was stepped to into view", async () => {
+    const scroll = vi.spyOn(VirtualList.prototype, "scrollToIndex");
+    const { fixture, rows } = await render({ messagesQuery: [message(1), message(2)] });
+    const store = TestBed.inject(InspectorStore);
+
+    store.step(-1);
+    await settle(fixture);
+
+    expect(scroll).toHaveBeenCalledExactlyOnceWith(1);
+    expect(rows()).toHaveLength(2);
+    expect(store.reveal()).toBeNull();
+    scroll.mockRestore();
+  });
+
+  it("takes the focus into the search field when it is asked for", async () => {
+    const { fixture, page } = await render({ messagesQuery: [] });
+    document.body.append(page);
+    const store = TestBed.inject(InspectorStore);
+
+    store.wantSearchFocus();
+    await settle(fixture);
+    await settle(fixture);
+
+    expect(document.activeElement).toBe(field(page, "Search payloads"));
+    expect(store.searchFocusWanted()).toBe(false);
+    page.remove();
+  });
 
   it("offers the methods of both lifecycles in the method filter", async () => {
     const { fixture, page } = await render({ messagesQuery: [] });
