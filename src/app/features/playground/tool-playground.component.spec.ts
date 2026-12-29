@@ -67,7 +67,7 @@ describe("ToolPlayground", () => {
     expect(ipc.calls.find((c) => c.command === "toolCall")?.args).toEqual([
       expect.objectContaining({ toolName: "get_forecast", arguments: { city: "Bern" } }),
     ]);
-    expect(textOf(page.querySelector(".result .badge")!)).toBe("ok");
+    expect(textOf(page.querySelector(".result hx-tag")!)).toBe("ok");
     expect(textOf(page.querySelector(".result .summary")!)).toContain("240 ms");
     expect(textOf(page.querySelector("app-result-view")!)).toContain("Bern");
     expect(textOf(page.querySelector('app-result-view [role="status"]')!)).toBe(
@@ -77,5 +77,57 @@ describe("ToolPlayground", () => {
       textOf(page.querySelector('app-result-view ul[aria-label="Output schema violations"]')!),
     ).toBe('/city: 1 is not of type "string"');
     expect(ipc.unanswered).toEqual([]);
+  });
+
+  it("names the progress of a running call, with and without a known end", async () => {
+    const ipc = fakeIpc({
+      serverList: SERVERS,
+      serverDetails: {
+        protocolVersion: "2025-11-25",
+        requestedProtocolVersion: null,
+        name: "Weather",
+        version: "1.4.0",
+        instructions: null,
+        capabilities: {},
+        hasTools: true,
+        hasResources: false,
+        hasPrompts: false,
+        canSubscribe: false,
+        hasCompletions: false,
+        hasLogging: false,
+      },
+      toolsList: TOOLS[WEATHER],
+      resourcesList: [],
+      resourceTemplatesList: [],
+      promptsList: [],
+      // The call never ends, so that it stays running.
+      toolCall: () => new Promise<never>(() => {}),
+      historyList: [],
+    });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
+    TestBed.overrideComponent(SchemaForm, { add: { imports: [SchemaForm] } });
+    await TestBed.inject(ServersStore).load();
+
+    const fixture = TestBed.createComponent(ToolPlayground);
+    fixture.componentRef.setInput("id", WEATHER);
+    fixture.componentRef.setInput("name", "get_forecast");
+    const page = fixture.nativeElement as HTMLElement;
+    await settle(fixture);
+    button(page, "Run").click();
+    await settle(fixture);
+
+    const callId = (ipc.calls.find((c) => c.command === "toolCall")!.args[0] as { callId: string })
+      .callId;
+    const bar = () => page.querySelector('[role="progressbar"]')!;
+    ipc.emit("mcp://progress", { callId, progress: 3, total: null, message: "Looking" });
+    await settle(fixture);
+    expect(bar().getAttribute("aria-label")).toBe("Progress of the call");
+    expect(bar().hasAttribute("aria-valuenow")).toBe(false);
+    expect(textOf(page.querySelector(".actions")!)).toContain("Looking (3)");
+
+    ipc.emit("mcp://progress", { callId, progress: 1, total: 4, message: null });
+    await settle(fixture);
+    expect(bar().getAttribute("aria-valuenow")).toBe("25");
+    expect(textOf(page.querySelector(".actions")!)).toContain("25%");
   });
 });
