@@ -1,7 +1,7 @@
 import { TestBed } from "@angular/core/testing";
 import { provideRouter, Router } from "@angular/router";
-import { describe, expect, it } from "vitest";
-import { demoProviders } from "../demo/backend-providers";
+import { afterEach, describe, expect, it } from "vitest";
+import { fakeIpc, type CannedAnswers, type FakeIpc } from "../testing/fake-ipc";
 import { settle } from "../testing/screen";
 import { App } from "./app";
 import { routes } from "./app.routes";
@@ -20,9 +20,36 @@ const PAGES = [
   "Settings",
 ];
 
+/** What the shell and the pages these tests open ask for: a workspace with nothing in it. */
+const ANSWERS: CannedAnswers = {
+  clientRequestsPending: [],
+  collectionsTree: { collections: [], requests: [] },
+  demoServerPath: null,
+  environmentList: [],
+  flowList: [],
+  historyList: [],
+  messagesQuery: [],
+  priceList: [],
+  proxySetEnvironment: undefined,
+  serverList: [],
+  sessionList: [],
+  spansQuery: [],
+  toolDefinitionChanges: [],
+  toolPolicyGet: {},
+  traceExportConfig: {},
+  traceExportStatus: { lastAttemptAt: null, lastSuccessAt: null, lastError: null, exported: 0 },
+};
+
+let ipc: FakeIpc;
+
+afterEach(() => {
+  if (ipc.unanswered.length > 0) throw new Error(`no answer for: ${ipc.unanswered.join(", ")}`);
+});
+
 async function render(layout?: string) {
   if (layout !== undefined) localStorage.setItem("mcp-studio.layout", layout);
-  TestBed.configureTestingModule({ providers: [provideRouter(routes), ...demoProviders()] });
+  ipc = fakeIpc(ANSWERS);
+  TestBed.configureTestingModule({ providers: [provideRouter(routes), ...ipc.providers] });
   const fixture = TestBed.createComponent(App);
   const router = TestBed.inject(Router);
   await router.navigateByUrl("/");
