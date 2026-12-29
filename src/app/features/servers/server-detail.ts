@@ -25,7 +25,6 @@ import type { DefinitionChanges, LogEvent } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { DialogService } from "../../core/dialog.service";
 import { ToastService } from "../../core/toast.service";
-import { EnvironmentsStore } from "../environments/environments.store";
 import { Explorer } from "../explorer/explorer";
 import { ToolDocs } from "../docs/tool-docs";
 import { ToolLint } from "../lint/tool-lint";
@@ -45,6 +44,7 @@ import {
   visibleTabs,
 } from "./server-detail.model";
 import { DefinitionChangesStore } from "./definition-changes.store";
+import { ServerConnection } from "./server-connection.service";
 import { ServersStore } from "./servers.store";
 
 /** The page of one server: connect, sign in, edit and delete it; the explorer and the rest are tabs. */
@@ -85,14 +85,13 @@ export class ServerDetail {
   private readonly dialogs = inject(DialogService);
   private readonly tabs = inject(WorkspaceTabsService);
   private readonly ipc = inject(TauriIpcService);
-  private readonly environments = inject(EnvironmentsStore);
+  private readonly connection = inject(ServerConnection);
   private readonly destroyRef = inject(DestroyRef);
   protected readonly status = inject(ConnectionStatusService);
   protected readonly logs = signal<LogEvent[]>([]);
-  protected readonly busy = signal(false);
-  /** `null` while unknown. Only meaningful for servers that use OAuth. */
-  protected readonly signedIn = signal<boolean | null>(null);
-  protected readonly signingIn = signal(false);
+  protected readonly busy = computed(() => this.connection.busy(this.id())());
+  protected readonly signedIn = computed(() => this.connection.signedIn(this.id())());
+  protected readonly signingIn = computed(() => this.connection.signingIn(this.id())());
   protected readonly azureSigningIn = signal(false);
   protected readonly state = computed(() => this.status.stateOf(this.id()));
   protected readonly lastError = computed(
@@ -121,13 +120,7 @@ export class ServerDetail {
     });
     effect(() => {
       const server = this.server();
-      this.signedIn.set(null);
-      if (server?.oauth) {
-        this.ipc.oauthStatus(server.id).then(
-          (status) => this.signedIn.set(status),
-          () => this.signedIn.set(false),
-        );
-      }
+      if (server) void this.connection.checkSignIn(server.id);
     });
     effect(() => {
       const id = this.id();
@@ -176,30 +169,8 @@ export class ServerDetail {
     return Object.entries(record);
   }
 
-  /** Opens the browser for OAuth sign-in and waits until it is done. Returns whether it worked. */
-  protected async signIn(): Promise<boolean> {
-    this.signingIn.set(true);
-    try {
-      await this.ipc.oauthSignIn(this.id());
-      this.signedIn.set(true);
-      this.toasts.success("Signed in");
-      return true;
-    } catch (error) {
-      this.toasts.fail("Sign-in failed", error);
-      return false;
-    } finally {
-      this.signingIn.set(false);
-    }
-  }
-
-  protected async signOut(): Promise<void> {
-    try {
-      await this.ipc.oauthSignOut(this.id());
-      this.signedIn.set(false);
-      this.toasts.success("Signed out");
-    } catch (error) {
-      this.toasts.fail("Could not sign out", error);
-    }
+  protected signOut(): Promise<void> {
+    return this.connection.signOut(this.id());
   }
 
   /** Whether the last connection error says that the Azure login is missing. */
@@ -229,27 +200,12 @@ export class ServerDetail {
     await this.connect();
   }
 
-  protected async connect(): Promise<void> {
-    if (this.server()?.oauth && this.signedIn() !== true && !(await this.signIn())) return;
-    this.busy.set(true);
-    try {
-      await this.ipc.serverConnect(this.id(), this.environments.activeId());
-    } catch (error) {
-      this.toasts.fail("Could not connect", error);
-    } finally {
-      this.busy.set(false);
-    }
+  protected connect(): Promise<void> {
+    return this.connection.connect(this.id());
   }
 
-  protected async disconnect(): Promise<void> {
-    this.busy.set(true);
-    try {
-      await this.ipc.serverDisconnect(this.id());
-    } catch (error) {
-      this.toasts.fail("Could not disconnect", error);
-    } finally {
-      this.busy.set(false);
-    }
+  protected disconnect(): Promise<void> {
+    return this.connection.disconnect(this.id());
   }
 
   protected async remove(): Promise<void> {
