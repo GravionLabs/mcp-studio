@@ -15,8 +15,15 @@
     <p class="problem" role="alert">{{ problem() }}</p>
   }
   <div class="actions">
-    <button type="button" class="primary" [disabled]="saving()" (click)="saved.emit()">Save</button>
-    <button type="button" class="ghost" [disabled]="saving()" (click)="cancelled.emit()">
+    <button hx-button type="button" [disabled]="saving()" (click)="saved.emit()">Save</button>
+    <button
+      hx-button
+      type="button"
+      variant="text"
+      severity="secondary"
+      [disabled]="saving()"
+      (click)="cancelled.emit()"
+    >
       Cancel
     </button>
   </div>

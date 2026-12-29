@@ -86,6 +86,21 @@ describe("the entries of a mock", () => {
     expect(isOpen()).toBe(false);
   });
 
+  it("are opened and closed by a button that keyboard users reach and that says its state", async () => {
+    const { page, press, isOpen } = await open();
+    const edit = () =>
+      page.querySelector('[aria-label="Edit tools/call add"]') as HTMLButtonElement;
+    expect([edit().tagName, edit().tabIndex]).toEqual(["BUTTON", 0]);
+    expect(edit().getAttribute("aria-expanded")).toBe("false");
+
+    await press("Edit");
+    expect(edit().getAttribute("aria-expanded")).toBe("true");
+    await press("Cancel");
+
+    expect(isOpen()).toBe(false);
+    expect(edit().getAttribute("aria-expanded")).toBe("false");
+  });
+
   it("are saved with both texts and listed again", async () => {
     let entries = [add];
     const { listed, press, write, called, isOpen } = await open({

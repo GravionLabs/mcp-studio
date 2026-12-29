@@ -23,7 +23,13 @@
   <app-sidebar slot="sidebar" />
 
   <app-tabs />
-  <div class="content" [appTabPanel]="tabs.activeId() ?? 'none'" tabPanelGroup="workspace">
+  <!-- The tabs have no ids a panel could refer to, so it takes the title of the open one as its name. -->
+  <div
+    class="content"
+    tabindex="0"
+    [attr.role]="tabs.active() ? 'tabpanel' : null"
+    [attr.aria-label]="tabs.active()?.title ?? null"
+  >
     <router-outlet />
   </div>
 

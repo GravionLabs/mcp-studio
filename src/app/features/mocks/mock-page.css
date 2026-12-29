@@ -2,6 +2,11 @@
   padding: 20px;
 }
 
+.unmatched {
+  max-width: 280px;
+  margin: 16px 0 4px;
+}
+
 .option {
   display: flex;
   align-items: center;

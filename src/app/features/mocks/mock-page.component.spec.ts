@@ -3,7 +3,7 @@ import { provideRouter } from "@angular/router";
 import { describe, expect, it, vi } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { field, settle, textOf } from "../../../testing/screen";
+import { choose, field, settle, textOf } from "../../../testing/screen";
 import type { Mock, MockEntry } from "../../core/bindings";
 import { ToastService } from "../../core/toast.service";
 import { MockPage } from "./mock-page";
@@ -25,14 +25,17 @@ async function open(canned: CannedAnswers, id = "m1") {
   fixture.componentRef.setInput("id", id);
   await settle(fixture);
   const page = fixture.nativeElement as HTMLElement;
-  const unmatched = () => page.querySelector("select") as HTMLSelectElement;
+  /** What the choice for unmatched requests shows. */
+  const unmatched = () => textOf(page.querySelector(".hx-select-trigger") as HTMLElement);
+  const chooseUnmatched = (option: string) =>
+    choose(fixture, page, "Unmatched requests get", option);
   const latency = () => field(page, "Answers take as long as recorded");
   const change = async (control: HTMLElement) => {
     control.dispatchEvent(new Event("change"));
     await settle(fixture);
   };
   const saved = () => ipc.calls.filter((c) => c.command === "mockSetOptions").map((c) => c.args);
-  return { page, unmatched, latency, change, saved };
+  return { page, unmatched, chooseUnmatched, latency, change, saved };
 }
 
 describe("the page of a mock", () => {
@@ -46,7 +49,7 @@ describe("the page of a mock", () => {
     const { page, unmatched, latency } = await open({ mockList: [shop, other] }, "m2");
 
     expect(textOf(page.querySelector("h2") as HTMLElement)).toBe("Other");
-    expect(unmatched().value).toBe("firstResponse");
+    expect(unmatched()).toBe("the first response");
     expect(latency().checked).toBe(true);
   });
 
@@ -71,13 +74,12 @@ describe("the page of a mock", () => {
   });
 
   it("stores each change together with the other option", async () => {
-    const { unmatched, latency, change, saved } = await open({
+    const { chooseUnmatched, latency, change, saved } = await open({
       mockList: [shop],
       mockSetOptions: undefined,
     });
 
-    unmatched().value = "firstResponse";
-    await change(unmatched());
+    await chooseUnmatched("the first response");
     latency().checked = true;
     await change(latency());
 
@@ -88,20 +90,20 @@ describe("the page of a mock", () => {
   });
 
   it("puts an option back that could not be stored and says why", async () => {
-    const { unmatched, latency, change } = await open({
+    const { unmatched, chooseUnmatched, latency, change, saved } = await open({
       mockList: [shop],
       mockSetOptions: () => {
         throw new Error("mock m1 not found");
       },
     });
 
-    unmatched().value = "firstResponse";
-    await change(unmatched());
+    await chooseUnmatched("the first response");
     latency().checked = true;
     await change(latency());
 
-    expect(unmatched().value).toBe("error");
+    expect(unmatched()).toBe("an error");
     expect(latency().checked).toBe(false);
+    expect(saved()).toHaveLength(2);
     expect(TestBed.inject(ToastService).toasts()[0]?.detail).toContain("not found");
   });
 
