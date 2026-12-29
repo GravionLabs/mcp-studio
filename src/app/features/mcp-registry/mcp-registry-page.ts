@@ -9,6 +9,7 @@ import {
   untracked,
 } from "@angular/core";
 import { Router } from "@angular/router";
+import { HxButton, HxEmptyState, HxInput, HxMessage, HxTag } from "@gravionlabs/helix-ui";
 import type { McpRegistryDraft, McpRegistryPackage } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -24,6 +25,7 @@ import { McpRegistryStore } from "./mcp-registry.store";
 @Component({
   selector: "app-mcp-registry-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [HxButton, HxEmptyState, HxInput, HxMessage, HxTag],
   providers: [McpRegistryStore],
   templateUrl: "./mcp-registry-page.html",
   styleUrl: "./mcp-registry-page.css",

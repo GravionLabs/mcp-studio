@@ -2,7 +2,7 @@
   padding: 20px;
 }
 
-input {
+.search {
   width: 100%;
   max-width: 420px;
 }
@@ -28,14 +28,12 @@ ul {
 }
 
 .entry {
-  display: block;
-  width: 100%;
-  text-align: left;
   margin-bottom: 4px;
+}
 
-  &.active {
-    border-color: var(--accent);
-  }
+.entry-text {
+  flex: 1;
+  text-align: left;
 }
 
 .name {
@@ -59,17 +57,7 @@ ul {
   margin-bottom: 4px;
 }
 
-.badge {
-  display: inline-block;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 11px;
-  color: var(--warn);
-}
-
 .link {
   text-align: left;
   overflow-wrap: anywhere;
-  text-decoration: underline;
 }

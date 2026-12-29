@@ -1,6 +1,7 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { Router } from "@angular/router";
+import { HxButton, HxCheckbox, HxEmptyState, HxTable, HxTag } from "@gravionlabs/helix-ui";
 import type { ConfigSource, ImportCandidate } from "../../core/bindings";
 import { FileDialogService } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -18,6 +19,7 @@ import {
 /** Import servers from Claude Desktop, Claude Code, GitHub Copilot (VS Code, CLI), OpenCode, or any MCP client file. */
 @Component({
   selector: "app-import-page",
+  imports: [HxButton, HxCheckbox, HxEmptyState, HxTable, HxTag],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./import-page.html",
   styleUrl: "./import-page.css",
