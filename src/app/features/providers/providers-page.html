@@ -11,9 +11,10 @@
   <section class="card">
     <h3>Anthropic</h3>
     <div class="row">
-      <label>
-        <span>API key</span>
+      <hx-field label="API key">
         <input
+          hx-input
+          fluid
           type="password"
           autocomplete="off"
           aria-label="Anthropic API key"
@@ -21,23 +22,35 @@
           [value]="anthropicKey()"
           (input)="anthropicKey.set(text($event))"
         />
-      </label>
-      <button type="button" class="primary" (click)="saveKey('anthropic')">Save</button>
+      </hx-field>
+      <button hx-button type="button" (click)="saveKey('anthropic')">Save</button>
       @if (hasAnthropicKey()) {
-        <button type="button" class="ghost" (click)="removeKey('anthropic')">Remove key</button>
+        <button
+          hx-button
+          type="button"
+          variant="outlined"
+          severity="danger"
+          (click)="removeKey('anthropic')"
+        >
+          Remove key
+        </button>
       }
     </div>
     <div class="row">
-      <label>
-        <span>Model to test</span>
+      <hx-field label="Model to test">
         <input
+          hx-input
+          fluid
           aria-label="Anthropic model to test"
           [value]="model().anthropic"
           (input)="setModel('anthropic', text($event))"
         />
-      </label>
+      </hx-field>
       <button
+        hx-button
         type="button"
+        variant="outlined"
+        severity="secondary"
         [disabled]="testing() === 'anthropic' || !hasAnthropicKey()"
         (click)="test('anthropic')"
       >
@@ -53,25 +66,35 @@
       a path, such as <code>…/api/v1</code>, is used as the API root.
     </p>
     <p class="muted">
-      <button type="button" class="ghost" (click)="useGithubModels()">Use GitHub Models</button>
+      <button
+        hx-button
+        type="button"
+        variant="text"
+        severity="secondary"
+        (click)="useGithubModels()"
+      >
+        Use GitHub Models
+      </button>
       fills in the address of GitHub Models. As the key, use a GitHub personal access token with the
       <code>models</code> permission, and write models as <code>openai:openai/gpt-4o</code>. This
       uses GitHub Models, not a GitHub Copilot subscription (Copilot has no API for other apps), and
       GitHub's own rate limits apply.
     </p>
     <div class="row">
-      <label>
-        <span>Address</span>
+      <hx-field label="Address">
         <input
+          hx-input
+          fluid
           aria-label="OpenAI-compatible address"
           placeholder="https://api.openai.com"
           [value]="openaiUrl()"
           (input)="openaiUrl.set(text($event))"
         />
-      </label>
-      <label>
-        <span>API key (optional for local servers)</span>
+      </hx-field>
+      <hx-field label="API key (optional for local servers)">
         <input
+          hx-input
+          fluid
           type="password"
           autocomplete="off"
           aria-label="OpenAI-compatible API key"
@@ -79,23 +102,47 @@
           [value]="openaiKey()"
           (input)="openaiKey.set(text($event))"
         />
-      </label>
-      <button type="button" class="primary" (click)="saveKey('openai')">Save</button>
+      </hx-field>
+      <button
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        (click)="saveKey('openai')"
+      >
+        Save
+      </button>
       @if (hasOpenaiKey()) {
-        <button type="button" class="ghost" (click)="removeKey('openai')">Remove key</button>
+        <button
+          hx-button
+          type="button"
+          variant="outlined"
+          severity="danger"
+          (click)="removeKey('openai')"
+        >
+          Remove key
+        </button>
       }
     </div>
     <div class="row">
-      <label>
-        <span>Model to test</span>
+      <hx-field label="Model to test">
         <input
+          hx-input
+          fluid
           aria-label="OpenAI-compatible model to test"
           placeholder="gpt-4o"
           [value]="model().openai"
           (input)="setModel('openai', text($event))"
         />
-      </label>
-      <button type="button" [disabled]="testing() === 'openai'" (click)="test('openai')">
+      </hx-field>
+      <button
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        [disabled]="testing() === 'openai'"
+        (click)="test('openai')"
+      >
         Test
       </button>
     </div>
@@ -104,37 +151,68 @@
   <section class="card">
     <h3>Ollama (local models)</h3>
     <div class="row">
-      <label>
-        <span>Address</span>
+      <hx-field label="Address">
         <input
+          hx-input
+          fluid
           aria-label="Ollama address"
           placeholder="http://localhost:11434"
           [value]="ollamaUrl()"
           (input)="ollamaUrl.set(text($event))"
         />
-      </label>
-      <button type="button" class="primary" (click)="saveSettings()">Save</button>
-      <button type="button" (click)="loadOllamaModels()">Load models</button>
+      </hx-field>
+      <button
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        (click)="saveSettings()"
+      >
+        Save
+      </button>
+      <button
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        (click)="loadOllamaModels()"
+      >
+        Load models
+      </button>
     </div>
     <div class="row">
-      <div class="field">
-        <span>Model to test</span>
-        @if (ollamaModels().length > 0) {
-          <select aria-label="Ollama model to test" (change)="setModel('ollama', text($event))">
-            @for (name of ollamaModels(); track name) {
-              <option [value]="name" [selected]="name === model().ollama">{{ name }}</option>
-            }
-          </select>
-        } @else {
+      @if (ollamaModels().length > 0) {
+        <hx-field label="Model to test">
+          <!-- A typed model that Ollama does not have stays chosen; the placeholder shows it. -->
+          <hx-select
+            fluid
+            ariaLabel="Ollama model to test"
+            [options]="ollamaModels()"
+            [placeholder]="model().ollama"
+            [value]="model().ollama"
+            (valueChange)="setModel('ollama', $any($event))"
+          />
+        </hx-field>
+      } @else {
+        <hx-field label="Model to test">
           <input
+            hx-input
+            fluid
             aria-label="Ollama model to test"
             placeholder="llama3.1:8b"
             [value]="model().ollama"
             (input)="setModel('ollama', text($event))"
           />
-        }
-      </div>
-      <button type="button" [disabled]="testing() === 'ollama'" (click)="test('ollama')">
+        </hx-field>
+      }
+      <button
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        [disabled]="testing() === 'ollama'"
+        (click)="test('ollama')"
+      >
         Test
       </button>
     </div>

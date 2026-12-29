@@ -1,5 +1,6 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
+import { HxButton, HxField, HxInput, HxSelect } from "@gravionlabs/helix-ui";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
@@ -9,6 +10,7 @@ import { GITHUB_MODELS_URL, describeTest, qualifiedModel } from "./providers.mod
 /** Where flows get their models: Anthropic, an OpenAI-compatible endpoint, and local Ollama. */
 @Component({
   selector: "app-providers-page",
+  imports: [HxButton, HxField, HxInput, HxSelect],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./providers-page.html",
   styleUrl: "./providers-page.css",
@@ -49,7 +51,7 @@ export class ProvidersPage implements OnInit {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement).value;
   }
 
   /** Fills in the address of GitHub Models; the key is a GitHub token with the `models` scope. */
