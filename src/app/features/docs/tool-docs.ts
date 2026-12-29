@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, inject, input, signal } from "@angular/core";
+import { HxButton } from "@gravionlabs/helix-ui";
 import { FileDialogService, fileNameFor } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -7,6 +8,7 @@ import { ExplorerStore } from "../explorer/explorer.store";
 /** Documentation of a connected server's tools as Markdown, to read, copy, or save as a file. */
 @Component({
   selector: "app-tool-docs",
+  imports: [HxButton],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./tool-docs.html",
   styleUrl: "./tool-docs.css",

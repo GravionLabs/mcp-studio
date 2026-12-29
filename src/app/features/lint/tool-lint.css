@@ -1,8 +1,8 @@
 .lint {
   margin: 16px 0;
   padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--h-content-border-color);
+  border-radius: var(--h-content-border-radius);
 
   h3 {
     margin: 0 0 4px;
@@ -10,7 +10,7 @@
 }
 
 .ok {
-  color: var(--ok);
+  color: var(--h-message-success-color);
 }
 
 h4 {
@@ -32,19 +32,9 @@ h4 {
 }
 
 .badge {
-  display: inline-block;
   min-width: 56px;
-  font-size: 11px;
+  margin-right: 4px;
   text-transform: uppercase;
-  color: var(--text-muted);
-}
-
-.error .badge {
-  color: var(--danger);
-}
-
-.warning .badge {
-  color: var(--warn);
 }
 
 .title {

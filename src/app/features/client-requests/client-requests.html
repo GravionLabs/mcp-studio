@@ -1,15 +1,21 @@
-@if (current(); as request) {
-  <div class="backdrop" role="presentation">
-    <div
-      class="dialog"
-      role="alertdialog"
-      aria-modal="true"
-      [attr.aria-label]="
-        request.kind === 'sampling' ? 'Answer a sampling request' : 'Input requested'
-      "
-    >
-      @if (sampling(); as view) {
-        <h3>{{ serverName() }} asks for a model answer</h3>
+<!-- A dialog of its own for each question, so that it starts with the focus on its first control. -->
+@for (request of queue().slice(0, 1); track request.id) {
+  <!-- A navigation closes dialogs: a question that is still waiting opens again. -->
+  <hx-dialog
+    #dialog
+    width="38.75rem"
+    [header]="
+      request.kind === 'sampling'
+        ? serverName() + ' asks for a model answer'
+        : serverName() + ' needs your input'
+    "
+    [visible]="true"
+    [closable]="false"
+    [closeOnEscape]="false"
+    (hidden)="dialog.visible.set(true)"
+  >
+    @if (sampling(); as view) {
+      <div class="body">
         <p class="muted">
           This is a sampling request. Write the answer yourself, or let a model draft it; nothing is
           sent until you press Send answer.
@@ -37,23 +43,31 @@
             <span>{{ view.preferences }}</span>
           }
         </p>
-        <label class="field">
-          <span class="label">Your answer</span>
+        <hx-field label="Your answer">
           <textarea
+            hx-input
             rows="5"
-            aria-label="Your answer"
             [value]="answerText()"
             (input)="answerText.set(text($event))"
           ></textarea>
-        </label>
+        </hx-field>
         <div class="draft">
           <input
+            hx-input
+            class="model"
             aria-label="Model"
             [value]="model()"
             (input)="model.set(text($event))"
             placeholder="claude-sonnet-5-5, openai:…, ollama:…"
           />
-          <button type="button" [disabled]="drafting()" (click)="draft(request)">
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="secondary"
+            [disabled]="drafting()"
+            (click)="draft(request)"
+          >
             {{ drafting() ? "Asking…" : "Draft with model" }}
           </button>
         </div>
@@ -61,23 +75,9 @@
         @if (queue().length > 1) {
           <p class="muted">{{ queue().length - 1 }} more waiting.</p>
         }
-        <div class="actions">
-          <button type="button" class="danger" (click)="answer(request, { action: 'reject' })">
-            Reject
-          </button>
-          <span class="spacer"></span>
-          <button
-            type="button"
-            class="primary"
-            [disabled]="blocker() !== null"
-            [attr.title]="blocker()"
-            (click)="respond(request)"
-          >
-            Send answer
-          </button>
-        </div>
-      } @else if (elicitation(); as view) {
-        <h3>{{ serverName() }} needs your input</h3>
+      </div>
+    } @else if (elicitation(); as view) {
+      <div class="body">
         <p class="message">{{ view.message }}</p>
         <app-schema-form
           [schema]="view.schema"
@@ -95,22 +95,54 @@
         @if (queue().length > 1) {
           <p class="muted">{{ queue().length - 1 }} more waiting.</p>
         }
-        <div class="actions">
-          <button type="button" class="danger" (click)="answer(request, { action: 'cancel' })">
-            Cancel
-          </button>
-          <span class="spacer"></span>
-          <button type="button" (click)="answer(request, { action: 'decline' })">Decline</button>
-          <button
-            type="button"
-            class="primary"
-            [disabled]="problems().length > 0"
-            (click)="accept(request)"
-          >
-            Submit
-          </button>
-        </div>
-      }
-    </div>
-  </div>
+      </div>
+    }
+    <!-- Each footer button in a block of its own: only then Angular projects it into the footer. -->
+    @if (sampling()) {
+      <button
+        hxDialogFooterStart
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="danger"
+        (click)="answer(request, { action: 'reject' })"
+      >
+        Reject
+      </button>
+    }
+    @if (elicitation()) {
+      <button
+        hxDialogFooterStart
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="danger"
+        (click)="answer(request, { action: 'cancel' })"
+      >
+        Cancel
+      </button>
+    }
+    @if (elicitation()) {
+      <button
+        hxDialogFooter
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        (click)="answer(request, { action: 'decline' })"
+      >
+        Decline
+      </button>
+    }
+    <button
+      hxDialogFooter
+      hx-button
+      type="button"
+      [disabled]="sampling() ? blocker() !== null : problems().length > 0"
+      [attr.title]="sampling() ? blocker() : null"
+      (click)="sampling() ? respond(request) : accept(request)"
+    >
+      {{ sampling() ? "Send answer" : "Submit" }}
+    </button>
+  </hx-dialog>
 }

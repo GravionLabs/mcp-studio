@@ -1,9 +1,0 @@
-{
-  "tool-lint.css": {
-    "declaration-property-value-allowed-list": 1,
-    "declaration-property-value-disallowed-list": 6
-  },
-  "tool-lint.html": {
-    "helix/no-raw-control": 1
-  }
-}

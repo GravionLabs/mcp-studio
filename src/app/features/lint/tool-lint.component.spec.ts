@@ -30,6 +30,39 @@ describe("ToolLint", () => {
     expect(textOf(page.querySelector("li.info")!)).toBe("infoUndeclared output: no schema");
   });
 
+  it("tells each severity by its name and its color", async () => {
+    const finding = (severity: "error" | "warning" | "info") => ({
+      tool: "t",
+      rule: "undeclaredOutput" as const,
+      severity,
+      message: "m",
+      related: [],
+    });
+    const ipc = fakeIpc({
+      toolsLint: {
+        findings: [finding("error"), finding("warning"), finding("info")],
+        toolsChecked: 1,
+        totalTokens: 10,
+      },
+    });
+    TestBed.configureTestingModule({ providers: ipc.providers });
+    const fixture = TestBed.createComponent(ToolLint);
+    fixture.componentRef.setInput("serverId", "s1");
+    await settle(fixture);
+    const page = fixture.nativeElement as HTMLElement;
+
+    button(page, "Show details").click();
+    await settle(fixture);
+
+    const tags = Array.from(page.querySelectorAll("li hx-tag"));
+    expect(tags.map((tag) => textOf(tag))).toEqual(["error", "warning", "info"]);
+    expect(tags.map((tag) => tag.className.match(/hx-tag-(danger|warn|info)\b/)?.[1])).toEqual([
+      "danger",
+      "warn",
+      "info",
+    ]);
+  });
+
   it("ignores the answer for a server that is no longer shown", async () => {
     let answerFirst: (r: LintReport) => void = () => undefined;
     const first = new Promise<LintReport>((resolve) => (answerFirst = resolve));

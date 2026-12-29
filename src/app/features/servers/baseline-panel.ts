@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from "@angular/core";
+import { HxButton, HxCheckbox, HxField, HxForm, HxInput, HxTable } from "@gravionlabs/helix-ui";
 import { FileDialogService } from "../../core/file-dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -18,6 +19,7 @@ import {
 /** Saves the definitions of a connected server as a baseline and compares the server with one. */
 @Component({
   selector: "app-baseline-panel",
+  imports: [HxButton, HxCheckbox, HxField, HxForm, HxInput, HxTable],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./baseline-panel.html",
   styleUrl: "./baseline-panel.css",
