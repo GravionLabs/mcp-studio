@@ -24,6 +24,7 @@ import {
   SETTINGS_PAGE_HISTORY,
   SETTINGS_PAGE_MCP_REGISTRY,
   SETTINGS_PAGE_OPENTELEMETRY,
+  SETTINGS_PAGE_SHORTCUTS,
   SETTINGS_PAGE_STORAGE,
   SETTINGS_PAGE_STORAGE_KEY,
   loadCollapsedGroups,
@@ -37,7 +38,19 @@ const hasEmptyNumberField = () => false;
 const backupPreview = {} as TemplateRef<unknown>;
 const backup = { busy: () => false } as unknown as BackupSettings;
 const traceExportHeaders = {} as TemplateRef<unknown>;
+const commands = [
+  { id: "page:flows", title: "Flows", group: "Pages", run: () => undefined },
+  {
+    id: "palette:open",
+    title: "Open the command palette",
+    group: "Actions",
+    shortcut: "Mod+K",
+    enabled: () => false,
+    run: () => undefined,
+  },
+];
 const deps = {
+  commands,
   retention: newRetention().retention,
   backup,
   backupPreview,
@@ -163,6 +176,21 @@ describe("registerStudioSettings", () => {
 
     registerStudioSettings(registry, deps);
     expect(registry.resolve(SETTINGS_PAGE_STORAGE)?.id).toBe(SETTINGS_PAGE_STORAGE);
+  });
+});
+
+describe("Keyboard shortcuts page", () => {
+  it("is in the General group and lists every given command by group, disabled ones too", () => {
+    const registry = newRegistry();
+
+    registerStudioSettings(registry, deps);
+
+    const page = registry.resolve(SETTINGS_PAGE_SHORTCUTS);
+    expect(page).toMatchObject({ group: HX_SETTINGS_GROUP_GENERAL, title: "Keyboard shortcuts" });
+    expect(page?.sections().map((s) => [s.title, s.items.map((i) => [i.kind, i.label])])).toEqual([
+      ["Pages", [["shortcut", "Flows"]]],
+      ["Actions", [["shortcut", "Open the command palette"]]],
+    ]);
   });
 });
 
