@@ -9,6 +9,7 @@ import {
   viewChild,
 } from "@angular/core";
 import { RouterLink } from "@angular/router";
+import { HxButton, HxCheckbox, HxInput, HxListRow, HxSelect } from "@gravionlabs/helix-ui";
 import type { MessageRecord, SessionUsage } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -48,10 +49,33 @@ const METHODS = [
   "ping",
 ];
 
+const METHOD_OPTIONS = [
+  { value: "", label: "Any method" },
+  ...METHODS.map((method) => ({ value: method, label: method })),
+];
+
+const DIRECTION_OPTIONS = [
+  { value: "", label: "Both directions" },
+  { value: "out", label: "Requests we send" },
+  { value: "in", label: "Received" },
+];
+
 /** Right column: every JSON-RPC message of every session, live. */
 @Component({
   selector: "app-inspector-panel",
-  imports: [VirtualList, JsonView, JsonDiffView, RouterLink, SessionExport, SessionList],
+  imports: [
+    VirtualList,
+    JsonView,
+    JsonDiffView,
+    RouterLink,
+    SessionExport,
+    SessionList,
+    HxButton,
+    HxCheckbox,
+    HxInput,
+    HxListRow,
+    HxSelect,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./inspector-panel.html",
   styleUrl: "./inspector-panel.css",
@@ -65,7 +89,12 @@ export class InspectorPanel implements OnInit {
   private readonly files = inject(FileDialogService);
   private readonly list = viewChild(VirtualList);
 
-  protected readonly methods = METHODS;
+  protected readonly methodOptions = METHOD_OPTIONS;
+  protected readonly directionOptions = DIRECTION_OPTIONS;
+  protected readonly serverOptions = computed(() => [
+    { value: "", label: "All servers" },
+    ...this.servers.servers().map((server) => ({ value: server.id, label: server.name })),
+  ]);
   protected readonly needsModel = this.prices.needsModel;
   /** Totals of the selected message's session. */
   protected readonly usage = signal<SessionUsage | null>(null);
@@ -233,7 +262,7 @@ export class InspectorPanel implements OnInit {
   }
 
   protected value(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement).value;
   }
 
   protected setFilter(partial: Parameters<InspectorStore["setFilter"]>[0]): void {

@@ -1,26 +1,38 @@
 <section class="inspector">
   <div class="filters">
-    <select aria-label="Server" (change)="setFilter({ serverId: value($event) })">
-      <option value="">All servers</option>
-      @for (server of servers.servers(); track server.id) {
-        <option [value]="server.id" [selected]="store.filter().serverId === server.id">
-          {{ server.name }}
-        </option>
-      }
-    </select>
-    <select aria-label="Method" (change)="setFilter({ method: value($event) })">
-      <option value="">Any method</option>
-      @for (method of methods; track method) {
-        <option [value]="method" [selected]="store.filter().method === method">{{ method }}</option>
-      }
-    </select>
-    <select aria-label="Direction" (change)="setFilter({ direction: $any(value($event)) })">
-      <option value="">Both directions</option>
-      <option value="out" [selected]="store.filter().direction === 'out'">Requests we send</option>
-      <option value="in" [selected]="store.filter().direction === 'in'">Received</option>
-    </select>
+    <hx-select
+      class="filter"
+      size="small"
+      ariaLabel="Server"
+      optionLabel="label"
+      optionValue="value"
+      [options]="serverOptions()"
+      [value]="store.filter().serverId"
+      (valueChange)="setFilter({ serverId: $any($event) })"
+    />
+    <hx-select
+      class="filter"
+      size="small"
+      ariaLabel="Method"
+      optionLabel="label"
+      optionValue="value"
+      [options]="methodOptions"
+      [value]="store.filter().method"
+      (valueChange)="setFilter({ method: $any($event) })"
+    />
+    <hx-select
+      class="filter"
+      size="small"
+      ariaLabel="Direction"
+      optionLabel="label"
+      optionValue="value"
+      [options]="directionOptions"
+      [value]="store.filter().direction"
+      (valueChange)="setFilter({ direction: $any($event) })"
+    />
     <label class="check"
       ><input
+        hx-checkbox
         type="checkbox"
         [checked]="store.filter().errorsOnly"
         (change)="setFilter({ errorsOnly: !store.filter().errorsOnly })"
@@ -28,6 +40,9 @@
       Errors</label
     >
     <input
+      hx-input
+      size="small"
+      class="filter"
       type="search"
       placeholder="Search payloads"
       aria-label="Search payloads"
@@ -35,18 +50,47 @@
       (change)="setFilter({ search: value($event) })"
     />
     <button
+      hx-button
       type="button"
-      class="ghost"
+      size="small"
+      variant="text"
+      severity="secondary"
       (click)="store.clearView()"
       title="Empty the view (recorded data is kept)"
     >
       Clear
     </button>
-    <button type="button" class="ghost" (click)="exportOpen.set(true)">Export session…</button>
-    <button type="button" class="ghost" [disabled]="importing()" (click)="importSession()">
+    <button
+      hx-button
+      type="button"
+      size="small"
+      variant="text"
+      severity="secondary"
+      (click)="exportOpen.set(true)"
+    >
+      Export session…
+    </button>
+    <button
+      hx-button
+      type="button"
+      size="small"
+      variant="text"
+      severity="secondary"
+      [disabled]="importing()"
+      (click)="importSession()"
+    >
       Import session…
     </button>
-    <button type="button" class="ghost" (click)="sessionsOpen.set(true)">Sessions…</button>
+    <button
+      hx-button
+      type="button"
+      size="small"
+      variant="text"
+      severity="secondary"
+      (click)="sessionsOpen.set(true)"
+    >
+      Sessions…
+    </button>
   </div>
 
   @if (needsModel()) {
@@ -59,17 +103,35 @@
   @if (openedSession(); as shownSession) {
     <p class="count session-shown" role="status">
       Showing {{ shownSession }}
-      <button type="button" class="ghost" (click)="showAll()">Show all sessions</button>
+      <button
+        hx-button
+        type="button"
+        size="small"
+        variant="text"
+        severity="secondary"
+        (click)="showAll()"
+      >
+        Show all sessions
+      </button>
     </p>
   }
 
   <div class="count muted">
     {{ store.messages().length }} messages
     @if (!follow()) {
-      <button type="button" class="ghost" (click)="jumpToEnd()">↓ Follow</button>
+      <button
+        hx-button
+        type="button"
+        size="small"
+        variant="text"
+        severity="secondary"
+        (click)="jumpToEnd()"
+      >
+        ↓ Follow
+      </button>
     }
     @if (store.comparison()) {
-      <button type="button" class="primary" (click)="compareOpen.set(true)">
+      <button hx-button type="button" size="small" (click)="compareOpen.set(true)">
         Compare 2 messages
       </button>
     } @else if (store.selectedIds().length === 1) {
@@ -88,15 +150,13 @@
   >
     <ng-template #row let-message>
       @let info = label(message);
-      <div
+      <button
+        hx-list-row
+        type="button"
         class="msg"
-        [class.selected]="selectedIds().has(message.id)"
+        [selected]="selectedIds().has(message.id)"
         [class.error]="message.isError"
-        [class.out]="message.direction === 'out'"
         (click)="click(message, $event)"
-        (keydown.enter)="store.select(message.id, false)"
-        tabindex="0"
-        role="button"
       >
         <span class="time mono muted">{{ clock(message.ts) }}</span>
         <span class="dir" [title]="message.direction === 'out' ? 'sent' : 'received'">{{
@@ -128,7 +188,7 @@
           }}</span>
         }
         <span class="meta muted">{{ bytes(message.bytes) }}</span>
-      </div>
+      </button>
     </ng-template>
   </app-virtual-list>
 
@@ -138,10 +198,24 @@
         <strong>Comparison</strong>
         <span class="muted">{{ clock(c.left.ts) }} ↔ {{ clock(c.right.ts) }}</span>
         <label class="check"
-          ><input type="checkbox" [checked]="ignoreId()" (change)="ignoreId.set(!ignoreId())" />
+          ><input
+            hx-checkbox
+            type="checkbox"
+            [checked]="ignoreId()"
+            (change)="ignoreId.set(!ignoreId())"
+          />
           Ignore request id</label
         >
-        <button type="button" class="ghost" (click)="closeCompare()">Close</button>
+        <button
+          hx-button
+          type="button"
+          size="small"
+          variant="text"
+          severity="secondary"
+          (click)="closeCompare()"
+        >
+          Close
+        </button>
       </div>
       <app-json-diff
         [before]="c.leftJson"
@@ -167,8 +241,11 @@
         </span>
         @if (actions().has("countExactly")) {
           <button
+            hx-button
             type="button"
-            class="ghost"
+            size="small"
+            variant="text"
+            severity="secondary"
             [disabled]="counting()"
             title="Sends this message's content to Anthropic's token counting endpoint (needs an Anthropic API key on the Providers page)"
             (click)="countExactly(d.message)"
@@ -177,7 +254,16 @@
           </button>
         }
         @if (actions().has("copy")) {
-          <button type="button" class="ghost" (click)="copy(d.text)">Copy JSON</button>
+          <button
+            hx-button
+            type="button"
+            size="small"
+            variant="text"
+            severity="secondary"
+            (click)="copy(d.text)"
+          >
+            Copy JSON
+          </button>
         }
       </div>
       @if (matchMark(d.message); as match) {
