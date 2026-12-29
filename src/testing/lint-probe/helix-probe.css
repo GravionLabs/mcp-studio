@@ -1,4 +1,4 @@
-/* Lint probe (#520): one deliberate violation per Stylelint rule of the helix ratchet. */
+/* Lint probe (#520): one deliberate violation per Stylelint rule of `stylelint.config.mjs`. */
 .hex {
   color: #fff;
 }

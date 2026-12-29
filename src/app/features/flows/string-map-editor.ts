@@ -15,18 +15,7 @@ import { HxButton, HxField, HxInput } from "@gravionlabs/helix-ui";
   imports: [HxButton, HxField, HxInput],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./string-map-editor.html",
-  styles: `
-    .row {
-      display: flex;
-      gap: var(--h-space-1);
-      margin-bottom: var(--h-space-1);
-    }
-
-    .wide {
-      flex: 1;
-      min-width: 0;
-    }
-  `,
+  styleUrl: "./string-map-editor.css",
 })
 export class StringMapEditor {
   readonly value = input.required<Record<string, string>>();

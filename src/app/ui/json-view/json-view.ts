@@ -5,19 +5,7 @@ import { ChangeDetectionStrategy, Component, computed, input } from "@angular/co
   selector: "app-json-view",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./json-view.html",
-  styles: `
-    .json {
-      margin: 0;
-      padding: var(--h-space-2);
-      overflow: auto;
-      max-height: var(--json-max-height, 320px);
-      background: var(--h-content-background);
-      border: 1px solid var(--h-content-border-color);
-      border-radius: var(--h-content-border-radius);
-      white-space: pre-wrap;
-      word-break: break-word;
-    }
-  `,
+  styleUrl: "./json-view.css",
 })
 export class JsonView {
   readonly value = input<unknown>();
