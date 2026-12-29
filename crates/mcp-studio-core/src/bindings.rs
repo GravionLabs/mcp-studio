@@ -70,7 +70,6 @@ use crate::{
     tokens::{CountingStatus, TokenSource},
     tool_definitions::{DefinitionChanges, ToolChange, ToolChangeKind},
     trace::{Span, SpanFilter, SpanKind, SpanStatus},
-    update::UpdateInfo,
     workspace::{MissingSecret, TableChanges, WorkspaceChanges},
 };
 
@@ -177,7 +176,6 @@ pub fn ipc_types() -> Types {
         .register::<RunSummary>()
         .register::<StepRun>()
         .register::<StepStatus>()
-        .register::<UpdateInfo>()
         .register::<TokenSource>()
         .register::<CountingStatus>()
         .register::<Price>()

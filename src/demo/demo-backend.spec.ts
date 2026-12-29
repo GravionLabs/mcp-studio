@@ -41,7 +41,6 @@ async function readEveryView(ipc: TauriIpcService) {
     perServer,
     await Promise.all([
       ipc.appInfo(),
-      ipc.updateCheck(),
       ipc.demoServerPath(),
       ipc.environmentList(),
       ipc.proxySetEnvironment(null),

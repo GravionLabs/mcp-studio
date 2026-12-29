@@ -241,6 +241,9 @@ importers:
       '@gravionlabs/helix-code':
         specifier: 23.23.0
         version: 23.23.0(29860e616b9e651084ee1da2e4bfe0d7)
+      '@gravionlabs/helix-tauri':
+        specifier: 23.23.0
+        version: 23.23.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(@gravionlabs/helix-app@23.23.0(dc8563448c7cf05cc7797c4742000dd1))(@tauri-apps/api@2.12.0)
       '@gravionlabs/helix-ui':
         specifier: 23.23.0
         version: 23.23.0(3750cdf5b39bc9c0efa4202f92e5fddd)
@@ -1050,6 +1053,14 @@ packages:
       '@angular-eslint/template-parser': ^22
       eslint: ^10
       stylelint: ^18
+
+  '@gravionlabs/helix-tauri@23.23.0':
+    resolution: {integrity: sha512-OCAmjjaEBGsenvtAqIqR4rFgwNr6/MjxoRgcvvLy7JuD+6nUFSTw+jjo5A4VUgDzpcRpqsHWjKMD95GU+47qeQ==}
+    peerDependencies:
+      '@angular/common': '>=22'
+      '@angular/core': '>=22'
+      '@gravionlabs/helix-app': '>=0.1.0'
+      '@tauri-apps/api': '>=2'
 
   '@gravionlabs/helix-ui@23.23.0':
     resolution: {integrity: sha512-qf2OAQoLX0LNRnC4Rk6+Nv0hAnDk5wgZh2BwZ6Y+2Q4+QMBMMKUHmi8vEVp4kQJjkMwCT0qCGBDNfOMypo0mbQ==}
@@ -4704,6 +4715,14 @@ snapshots:
       '@angular-eslint/template-parser': 22.5.0(eslint@10.11.0(supports-color@8.1.1))(typescript@6.0.3)
       eslint: 10.11.0(supports-color@8.1.1)
       stylelint: 18.2.0
+
+  '@gravionlabs/helix-tauri@23.23.0(@angular/common@22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(rxjs@7.8.2))(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(@gravionlabs/helix-app@23.23.0(dc8563448c7cf05cc7797c4742000dd1))(@tauri-apps/api@2.12.0)':
+    dependencies:
+      '@angular/common': 22.3.0(@angular/core@22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2))(rxjs@7.8.2)
+      '@angular/core': 22.3.0(@angular/compiler@22.3.0)(rxjs@7.8.2)
+      '@gravionlabs/helix-app': 23.23.0(dc8563448c7cf05cc7797c4742000dd1)
+      '@tauri-apps/api': 2.12.0
+      tslib: 2.8.1
 
   '@gravionlabs/helix-ui@23.23.0(3750cdf5b39bc9c0efa4202f92e5fddd)':
     dependencies:

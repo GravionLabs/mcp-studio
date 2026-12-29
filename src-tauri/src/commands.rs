@@ -56,7 +56,6 @@ use mcp_studio_core::{
     tokens::{self, CountingStatus},
     tool_definitions::DefinitionChanges,
     trace::{query_spans, Span, SpanFilter},
-    update::UpdateInfo,
     workspace::{self, WorkspaceChanges},
 };
 use std::collections::BTreeMap;
@@ -64,7 +63,6 @@ use std::sync::Arc;
 
 use mcp_studio_core::oauth::UrlOpener;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_updater::UpdaterExt;
 
 use crate::{
     error::{CommandError, CommandResult},
@@ -114,44 +112,6 @@ pub fn mcp_registry_open_link(app: AppHandle, url: String) -> CommandResult<()> 
     crate::sink::BrowserOpener { app }
         .open(url.as_str())
         .map_err(CommandError)
-}
-
-/// Asks the update server whether a newer version exists. The update is kept for [`update_install`].
-#[tauri::command]
-pub async fn update_check(
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> CommandResult<Option<UpdateInfo>> {
-    let update = app
-        .updater()
-        .map_err(|e| CommandError(e.to_string()))?
-        .check()
-        .await
-        .map_err(|e| CommandError(format!("Could not check for updates: {e}")))?;
-    let info = update.as_ref().map(|u| UpdateInfo {
-        version: u.version.clone(),
-        current_version: u.current_version.clone(),
-        notes: u.body.clone(),
-        date: u.date.map(|d| d.to_string()),
-    });
-    *state.pending_update.lock().unwrap() = update;
-    Ok(info)
-}
-
-/// Downloads and installs the update found by the last check. The app restarts to finish it.
-#[tauri::command]
-pub async fn update_install(app: AppHandle, state: State<'_, AppState>) -> CommandResult<()> {
-    let update = state.pending_update.lock().unwrap().take();
-    let Some(update) = update else {
-        return Err(CommandError(
-            "There is no update to install; check for updates first".into(),
-        ));
-    };
-    update
-        .download_and_install(|_, _| {}, || {})
-        .await
-        .map_err(|e| CommandError(format!("Could not install the update: {e}")))?;
-    app.restart()
 }
 
 #[tauri::command]

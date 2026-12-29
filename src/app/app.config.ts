@@ -1,7 +1,8 @@
 import type { ApplicationConfig } from "@angular/core";
 import { provideBrowserGlobalErrorListeners } from "@angular/core";
 import { provideRouter, withComponentInputBinding, withHashLocation } from "@angular/router";
-import { provideHxSettings } from "@gravionlabs/helix-app";
+import { HX_UPDATE_AUTO_CHECK, provideHxSettings } from "@gravionlabs/helix-app";
+import { provideTauriUpdater } from "@gravionlabs/helix-tauri";
 import { provideHxTheme } from "@gravionlabs/helix-ui";
 import { routes } from "./app.routes";
 import { backendProviders } from "./core/backend-providers";
@@ -16,6 +17,9 @@ export const appConfig: ApplicationConfig = {
     provideHxTheme({ storageKey: THEME_STORAGE_KEY, mode: initialColorMode(localStore()) }),
     // The shared "Appearance" page of the settings view; it uses the same HxTheme as the toolbar (#342).
     provideHxSettings(),
+    provideTauriUpdater(),
+    // The app contacts no server on its own: only a click in the status bar looks for an update.
+    { provide: HX_UPDATE_AUTO_CHECK, useValue: () => false },
     ...backendProviders,
   ],
 };
