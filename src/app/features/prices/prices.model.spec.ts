@@ -36,18 +36,25 @@ describe("draftToPrice", () => {
     expect(draftToPrice(draft)).toMatchObject({ cacheReadPerMtok: 0.3, cacheWritePerMtok: 0.5 });
   });
 
-  it("reports what is missing or wrong", () => {
-    expect(draftToPrice(emptyDraft())).toBe("Model is required");
-    expect(draftToPrice({ ...emptyDraft(), model: "m" })).toBe("Input price is required");
-    expect(draftToPrice({ ...emptyDraft(), model: "m", input: "1" })).toBe(
-      "Output price is required",
-    );
-    expect(draftToPrice({ ...emptyDraft(), model: "m", input: "-1", output: "1" })).toContain(
-      "zero or more",
-    );
-    expect(draftToPrice({ ...emptyDraft(), model: "m", input: "x", output: "1" })).toContain(
-      "Input price must be",
-    );
+  it("reports what is missing at each field", () => {
+    expect(draftToPrice(emptyDraft())).toEqual({
+      errors: {
+        model: "Model is required",
+        input: "Input price is required",
+        output: "Output price is required",
+      },
+    });
+  });
+
+  it("reports each wrong amount at its field", () => {
+    const draft = { ...emptyDraft(), model: "m", input: "-1", output: "1,5", cacheRead: "x" };
+    expect(draftToPrice(draft)).toEqual({
+      errors: {
+        input: "Input price must be a number of zero or more",
+        output: "Output price must be a number of zero or more",
+        cacheRead: "Cache read price must be a number of zero or more",
+      },
+    });
   });
 
   it("round-trips through toDraft", () => {
