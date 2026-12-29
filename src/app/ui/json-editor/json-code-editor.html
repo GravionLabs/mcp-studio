@@ -1,0 +1,11 @@
+<!-- A new seed gives a new editor, so that Undo cannot go back behind a text set from outside. -->
+@for (current of [seed()]; track current.id) {
+  <hx-code-editor
+    path="value.json"
+    [value]="current.text"
+    [extensions]="extensions"
+    [aria-label]="label()"
+    [aria-labelledby]="labelledby()"
+    (valueChange)="valueChange.emit($event)"
+  />
+}

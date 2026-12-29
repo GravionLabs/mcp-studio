@@ -1,25 +1,56 @@
-@if (queue()[0]; as event) {
-  <div class="backdrop" role="presentation">
-    <div class="dialog" role="alertdialog" aria-modal="true" aria-label="Allow this tool call?">
-      <h3>Allow this tool call?</h3>
-      <p>
-        The flow <strong>{{ event.request.stepId }}</strong> wants to call
-        <strong class="mono">{{ describeCall(event.request) }}</strong
-        >.
-      </p>
-      <pre class="args mono">{{ describeArguments(event.request) }}</pre>
-      @if (queue().length > 1) {
-        <p class="muted">{{ queue().length - 1 }} more waiting.</p>
-      }
-      <div class="actions">
-        <button type="button" class="danger" (click)="answer(event, 'deny')">Deny</button>
-        <span class="spacer"></span>
-        <button type="button" (click)="answer(event, 'allow_server')">
-          Always allow {{ event.request.server }}
-        </button>
-        <button type="button" (click)="answer(event, 'allow_tool')">Always allow this tool</button>
-        <button type="button" class="primary" (click)="answer(event, 'allow')">Allow once</button>
-      </div>
-    </div>
-  </div>
+<!-- A dialog of its own for each question, so that the focus starts on "Deny" again. -->
+@for (event of queue().slice(0, 1); track event.id) {
+  <!-- A navigation closes dialogs: a question that is still waiting opens again. -->
+  <hx-dialog
+    #dialog
+    header="Allow this tool call?"
+    width="35rem"
+    [visible]="true"
+    [closable]="false"
+    [closeOnEscape]="false"
+    (hidden)="dialog.visible.set(true)"
+  >
+    <p>
+      The flow <strong>{{ event.request.stepId }}</strong> wants to call
+      <strong class="mono">{{ describeCall(event.request) }}</strong
+      >.
+    </p>
+    <pre class="args mono">{{ describeArguments(event.request) }}</pre>
+    @if (queue().length > 1) {
+      <p class="muted">{{ queue().length - 1 }} more waiting.</p>
+    }
+    <button
+      hxDialogFooterStart
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="danger"
+      (click)="answer(event, 'deny')"
+    >
+      Deny
+    </button>
+    <button
+      hxDialogFooter
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="secondary"
+      (click)="answer(event, 'allow_server')"
+    >
+      Always allow {{ event.request.server }}
+    </button>
+    <button
+      hxDialogFooter
+      hx-button
+      type="button"
+      variant="outlined"
+      severity="secondary"
+      (click)="answer(event, 'allow_tool')"
+    >
+      Always allow this tool
+    </button>
+    <button hxDialogFooter hx-button type="button" (click)="answer(event, 'allow')">
+      Allow once
+    </button>
+  </hx-dialog>
 }

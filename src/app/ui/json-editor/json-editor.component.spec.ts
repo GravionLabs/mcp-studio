@@ -1,0 +1,148 @@
+import { Component, signal } from "@angular/core";
+import { TestBed } from "@angular/core/testing";
+import { undo } from "@codemirror/commands";
+import { language } from "@codemirror/language";
+import { forceLinting, forEachDiagnostic } from "@codemirror/lint";
+import { EditorView } from "@codemirror/view";
+import { describe, expect, it } from "vitest";
+import { settle } from "../../../testing/screen";
+import { JsonEditor } from "./json-editor";
+
+/** A caller that keeps what the editor reports, as the playground and the mock entries do. */
+@Component({
+  imports: [JsonEditor],
+  template: `<app-json-editor
+    aria-label="Arguments"
+    [value]="text()"
+    (valueChange)="keep($event)"
+  />`,
+})
+class Caller {
+  readonly text = signal('{"a":1}');
+  readonly events: string[] = [];
+
+  keep(text: string): void {
+    this.events.push(text);
+    this.text.set(text);
+  }
+}
+
+async function open() {
+  const fixture = TestBed.createComponent(Caller);
+  await settle(fixture);
+  const page = fixture.nativeElement as HTMLElement;
+  const content = () => page.querySelector<HTMLElement>(".cm-content") as HTMLElement;
+  const view = () => EditorView.findFromDOM(content()) as EditorView;
+  const shown = () => view().state.doc.toString();
+  const type = async (insert: string, from = 0, to = from) => {
+    view().dispatch({ changes: { from, to, insert }, userEvent: "input.type" });
+    await settle(fixture);
+  };
+  const set = async (text: string) => {
+    fixture.componentInstance.text.set(text);
+    await settle(fixture);
+  };
+  const undoOnce = async () => {
+    undo(view());
+    await settle(fixture);
+  };
+  const { events } = fixture.componentInstance;
+  return { fixture, page, content, view, shown, type, set, undoOnce, events };
+}
+
+/** The linter waits for a pause after a change; this runs it now. */
+async function diagnostics(view: EditorView) {
+  forceLinting(view);
+  await new Promise((resolve) => setTimeout(resolve));
+  const found: { from: number; message: string }[] = [];
+  forEachDiagnostic(view.state, ({ message }, from) => found.push({ from, message }));
+  return found;
+}
+
+describe("the JSON editor", () => {
+  it("shows its text as JSON, the only language", async () => {
+    const { shown, view } = await open();
+
+    expect(shown()).toBe('{"a":1}');
+    expect(view().state.facet(language)?.name).toBe("json");
+  });
+
+  it("gives an event for what the user types and keeps the text over its echo", async () => {
+    const { type, shown, events, view } = await open();
+    const before = view();
+
+    await type(" ", 0);
+
+    expect(events).toEqual([' {"a":1}']);
+    expect(shown()).toBe(' {"a":1}');
+    expect(view()).toBe(before);
+  });
+
+  it("takes a text set from outside without an event", async () => {
+    const { set, shown, events } = await open();
+
+    await set('{"b":2}');
+    expect(shown()).toBe('{"b":2}');
+
+    await set("");
+    expect(shown()).toBe("");
+    expect(events).toEqual([]);
+  });
+
+  it("does not undo behind a text set from outside", async () => {
+    const { type, set, undoOnce, shown, events } = await open();
+    await type("x", 0, 2);
+
+    await set("[1]");
+    await undoOnce();
+    expect(shown()).toBe("[1]");
+
+    await type("2", 2);
+    await undoOnce();
+    await undoOnce();
+    expect(shown()).toBe("[1]");
+    expect(events.at(-1)).toBe("[1]");
+  });
+
+  it("keeps the focus when the text is set from outside", async () => {
+    const { view, set, content } = await open();
+    document.body.append(content().closest("app-json-editor")?.parentElement as HTMLElement);
+    view().focus();
+
+    await set("[]");
+
+    expect(document.activeElement).toBe(content());
+    document.body.replaceChildren();
+  });
+
+  it("marks invalid JSON at its place with a message, until it is valid", async () => {
+    const { set, view, page } = await open();
+
+    await set('{"a":1,}');
+    const [problem] = await diagnostics(view());
+
+    expect(problem?.from).toBe(7);
+    expect(problem?.message).toContain("JSON");
+    expect(page.querySelector(".cm-gutter-lint")).not.toBeNull();
+
+    await set('{"a":1}');
+    expect(await diagnostics(view())).toEqual([]);
+  });
+
+  it("puts the caller's name on the text box, not on the element around it", async () => {
+    const { content, page } = await open();
+
+    expect(content().getAttribute("aria-label")).toBe("Arguments");
+    expect(page.querySelector("app-json-editor")?.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("leaves Tab to move the focus on", async () => {
+    const { content, shown } = await open();
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+
+    content().dispatchEvent(tab);
+
+    expect(tab.defaultPrevented).toBe(false);
+    expect(shown()).toBe('{"a":1}');
+  });
+});

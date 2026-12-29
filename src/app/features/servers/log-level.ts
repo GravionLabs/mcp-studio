@@ -1,4 +1,13 @@
-import { ChangeDetectionStrategy, Component, effect, inject, input, signal } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  signal,
+} from "@angular/core";
+import { HxSelect } from "@gravionlabs/helix-ui";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 
@@ -20,6 +29,7 @@ export const LOG_LEVELS = [
  */
 @Component({
   selector: "app-log-level",
+  imports: [HxSelect],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./log-level.html",
   styleUrl: "./log-level.css",
@@ -30,10 +40,14 @@ export class LogLevel {
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
 
-  protected readonly levels = LOG_LEVELS;
   protected readonly supported = signal(false);
   /** The level sent in this session, or `null` when none was sent (the server's default applies). */
   protected readonly current = signal<string | null>(null);
+  /** The server's default cannot be chosen again once a level was sent. */
+  protected readonly options = computed(() => [
+    { label: "server default", value: "", disabled: this.current() !== null },
+    ...LOG_LEVELS.map((level) => ({ label: level, value: level, disabled: false })),
+  ]);
 
   constructor() {
     effect(() => {
@@ -51,9 +65,8 @@ export class LogLevel {
     });
   }
 
-  protected async choose(event: Event): Promise<void> {
-    const level = (event.target as HTMLSelectElement).value;
-    if (level === "") return;
+  protected async choose(level: unknown): Promise<void> {
+    if (typeof level !== "string" || level === "") return;
     try {
       await this.ipc.serverSetLogLevel(this.serverId(), level);
       this.current.set(level);
