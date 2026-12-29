@@ -1,8 +1,10 @@
 // The commands of the palette and what was used last, without I/O beside the given store.
 
 import type { HxCommand } from "@gravionlabs/helix-app";
+import type { SavedRequest, ServerDefinition, ToolInfo } from "../../core/bindings";
 import type { KeyValueStore } from "../../core/storage";
 import { ACTIVITY_PAGES } from "../../ui/activity-bar/activity-bar.items";
+import type { FolderOption } from "../collections/collections.model";
 
 const RECENT_KEY = "mcp-studio.palette.recent";
 
@@ -54,6 +56,115 @@ export function fixedCommands(deps: CommandDeps): readonly HxCommand[] {
       run: () => deps.palette.open(),
     },
   ];
+}
+
+/** A command for something the user made: it opens a route. */
+export interface EntryCommand extends HxCommand {
+  readonly path: readonly string[];
+  readonly queryParams?: Record<string, string>;
+}
+
+export type OpenRoute = (path: readonly string[], queryParams?: Record<string, string>) => unknown;
+
+function entry(command: Omit<EntryCommand, "run">, open: OpenRoute): EntryCommand {
+  return { ...command, run: () => open(command.path, command.queryParams) };
+}
+
+export function serverCommands(
+  servers: readonly ServerDefinition[],
+  open: OpenRoute,
+): readonly EntryCommand[] {
+  return servers.map(({ id, name }) =>
+    entry({ id: `server:${id}`, title: name, group: "Servers", path: ["/servers", id] }, open),
+  );
+}
+
+/** The tools of the given servers; `toolsOf` answers with none for a server that offers none now. */
+export function toolCommands(
+  servers: readonly ServerDefinition[],
+  toolsOf: (serverId: string) => readonly ToolInfo[],
+  open: OpenRoute,
+): readonly EntryCommand[] {
+  return servers.flatMap((server) =>
+    toolsOf(server.id).map((tool) =>
+      entry(
+        {
+          id: `tool:${server.id}:${tool.name}`,
+          title: tool.title || tool.name,
+          keywords: [tool.name],
+          detail: server.name,
+          group: "Tools",
+          path: ["/servers", server.id, "tools", tool.name],
+        },
+        open,
+      ),
+    ),
+  );
+}
+
+/**
+ * The saved requests that call a tool of one of the servers. The store of the collections keeps the
+ * requests of a deleted server until its next load, so they are left out here.
+ */
+export function requestCommands(
+  requests: readonly SavedRequest[],
+  folders: readonly FolderOption[],
+  servers: readonly ServerDefinition[],
+  open: OpenRoute,
+): readonly EntryCommand[] {
+  const paths = new Map(folders.map(({ id, label }) => [id, label]));
+  const known = new Set(servers.map((server) => server.id));
+  return requests.flatMap(({ id, name, serverId, toolName, collectionId }) => {
+    if (!toolName || !known.has(serverId)) return [];
+    const folder = paths.get(collectionId);
+    return entry(
+      {
+        id: `request:${id}`,
+        title: name,
+        detail: folder,
+        // The palette does not search the detail.
+        keywords: folder ? [folder] : [],
+        group: "Saved requests",
+        path: ["/servers", serverId, "tools", toolName],
+        queryParams: { request: id },
+      },
+      open,
+    );
+  });
+}
+
+export interface CommandDiff {
+  readonly add: readonly EntryCommand[];
+  readonly replace: readonly EntryCommand[];
+  /** Ids. */
+  readonly remove: readonly string[];
+}
+
+/** What a command shows and where it leads; `run` is a new function every time. */
+const content = (command: EntryCommand) =>
+  JSON.stringify([
+    command.title,
+    command.detail,
+    command.group,
+    command.keywords,
+    command.path,
+    command.queryParams,
+  ]);
+
+/** What turns the registered commands into the wanted ones. Of two with one id, the last counts. */
+export function diffCommands(
+  registered: ReadonlyMap<string, EntryCommand>,
+  wanted: readonly EntryCommand[],
+): CommandDiff {
+  const next = new Map(wanted.map((command) => [command.id, command]));
+  const add: EntryCommand[] = [];
+  const replace: EntryCommand[] = [];
+  for (const [id, command] of next) {
+    const current = registered.get(id);
+    if (!current) add.push(command);
+    else if (content(current) !== content(command)) replace.push(command);
+  }
+  return { add, replace, remove: [...registered.keys()].filter((id) => !next.has(id)) };
 }
 
 /** The ids of the commands used last, the newest first; empty unless a list of strings is stored. */

@@ -1,12 +1,29 @@
-import { Service, effect, inject } from "@angular/core";
+import { Service, computed, effect, inject, untracked } from "@angular/core";
 import { Router } from "@angular/router";
 import { HxCommandRegistry, HxPaletteRegistry } from "@gravionlabs/helix-app";
+import { ConnectionStatusService } from "../../core/connection-status.service";
 import { KEY_VALUE_STORE } from "../../core/storage";
 import { ThemeService } from "../../core/theme.service";
+import { ToastService } from "../../core/toast.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
-import { fixedCommands, readRecent, writeRecent } from "./commands.model";
+import { CollectionsStore } from "../collections/collections.store";
+import { ExplorerStore } from "../explorer/explorer.store";
+import { ServersStore } from "../servers/servers.store";
+import type { EntryCommand, OpenRoute } from "./commands.model";
+import {
+  diffCommands,
+  fixedCommands,
+  readRecent,
+  requestCommands,
+  serverCommands,
+  toolCommands,
+  writeRecent,
+} from "./commands.model";
 
-/** Registers the commands of the app with Helix and keeps what the palette ran last. */
+/**
+ * Registers the commands of the app with Helix, one for every server, tool of a connected server and
+ * saved request too, and keeps what the palette ran last.
+ */
 @Service()
 export class StudioCommands {
   private readonly router = inject(Router);
@@ -15,6 +32,26 @@ export class StudioCommands {
   private readonly palette = inject(HxPaletteRegistry);
   private readonly registry = inject(HxCommandRegistry);
   private readonly store = inject(KEY_VALUE_STORE);
+  private readonly servers = inject(ServersStore);
+  private readonly collections = inject(CollectionsStore);
+  private readonly explorer = inject(ExplorerStore);
+  private readonly status = inject(ConnectionStatusService);
+  private readonly toasts = inject(ToastService);
+  private readonly registered = new Map<string, { command: EntryCommand; remove: () => void }>();
+
+  private readonly entries = computed(() => {
+    const servers = this.servers.servers();
+    const open: OpenRoute = (path, queryParams) => this.router.navigate([...path], { queryParams });
+    return [
+      ...serverCommands(servers, open),
+      ...toolCommands(
+        servers,
+        (id) => (this.isConnected(id) ? this.explorer.currentTools(id) : []),
+        open,
+      ),
+      ...requestCommands(this.collections.requests(), this.collections.options(), servers, open),
+    ];
+  });
 
   readonly fixed = fixedCommands({
     navigate: (url) => this.router.navigateByUrl(url),
@@ -27,5 +64,39 @@ export class StudioCommands {
     for (const command of this.fixed) this.registry.register(command);
     this.palette.recent.set(readRecent(this.store));
     effect(() => writeRecent(this.store, this.palette.recent()));
+    effect(() => {
+      const wanted = this.entries();
+      // The registry calls read the signal they write, so they must not be dependencies.
+      untracked(() => this.apply(wanted));
+    });
+    effect(() => {
+      if (this.palette.opened() > 0) untracked(() => this.loadTools());
+    });
+    this.explorer
+      .listen()
+      .catch((error: unknown) => this.toasts.fail("Could not listen for list changes", error));
+  }
+
+  private isConnected(serverId: string): boolean {
+    return this.status.stateOf(serverId) === "connected";
+  }
+
+  private loadTools(): void {
+    for (const { id } of this.servers.servers()) {
+      // A failure stays in the snapshot of that server.
+      if (this.isConnected(id)) void this.explorer.ensureLoaded(id);
+    }
+  }
+
+  private apply(wanted: readonly EntryCommand[]): void {
+    const current = new Map([...this.registered].map(([id, entry]) => [id, entry.command]));
+    const { add, replace, remove } = diffCommands(current, wanted);
+    for (const id of remove) {
+      this.registered.get(id)?.remove();
+      this.registered.delete(id);
+    }
+    for (const command of [...add, ...replace]) {
+      this.registered.set(command.id, { command, remove: this.registry.register(command) });
+    }
   }
 }

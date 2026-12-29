@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import type { SavedRequest, ServerDefinition, ToolInfo } from "../../core/bindings";
 import { memoryStore } from "../../core/storage";
-import { fixedCommands, readRecent, writeRecent } from "./commands.model";
+import {
+  diffCommands,
+  fixedCommands,
+  readRecent,
+  requestCommands,
+  serverCommands,
+  toolCommands,
+  writeRecent,
+} from "./commands.model";
 
 function deps(open = false) {
   return {
@@ -67,6 +76,113 @@ describe("fixedCommands", () => {
     expect(open(false).shortcut).toBe("Mod+K");
     expect(open(false).enabled?.()).toBe(true);
     expect(open(true).enabled?.()).toBe(false);
+  });
+});
+
+const server = (id: string, name: string) => ({ id, name }) as ServerDefinition;
+const request = (patch: Partial<SavedRequest>) =>
+  ({
+    id: "r1",
+    name: "Echo hi",
+    serverId: "a",
+    toolName: "echo",
+    collectionId: "c",
+    ...patch,
+  }) as SavedRequest;
+const SERVERS = [server("a", "Alpha"), server("b", "Beta")];
+const FOLDERS = [{ id: "c", label: "Smoke / Basics" }];
+
+describe("serverCommands", () => {
+  it("has one command per server that opens its page", () => {
+    const open = vi.fn();
+    const commands = serverCommands(SERVERS, open);
+
+    expect(commands.map(({ id, title }) => [id, title])).toEqual([
+      ["server:a", "Alpha"],
+      ["server:b", "Beta"],
+    ]);
+    commands[1]!.run();
+    expect(open).toHaveBeenCalledWith(["/servers", "b"], undefined);
+    expect(serverCommands([], open)).toEqual([]);
+  });
+});
+
+describe("toolCommands", () => {
+  it("tells equal tool names apart by server and is found by title and name", () => {
+    const open = vi.fn();
+    const tools: Record<string, ToolInfo[]> = {
+      a: [{ name: "a/b?", title: "Ask" }],
+      b: [{ name: "a/b?" }],
+    };
+    const commands = toolCommands(SERVERS, (id) => tools[id] ?? [], open);
+
+    expect(commands).toMatchObject([
+      { id: "tool:a:a/b?", title: "Ask", keywords: ["a/b?"], detail: "Alpha" },
+      { id: "tool:b:a/b?", title: "a/b?", keywords: ["a/b?"], detail: "Beta" },
+    ]);
+    commands[0]!.run();
+    expect(open).toHaveBeenCalledWith(["/servers", "a", "tools", "a/b?"], undefined);
+  });
+
+  it("has nothing for a server that offers no tools now", () => {
+    expect(toolCommands(SERVERS, () => [], vi.fn())).toEqual([]);
+  });
+});
+
+describe("requestCommands", () => {
+  it("opens the playground with the request and shows the folder path", () => {
+    const open = vi.fn();
+    const [command] = requestCommands([request({})], FOLDERS, SERVERS, open);
+
+    expect(command).toMatchObject({
+      id: "request:r1",
+      title: "Echo hi",
+      detail: "Smoke / Basics",
+      keywords: ["Smoke / Basics"],
+    });
+    command!.run();
+    expect(open).toHaveBeenCalledWith(["/servers", "a", "tools", "echo"], { request: "r1" });
+  });
+
+  it("leaves out a request without a tool and one of a deleted server", () => {
+    const requests = [request({ toolName: null }), request({ id: "r2", serverId: "gone" })];
+
+    expect(requestCommands(requests, FOLDERS, SERVERS, vi.fn())).toEqual([]);
+  });
+});
+
+describe("diffCommands", () => {
+  const registered = (commands: ReturnType<typeof serverCommands>) =>
+    new Map(commands.map((command) => [command.id, command]));
+
+  it("adds, replaces renamed and removes gone entries, and keeps the unchanged", () => {
+    const before = serverCommands(
+      [server("a", "Alpha"), server("b", "Beta"), server("c", "C")],
+      vi.fn(),
+    );
+    const after = serverCommands(
+      [server("a", "Alpha"), server("b", "Better"), server("d", "D")],
+      vi.fn(),
+    );
+
+    const diff = diffCommands(registered(before), after);
+
+    expect(diff.add.map(({ id }) => id)).toEqual(["server:d"]);
+    expect(diff.replace.map(({ title }) => title)).toEqual(["Better"]);
+    expect(diff.remove).toEqual(["server:c"]);
+  });
+
+  it("replaces a request that calls another tool now", () => {
+    const of = (toolName: string) =>
+      requestCommands([request({ toolName })], FOLDERS, SERVERS, vi.fn());
+
+    expect(diffCommands(registered(of("echo")), of("add")).replace).toHaveLength(1);
+  });
+
+  it("takes one of two entries with the same id", () => {
+    const twice = serverCommands([server("a", "One"), server("a", "Two")], vi.fn());
+
+    expect(diffCommands(new Map(), twice).add.map(({ title }) => title)).toEqual(["Two"]);
   });
 });
 

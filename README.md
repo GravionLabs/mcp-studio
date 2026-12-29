@@ -130,8 +130,10 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
 - **Record real clients**: route Claude Code, Claude Desktop, GitHub Copilot, OpenCode, or another
   client through MCP Studio with a local stdio proxy or HTTP proxy and watch the traffic.
   Ready-made configuration snippets included (see [Record a real client](#record-a-real-client)).
-- **Command palette**: `Ctrl+K` (`Cmd+K` on macOS) finds every page and the common actions
-  (theme, inspector) with fuzzy search; what you used last stands first.
+- **Command palette**: `Ctrl+K` (`Cmd+K` on macOS) finds every page, the common actions
+  (theme, inspector), your servers, the tools of the connected servers and your saved requests with
+  fuzzy search; what you used last stands first. Opening it asks each connected server for its lists,
+  if they are not loaded yet.
 - **Updates**: **Check for updates** in the status bar installs signed updates from GitHub releases.
   Nothing is checked in the background.
 - **Export a session**: **Export session…** in the inspector writes one recorded session to a JSON

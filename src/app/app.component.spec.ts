@@ -7,6 +7,7 @@ import { layOutForFocus, openDialogs, settleDialogs } from "../testing/dialogs";
 import { button, settle, textOf, type } from "../testing/screen";
 import { App } from "./app";
 import { appConfig } from "./app.config";
+import { ConnectionStatusService } from "./core/connection-status.service";
 import { DialogService } from "./core/dialog.service";
 import { routes } from "./app.routes";
 
@@ -217,9 +218,9 @@ describe("App start", () => {
 
 describe("App command palette", () => {
   /** The app with the providers of `appConfig`, which has the key listener. */
-  async function start() {
+  async function start(answers: CannedAnswers = {}) {
     layOutForFocus();
-    ipc = fakeIpc(ANSWERS);
+    ipc = fakeIpc({ ...ANSWERS, ...answers });
     TestBed.configureTestingModule({ providers: [...appConfig.providers, ...ipc.providers] });
     const fixture = TestBed.createComponent(App);
     // Only an attached element can take the focus and send its keys to the document.
@@ -276,6 +277,34 @@ describe("App command palette", () => {
     expect(options()[0]).toBe("Flows");
     expect(textOf(palette()!)).toContain("Recently used");
     expect(localStorage.getItem("mcp-studio.palette.recent")).toBe('["page:flows"]');
+  });
+
+  it("finds a tool of a connected server by typing and opens the playground", async () => {
+    const { router, press, modK, palette, options, search } = await start({
+      serverList: [
+        {
+          id: "s1",
+          name: "Demo server",
+          transport: { type: "stdio", command: "demo", args: [], env: {} },
+        } as never,
+      ],
+      serverDetails: { name: "demo", version: "1", protocolVersion: "x" } as never,
+      toolsList: [{ name: "echo_text", title: "Echo" }],
+      resourcesList: [],
+      resourceTemplatesList: [],
+      promptsList: [],
+      historyList: [],
+    });
+    TestBed.inject(ConnectionStatusService).update({ serverId: "s1", state: "connected" });
+
+    await modK();
+    expect(palette()).toBeDefined();
+    await search("echo_t");
+    expect(options()).toHaveLength(1);
+    expect(options()[0]).toContain("Demo server");
+    await press("Enter");
+
+    expect(router.url).toBe("/servers/s1/tools/echo_text");
   });
 
   it("closes with Escape", async () => {

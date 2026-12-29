@@ -125,4 +125,92 @@ describe("ExplorerStore", () => {
     await store.loadSession("s");
     expect([...store.watched("s")]).toEqual(["test://kept"]);
   });
+
+  /** A store that counts how often it asked for the details. */
+  function counted(failing: () => boolean = () => false) {
+    let asked = 0;
+    const context = create({
+      serverDetails: async () => {
+        asked++;
+        if (failing()) throw new Error("not connected");
+        return { name: "srv", version: "1", protocolVersion: "x" };
+      },
+    });
+    return { ...context, asked: () => asked };
+  }
+  const status = (state: string) => ({ serverId: "s", sessionId: null, state, message: null });
+
+  it("ensureLoaded asks a server that is loaded or loading only once", async () => {
+    const { store, asked } = counted();
+
+    await Promise.all([store.ensureLoaded("s"), store.ensureLoaded("s")]);
+    await store.ensureLoaded("s");
+
+    expect(asked()).toBe(1);
+    expect(store.currentTools("s")).toEqual([tool("a")]);
+  });
+
+  it("ensureLoaded asks again after a failure", async () => {
+    let failing = true;
+    const { store, asked } = counted(() => failing);
+    await store.ensureLoaded("s");
+    expect(store.snapshot("s")).toMatchObject({ loading: false, error: "not connected" });
+    expect(store.currentTools("s")).toEqual([]);
+
+    failing = false;
+    await store.ensureLoaded("s");
+
+    expect(asked()).toBe(2);
+    expect(store.currentTools("s")).toEqual([tool("a")]);
+  });
+
+  it("asks again after the session ended, and offers no tool of the old one", async () => {
+    let failing = false;
+    const { store, send, asked } = counted(() => failing);
+    await store.listen();
+    await store.ensureLoaded("s");
+
+    send("mcp://status", status("disconnected"));
+    expect(store.currentTools("s")).toEqual([]);
+    failing = true;
+    await store.ensureLoaded("s");
+    expect(store.currentTools("s")).toEqual([]);
+    failing = false;
+    await store.ensureLoaded("s");
+
+    expect(asked()).toBe(3);
+    expect(store.currentTools("s")).toEqual([tool("a")]);
+  });
+
+  it("does not take the lists as current when the session ended while they loaded", async () => {
+    const { store, send } = create();
+    await store.listen();
+
+    const loading = store.ensureLoaded("s");
+    send("mcp://status", status("disconnected"));
+    await loading;
+
+    expect(store.currentTools("s")).toEqual([]);
+  });
+
+  it("offers no tool when the changed list cannot be read, and asks again", async () => {
+    let failing = false;
+    const { store, emit } = create({
+      toolsList: async () => {
+        if (failing) throw new Error("no");
+        return [tool("a")];
+      },
+    });
+    await store.listen();
+    await store.ensureLoaded("s");
+
+    failing = true;
+    emit({ serverId: "s", kind: "tools" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(store.currentTools("s")).toEqual([]);
+
+    failing = false;
+    await store.ensureLoaded("s");
+    expect(store.currentTools("s")).toEqual([tool("a")]);
+  });
 });
