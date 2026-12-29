@@ -8,6 +8,7 @@ import {
   signal,
   untracked,
 } from "@angular/core";
+import { HxButton, HxDialog, HxDialogFooter, HxField, HxInput } from "@gravionlabs/helix-ui";
 import type { ClientAnswer, ClientRequest, ClientRequestDone } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -30,7 +31,7 @@ import {
  */
 @Component({
   selector: "app-client-requests",
-  imports: [SchemaForm],
+  imports: [HxButton, HxDialog, HxDialogFooter, HxField, HxInput, SchemaForm],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./client-requests.html",
   styleUrl: "./client-requests.css",
