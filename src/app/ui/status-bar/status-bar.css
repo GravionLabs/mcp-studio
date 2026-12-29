@@ -1,0 +1,7 @@
+/*
+ * Helix lets the start group give way first, to nothing before a long message is cut. It holds the
+ * counts, so it keeps its width and the messages of the end group are cut instead.
+ */
+:host ::ng-deep .hx-status-start {
+  flex-shrink: 0;
+}

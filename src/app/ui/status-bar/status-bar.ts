@@ -8,6 +8,7 @@ import { UpdateService } from "../../core/update.service";
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [HxStatusBar, HxStatusItem],
   templateUrl: "./status-bar.html",
+  styleUrl: "./status-bar.css",
 })
 export class StatusBar {
   protected readonly status = inject(ConnectionStatusService);
