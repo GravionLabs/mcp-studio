@@ -8,12 +8,12 @@ import { ChangeDetectionStrategy, Component, computed, input } from "@angular/co
   styles: `
     .json {
       margin: 0;
-      padding: 8px;
+      padding: var(--h-space-2);
       overflow: auto;
       max-height: var(--json-max-height, 320px);
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: var(--radius);
+      background: var(--h-content-background);
+      border: 1px solid var(--h-content-border-color);
+      border-radius: var(--h-content-border-radius);
       white-space: pre-wrap;
       word-break: break-word;
     }

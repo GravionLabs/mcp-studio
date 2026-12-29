@@ -1,15 +1,25 @@
-import { ChangeDetectionStrategy, Component, computed, input, output } from "@angular/core";
+import type { ElementRef } from "@angular/core";
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  input,
+  output,
+  viewChild,
+} from "@angular/core";
+import { HxButton, HxInput } from "@gravionlabs/helix-ui";
 
 /** Edits a list of name/text pairs, keeping the order. Used for values, outputs, and the like. */
 @Component({
   selector: "app-string-map-editor",
+  imports: [HxButton, HxInput],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./string-map-editor.html",
   styles: `
     .row {
       display: flex;
-      gap: 4px;
-      margin-bottom: 4px;
+      gap: var(--h-space-1);
+      margin-bottom: var(--h-space-1);
     }
 
     .wide {
@@ -23,6 +33,7 @@ export class StringMapEditor {
   readonly keyLabel = input("entry");
   readonly valuePlaceholder = input("{{ steps.id.field }}");
   readonly valueChange = output<Record<string, string>>();
+  private readonly addButton = viewChild.required<ElementRef<HTMLButtonElement>>("addButton");
 
   protected readonly rows = computed(() =>
     Object.entries(this.value()).map(([key, value], index) => ({ key, value, index })),
@@ -45,6 +56,8 @@ export class StringMapEditor {
   }
 
   protected remove(key: string): void {
+    // Rows are tracked by position: only the button of the last row goes away, and the focus with it.
+    if (this.rows().at(-1)?.key === key) this.addButton().nativeElement.focus();
     this.valueChange.emit(
       Object.fromEntries(Object.entries(this.value()).filter(([k]) => k !== key)),
     );

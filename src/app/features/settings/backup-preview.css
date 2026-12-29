@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   align-self: stretch;
-  gap: 8px;
+  gap: var(--h-space-2);
   max-width: 640px;
 }
 
@@ -14,13 +14,13 @@ ul {
 .preview {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  gap: var(--h-space-2);
+  padding: var(--h-space-2) var(--h-space-3);
+  border: 1px solid var(--h-content-border-color);
+  border-radius: var(--h-content-border-radius);
 }
 
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--h-space-2);
 }

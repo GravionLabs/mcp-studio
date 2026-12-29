@@ -2,13 +2,19 @@
   @for (row of rows(); track $index; let i = $index) {
     <div class="row">
       <input
+        hx-input
+        size="small"
+        fluid
         class="mono"
         [value]="row.key"
         [placeholder]="keyPlaceholder()"
         (input)="edit(i, { key: text($event) })"
-        aria-label="Name"
+        [attr.aria-label]="'Name, row ' + (i + 1)"
       />
       <input
+        hx-input
+        size="small"
+        fluid
         class="mono"
         [type]="row.secret ? 'password' : 'text'"
         [value]="row.value"
@@ -19,18 +25,42 @@
         "
         (input)="edit(i, { value: text($event) })"
         autocomplete="off"
-        aria-label="Value"
+        [attr.aria-label]="'Value, ' + rowName(i, row.key)"
       />
       <label class="secret" title="Store the value in the OS keyring">
         <input
+          hx-checkbox
           type="checkbox"
           [checked]="!!row.secret"
           (change)="edit(i, { secret: checked($event) })"
+          [attr.aria-label]="'Secret, ' + rowName(i, row.key)"
         />
         secret
       </label>
-      <button type="button" class="ghost" (click)="remove(i)" aria-label="Remove row">×</button>
+      <button
+        hx-button
+        type="button"
+        size="small"
+        variant="text"
+        severity="secondary"
+        iconOnly
+        [attr.aria-label]="'Remove ' + rowName(i, row.key)"
+        (click)="remove(i)"
+      >
+        ×
+      </button>
     </div>
   }
-  <button type="button" class="add" (click)="add()">+ Add</button>
+  <button
+    #addButton
+    hx-button
+    type="button"
+    class="add"
+    size="small"
+    variant="outlined"
+    severity="secondary"
+    (click)="add()"
+  >
+    + Add
+  </button>
 </div>
