@@ -105,7 +105,7 @@ test is a module there, not a new file directly under `tests/`. Run one topic wi
 condition with `wait_until` of `tests/it/support.rs`, never with a fixed `sleep`.
 
 The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.html)
-(`.oxfmtrc.json`, `pnpm format`) and linted by two tools (ADR 0006 of GravionLabs/skills):
+(`.oxfmtrc.json`, `pnpm format`) and linted by these tools (ADR 0006 of GravionLabs/skills):
 
 - **oxlint** (`.oxlintrc.json`) lints every `.ts` and `.js` file, with type-aware rules
   (`oxlint-tsgolint`) and the Angular class rules (`@angular-eslint/eslint-plugin` as a JS plugin).
@@ -113,11 +113,37 @@ The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.h
 - **ESLint** (`eslint.config.mjs`) lints only the Angular templates (`**/*.html`), because oxlint
   cannot parse them. So every component keeps its template in a `.html` file next to it; an inline
   `template:` outside a spec file fails `mcp-studio/no-inline-template`.
+- **helix-lint** (`eslint.helix.config.mjs`, `stylelint.helix.config.mjs`) checks what the app has
+  to use of Helix, as a ratchet; see [Helix ratchet](#helix-ratchet).
 - A rule that is turned off or lowered carries its reason as a comment in `.oxlintrc.json`.
 - `src/testing/lint-probe/` breaks known rules on purpose and is left out of `pnpm lint`;
-  `src/testing/lint-probe.spec.ts` fails when oxlint or ESLint stops reporting one of them, for
-  example after an update. oxlint, oxfmt and oxlint-tsgolint are pinned to exact versions: raise
+  `src/testing/lint-probe.spec.ts` fails when oxlint, ESLint or helix-lint stops reporting one of
+  them, for example after an update. oxlint, oxfmt and oxlint-tsgolint are pinned to exact versions: raise
   them together and only with a green probe.
+
+### Helix ratchet
+
+`pnpm lint` ends with `scripts/lint/helix-ratchet.mjs`. It runs the ESLint rules of
+[helix-lint](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md) on every template below
+`src/app/`, and its Stylelint rules on every CSS file below `src/` and on the inline `styles` of
+components. One rule is of this repository: `var(--…)` is allowed only for `--h-*` and
+`--json-max-height`. Disable comments are ignored.
+
+The findings that existed when the check was added are recorded in `scripts/lint/helix-baseline/`,
+which mirrors `src/app/`: one JSON file per component with the number of findings per file and rule
+(`src/styles.css` is `styles.json`). A component without findings has no file. The check fails for a
+new finding or a higher count, for a count below the baseline, and for a baseline file whose component
+is gone.
+
+After you fixed findings or removed a component, lower the baseline and commit it:
+
+```bash
+pnpm lint:helix:lower
+```
+
+The command never raises a number or adds an entry. When you move or rename a component, move its
+baseline file along (and rename the file names inside it). **A pull request that raises a number in
+the baseline is not merged**: fix the finding instead.
 
 Types that cross the IPC boundary derive `specta::Type`. After changing them, run `pnpm bindings`
 to regenerate `src/app/core/bindings.ts` (a test fails when it is stale).

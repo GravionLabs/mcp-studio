@@ -1,0 +1,10 @@
+{
+  "suites-page.css": {
+    "declaration-property-value-allowed-list": 1,
+    "declaration-property-value-disallowed-list": 4,
+    "selector-disallowed-list": 1
+  },
+  "suites-page.html": {
+    "helix/no-raw-control": 15
+  }
+}

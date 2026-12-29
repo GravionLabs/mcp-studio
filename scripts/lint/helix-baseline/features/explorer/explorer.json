@@ -1,0 +1,9 @@
+{
+  "explorer.css": {
+    "declaration-property-value-allowed-list": 1,
+    "declaration-property-value-disallowed-list": 18
+  },
+  "explorer.html": {
+    "helix/no-raw-control": 15
+  }
+}

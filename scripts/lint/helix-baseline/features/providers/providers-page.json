@@ -1,0 +1,9 @@
+{
+  "providers-page.css": {
+    "declaration-property-value-disallowed-list": 2,
+    "selector-disallowed-list": 2
+  },
+  "providers-page.html": {
+    "helix/no-raw-control": 18
+  }
+}

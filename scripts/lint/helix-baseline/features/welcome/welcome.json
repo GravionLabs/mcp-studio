@@ -1,0 +1,8 @@
+{
+  "welcome.css": {
+    "declaration-property-value-allowed-list": 1
+  },
+  "welcome.html": {
+    "helix/no-raw-control": 1
+  }
+}

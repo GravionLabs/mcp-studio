@@ -1,0 +1,8 @@
+{
+  "server-form.css": {
+    "declaration-property-value-disallowed-list": 7
+  },
+  "server-form.html": {
+    "helix/no-raw-control": 20
+  }
+}

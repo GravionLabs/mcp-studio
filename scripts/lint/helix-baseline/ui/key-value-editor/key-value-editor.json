@@ -1,0 +1,8 @@
+{
+  "key-value-editor.css": {
+    "declaration-property-value-disallowed-list": 1
+  },
+  "key-value-editor.html": {
+    "helix/no-raw-control": 5
+  }
+}
