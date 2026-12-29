@@ -1,6 +1,7 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { RouterLink } from "@angular/router";
+import { HxButton, HxEmptyState, HxMessage, HxTable } from "@gravionlabs/helix-ui";
 import type { ClientEntry, RoutePreview, UnreadableFile } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -18,7 +19,7 @@ interface PendingRoute {
 /** Routes the servers of other clients through MCP Studio, and puts them back. */
 @Component({
   selector: "app-clients-page",
-  imports: [RouterLink],
+  imports: [HxButton, HxEmptyState, HxMessage, HxTable, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./clients-page.html",
   styleUrl: "./clients-page.css",

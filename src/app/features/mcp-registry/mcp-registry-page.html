@@ -9,6 +9,8 @@
     each in its latest version.
   </p>
   <input
+    hx-input
+    class="search"
     type="search"
     aria-label="Search by name"
     placeholder="Search by name"
@@ -26,17 +28,22 @@
         @for (server of store.servers(); track server.name) {
           <li>
             <button
+              hx-button
               type="button"
+              variant="outlined"
+              [severity]="selected()?.name === server.name ? 'primary' : 'secondary'"
+              fluid
               class="entry"
-              [class.active]="selected()?.name === server.name"
               [attr.aria-pressed]="selected()?.name === server.name"
               (click)="select(server.name)"
             >
-              <span class="name">{{ server.title || server.name }}</span>
-              @if (server.deprecated) {
-                <span class="badge">deprecated</span>
-              }
-              <span class="description muted">{{ server.description }}</span>
+              <span class="entry-text">
+                <span class="name">{{ server.title || server.name }}</span>
+                @if (server.deprecated) {
+                  <hx-tag severity="warn" value="deprecated" />
+                }
+                <span class="description muted">{{ server.description }}</span>
+              </span>
             </button>
           </li>
         }
@@ -45,16 +52,54 @@
       @if (store.loading()) {
         <p class="muted" role="status">Loading…</p>
       } @else if (store.error(); as error) {
-        <div class="problem" role="alert">
+        <hx-message severity="error">
           <p>The MCP Registry could not be read: {{ error }}.</p>
-          <button type="button" (click)="store.retry()">Try again</button>
-        </div>
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="secondary"
+            (click)="store.retry()"
+          >
+            Try again
+          </button>
+        </hx-message>
       } @else {
         @if (store.answered() && store.servers().length === 0 && !store.nextCursor()) {
-          <p class="muted">No server found.</p>
+          <hx-empty-state [title]="'No server found.'">
+            @if (store.query()) {
+              <button
+                hx-button
+                type="button"
+                variant="outlined"
+                severity="secondary"
+                (click)="store.setQuery('')"
+              >
+                Clear search
+              </button>
+            } @else {
+              <button
+                hx-button
+                type="button"
+                variant="outlined"
+                severity="secondary"
+                (click)="store.retry()"
+              >
+                Try again
+              </button>
+            }
+          </hx-empty-state>
         }
         @if (store.nextCursor()) {
-          <button type="button" (click)="store.loadMore()">Load more</button>
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="secondary"
+            (click)="store.loadMore()"
+          >
+            Load more
+          </button>
         }
       }
     </div>
@@ -65,7 +110,7 @@
         <p class="mono">{{ server.name }}</p>
         @if (server.deprecated) {
           <p class="deprecated">
-            <span class="badge">deprecated</span>
+            <hx-tag severity="warn" value="deprecated" />
             {{ server.statusMessage }}
           </p>
         }
@@ -78,9 +123,26 @@
             <li class="offer">
               <span class="mono">{{ line(pack) }}</span>
               @if (pack.draft; as draft) {
-                <button type="button" (click)="add(draft)">Add</button>
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="secondary"
+                  size="small"
+                  (click)="add(draft)"
+                >
+                  Add
+                </button>
               } @else {
-                <button type="button" disabled [attr.aria-describedby]="'blocked-' + $index">
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="secondary"
+                  size="small"
+                  disabled
+                  [attr.aria-describedby]="'blocked-' + $index"
+                >
                   Add
                 </button>
                 <small class="muted" [id]="'blocked-' + $index">Off: {{ pack.blocked }}.</small>
@@ -97,9 +159,26 @@
             <li class="offer">
               <span class="mono">{{ remote.transport }} · {{ remote.url }}</span>
               @if (remote.draft; as draft) {
-                <button type="button" (click)="add(draft)">Add</button>
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="secondary"
+                  size="small"
+                  (click)="add(draft)"
+                >
+                  Add
+                </button>
               } @else {
-                <button type="button" disabled [attr.aria-describedby]="'blocked-remote-' + $index">
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="secondary"
+                  size="small"
+                  disabled
+                  [attr.aria-describedby]="'blocked-remote-' + $index"
+                >
                   Add
                 </button>
                 <small class="muted" [id]="'blocked-remote-' + $index"
@@ -116,7 +195,9 @@
         <p class="repository">
           @if (server.repositoryUrl; as url) {
             @if (isHttps(url)) {
-              <button type="button" class="ghost link" (click)="openLink(url)">{{ url }}</button>
+              <button hx-button type="button" variant="link" class="link" (click)="openLink(url)">
+                {{ url }}
+              </button>
             } @else {
               <span class="mono">{{ url }}</span>
             }
