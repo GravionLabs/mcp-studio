@@ -6,38 +6,21 @@
   padding: 20px;
 }
 
-label,
-.group {
+.transport {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  gap: 16px;
 }
 
-label > span,
-.group > span {
-  color: var(--text-muted);
-}
-
-label.inline,
-.group.inline {
-  flex-direction: row;
+.choice {
+  display: flex;
   align-items: center;
   gap: 6px;
 }
 
-.transport {
-  display: flex;
-  gap: 16px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.problems {
-  margin: 0;
-  padding: 8px 8px 8px 24px;
-  color: var(--danger);
-  border: 1px solid var(--danger);
-  border-radius: var(--radius);
+/* A field keeps its control as narrow as the content; the rows take the whole width. */
+app-key-value-editor {
+  display: block;
+  align-self: stretch;
 }
 
 .actions {
@@ -51,6 +34,7 @@ label.inline,
   gap: 8px;
 
   small {
-    color: var(--text-muted);
+    flex: 1;
+    color: var(--h-text-muted-color);
   }
 }
