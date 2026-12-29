@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { JsonSchema } from "./schema-form.model";
-import { defaultValue, kindOf, prune, resolve, validate } from "./schema-form.model";
+import {
+  defaultValue,
+  formatValue,
+  kindOf,
+  parseNumber,
+  prune,
+  resolve,
+  validate,
+} from "./schema-form.model";
 
 const schema: JsonSchema = {
   type: "object",
@@ -125,5 +133,51 @@ describe("prune", () => {
 
   it("keeps required strings even when empty so validation can flag them", () => {
     expect(prune(schema, { query: "" })).toEqual({ query: "" });
+  });
+});
+
+describe("parseNumber", () => {
+  it.each([
+    ["", undefined],
+    ["  ", undefined],
+    ["0", 0],
+    ["-12", -12],
+    ["1.5", 1.5],
+    [".5", 0.5],
+    ["1.", 1],
+    ["1.50", 1.5],
+    ["000.100", 0.1],
+    ["1e3", 1000],
+    ["1000000000000000000000", 1e21],
+    ["9007199254740992", 9007199254740992],
+  ])("reads %j as %j", (text, expected) => {
+    expect(parseNumber(text)).toBe(expected);
+  });
+
+  it.each([
+    "-",
+    "1,5",
+    "1,000",
+    "1 000",
+    "1'000",
+    "0x10",
+    "Infinity",
+    "1e999",
+    "1e-999",
+    "9007199254740993",
+    "0.1000000000000000000001",
+  ])("keeps %j as text, so that no other number is sent", (text) => {
+    expect(parseNumber(text)).toBe(text);
+    expect(validate({ type: "number" }, parseNumber(text))).toEqual(["value: must be a number"]);
+  });
+});
+
+describe("formatValue", () => {
+  it("shows a value without separators, and nothing for no value", () => {
+    expect(formatValue(1234567.25)).toBe("1234567.25");
+    expect(formatValue(0)).toBe("0");
+    expect(formatValue(undefined)).toBe("");
+    expect(formatValue(null)).toBe("");
+    expect(formatValue({ a: 1 })).toBe('{"a":1}');
   });
 });
