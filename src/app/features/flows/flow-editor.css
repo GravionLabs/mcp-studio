@@ -14,10 +14,10 @@
   align-items: center;
   gap: 12px;
   padding: 8px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--h-content-border-color);
 
   .name {
-    font-size: 16px;
+    font-size: var(--h-font-size-lg);
     font-weight: 600;
     min-width: 260px;
   }
@@ -39,20 +39,30 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px;
-  border-right: 1px solid var(--border);
+  border-right: 1px solid var(--h-content-border-color);
   overflow-y: auto;
 }
 
 .small {
-  font-size: 11px;
+  font-size: var(--h-font-size-xs);
 }
 
 .canvas {
   min-width: 0;
   min-height: 0;
-  background: var(--bg);
+  background: var(--h-content-background);
 
   f-flow {
+    /* The theme of the graph library knows light colors and a `.dark` class, which the app does not
+       set, so its colors come from the Helix tokens. */
+    --ff-flow-background-color: var(--h-content-background);
+    --ff-canvas-background-color: var(--h-content-background);
+    --ff-flow-text-color: var(--h-text-color);
+    --ff-node-color: var(--h-text-color);
+    --ff-connection-color: var(--h-text-muted-color);
+    --ff-marker-color: var(--h-text-muted-color);
+    --ff-connection-hover-color: var(--h-surface-hover);
+
     display: block;
     height: 100%;
     min-height: 420px;
@@ -60,44 +70,41 @@
 }
 
 .inspector {
+  --h-tabs-tabpanel-padding: var(--h-space-2) 0;
+
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 10px;
-  border-left: 1px solid var(--border);
+  border-left: 1px solid var(--h-content-border-color);
   overflow-y: auto;
 }
 
-.tabs {
-  display: flex;
-  gap: 2px;
-
-  .active {
-    background: var(--bg-active);
-  }
-}
-
-.form,
-.field {
+.form {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--h-space-2);
 }
 
 .row {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: var(--h-space-1);
+}
 
-  input {
-    flex: 1;
-    min-width: 0;
-  }
+.grow {
+  flex: 1;
+  min-width: 0;
 }
 
 .actions {
   display: flex;
-  gap: 4px;
+  gap: var(--h-space-1);
   flex-wrap: wrap;
+}
+
+.mono {
+  font-family: var(--h-font-family-mono);
 }
 
 .yaml {
@@ -109,39 +116,23 @@
 
 .problem {
   margin: 0;
-  color: var(--danger);
+  color: var(--h-message-error-color);
 }
 
 .warning {
   margin: 0;
-  color: var(--warn);
-}
-
-.check {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
+  color: var(--h-message-warn-color);
 }
 
 .ok {
   margin: 0;
-  color: var(--ok);
+  color: var(--h-message-success-color);
 }
 
 .validation {
   margin-top: auto;
   padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
-.link {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
+  border-top: 1px solid var(--h-content-border-color);
 }
 
 .pad {
@@ -154,18 +145,18 @@
   position: relative;
   width: 210px;
   padding: 8px 10px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  background: var(--h-surface-card);
+  border: 1px solid var(--h-content-border-color);
+  border-radius: var(--h-content-border-radius);
   cursor: grab;
 
   &.selected {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 1px var(--accent);
+    border-color: var(--h-primary-color);
+    box-shadow: 0 0 0 1px var(--h-primary-color);
   }
 
   &.bad {
-    border-color: var(--danger);
+    border-color: var(--h-message-error-color);
   }
 
   .head {
@@ -175,15 +166,15 @@
   }
 
   .type {
-    font-size: 10px;
+    font-size: var(--h-font-size-xs);
     text-transform: uppercase;
-    color: var(--text-muted);
+    color: var(--h-text-muted-color);
   }
 
   .summary {
     margin-top: 2px;
-    font-size: 12px;
-    color: var(--text-muted);
+    font-size: var(--h-font-size-sm);
+    color: var(--h-text-muted-color);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -197,8 +188,8 @@
 
   .branch {
     position: relative;
-    font-size: 11px;
-    color: var(--text-muted);
+    font-size: var(--h-font-size-xs);
+    color: var(--h-text-muted-color);
     padding-bottom: 8px;
   }
 }
@@ -207,8 +198,8 @@
   width: 12px;
   height: 12px;
   border-radius: 50%;
-  background: var(--accent);
-  border: 2px solid var(--bg-elevated);
+  background: var(--h-primary-color);
+  border: 2px solid var(--h-surface-card);
   cursor: crosshair;
 
   &.in {
