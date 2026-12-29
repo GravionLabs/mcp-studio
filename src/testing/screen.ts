@@ -22,13 +22,51 @@ export function button(root: Element, label: string): HTMLElement {
   return found;
 }
 
-/** The input or text area of the label that starts with this text. */
+/**
+ * The first control matching `selector` that a label starting with this text names: by nesting it or by `for`,
+ * as `hx-field` does. Without such a label, the first control whose `aria-label` starts with the text.
+ */
+function control<T extends HTMLElement>(root: Element, label: string, selector: string): T | null {
+  for (const element of Array.from(root.querySelectorAll("label"))) {
+    if (!textOf(element).startsWith(label)) continue;
+    const named = element.htmlFor
+      ? root.querySelector<T>(`:is(${selector})[id="${element.htmlFor}"]`)
+      : element.querySelector<T>(selector);
+    if (named) return named;
+  }
+  const all = Array.from(root.querySelectorAll<T>(selector));
+  return all.find((element) => element.getAttribute("aria-label")?.startsWith(label)) ?? null;
+}
+
+/** The input or text area with this label. */
 export function field(root: Element, label: string): HTMLInputElement {
-  const found = Array.from(root.querySelectorAll("label"))
-    .find((element) => textOf(element).startsWith(label))
-    ?.querySelector<HTMLInputElement>("input, textarea");
+  const found = control<HTMLInputElement>(root, label, "input, textarea");
   if (!found) throw new Error(`no field "${label}"`);
   return found;
+}
+
+/** Opens the `hx-select` with this label and clicks the option with exactly this text. */
+export async function choose(
+  fixture: ComponentFixture<unknown>,
+  root: Element,
+  label: string,
+  option: string,
+): Promise<void> {
+  const trigger = control<HTMLButtonElement>(root, label, ".hx-select-trigger");
+  if (!trigger) throw new Error(`no select "${label}"`);
+  if (trigger.disabled) throw new Error(`select "${label}" is disabled`);
+  trigger.click();
+  await settle(fixture);
+  // The list is in an overlay outside the component; the trigger names it.
+  const list = trigger.ownerDocument.getElementById(trigger.getAttribute("aria-controls") ?? "");
+  const all = Array.from(list?.querySelectorAll<HTMLElement>("[role=option]") ?? []);
+  const found = all.find((element) => textOf(element) === option);
+  if (!found) throw new Error(`no option "${option}" among: ${all.map(textOf).join(" | ")}`);
+  if (found.getAttribute("aria-disabled") === "true") {
+    throw new Error(`option "${option}" is disabled`);
+  }
+  found.click();
+  await settle(fixture);
 }
 
 export function type(input: HTMLInputElement, value: string): void {
