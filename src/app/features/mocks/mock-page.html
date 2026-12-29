@@ -4,21 +4,24 @@
     <p class="muted">
       A change applies to the next request, also of a client that is connected already.
     </p>
-    <label class="option">
-      Unmatched requests get
-      <select [disabled]="saving()" (change)="changeUnmatched($event)">
-        <option value="error" [selected]="mock.options.unmatched === 'error'">an error</option>
-        <option value="firstResponse" [selected]="mock.options.unmatched === 'firstResponse'">
-          the first response
-        </option>
-      </select>
-    </label>
+    <hx-field class="unmatched" label="Unmatched requests get">
+      <hx-select
+        #unmatched
+        optionLabel="label"
+        optionValue="value"
+        [options]="unmatchedOptions"
+        [value]="mock.options.unmatched"
+        [disabled]="saving()"
+        (valueChange)="changeUnmatched($event, unmatched)"
+      />
+    </hx-field>
     <p class="muted">
       The first response is the first one recorded for the same tool, resource or prompt. Without
       one, and for every other method, a request still gets an error.
     </p>
     <label class="option">
       <input
+        hx-checkbox
         type="checkbox"
         [checked]="mock.options.latency"
         [disabled]="saving()"

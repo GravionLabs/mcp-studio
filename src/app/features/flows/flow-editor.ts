@@ -9,6 +9,20 @@ import {
   viewChild,
 } from "@angular/core";
 import { RouterLink } from "@angular/router";
+import {
+  HxButton,
+  HxCheckbox,
+  HxField,
+  HxFieldset,
+  HxInput,
+  HxSelect,
+  HxTab,
+  HxTabContent,
+  HxTabList,
+  HxTabPanel,
+  HxTabPanels,
+  HxTabs,
+} from "@gravionlabs/helix-ui";
 import { FCanvasComponent, FFlowModule } from "@foblex/flow";
 import type { Flow, FlowIssue, FlowValidation, Step } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -34,12 +48,27 @@ import {
 } from "./editor.model";
 import { STEP_TYPES } from "./flows.model";
 import { StringMapEditor } from "./string-map-editor";
-import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
 /** Edits a flow as a graph, with the same flow as YAML next to it. Both views edit one flow. */
 @Component({
   selector: "app-flow-editor",
-  imports: [FFlowModule, RouterLink, StringMapEditor, TabList, Tab, TabPanel],
+  imports: [
+    FFlowModule,
+    HxButton,
+    HxCheckbox,
+    HxField,
+    HxFieldset,
+    HxInput,
+    HxSelect,
+    HxTab,
+    HxTabContent,
+    HxTabList,
+    HxTabPanel,
+    HxTabPanels,
+    HxTabs,
+    RouterLink,
+    StringMapEditor,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./flow-editor.html",
   styleUrl: "./flow-editor.css",
@@ -85,12 +114,20 @@ export class FlowEditor implements OnInit, OnDestroy {
     }
     return byStep;
   });
+  /** What a jump of the selected condition can point to; the empty id is "no jump". */
+  protected readonly branchOptions = computed(() => {
+    const flow = this.flow();
+    const id = this.selectedId();
+    const targets = flow && id !== null ? jumpTargets(flow, id) : [];
+    return [{ id: "", label: "the next step" }, ...targets.map((t) => ({ id: t, label: t }))];
+  });
   protected readonly tab = signal<"form" | "yaml">("form");
   protected readonly yamlText = signal("");
   protected readonly yamlError = signal<string | null>(null);
   protected readonly argumentsError = signal<string | null>(null);
 
   protected readonly types = STEP_TYPES;
+  protected readonly branches: readonly Branch[] = ["then", "else"];
   protected readonly inConnector = inConnector;
   protected readonly outConnector = outConnector;
   protected readonly summarize = summarize;
@@ -265,7 +302,7 @@ export class FlowEditor implements OnInit, OnDestroy {
   // ---- the form ---------------------------------------------------------------------------
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
   }
 
   protected setId(stepId: string, event: Event): void {
@@ -306,16 +343,15 @@ export class FlowEditor implements OnInit, OnDestroy {
     this.set(stepId, { [field]: value === "" ? null : value });
   }
 
-  protected setBranch(stepId: string, branch: Branch, event: Event): void {
+  protected setBranch(stepId: string, branch: Branch, value: string): void {
     const flow = this.flow();
-    if (!flow) return;
-    const value = this.text(event);
-    this.commit(connectJump(flow, stepId, branch, value === "" ? null : value));
+    if (flow) this.commit(connectJump(flow, stepId, branch, value === "" ? null : value));
   }
 
-  protected targetsOf(stepId: string): string[] {
-    const flow = this.flow();
-    return flow ? jumpTargets(flow, stepId) : [];
+  /** The id a jump shows. A jump to a step that is not offered reads as "the next step". */
+  protected jumpOf(step: Extract<Step, { type: "condition" }>, branch: Branch): string {
+    const target = step[branch] ?? "";
+    return this.branchOptions().some((option) => option.id === target) ? target : "";
   }
 
   protected argumentsText(step: Extract<Step, { type: "tool" }>): string {
