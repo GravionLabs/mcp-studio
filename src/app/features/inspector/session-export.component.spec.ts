@@ -2,7 +2,7 @@ import { TestBed } from "@angular/core/testing";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, settle, textOf, type } from "../../../testing/screen";
+import { button, choose as pick, settle, textOf, type } from "../../../testing/screen";
 import { FileDialogService } from "../../core/file-dialog.service";
 import { ServersStore } from "../servers/servers.store";
 import { PREVIEW_DELAY_MS, SessionExport } from "./session-export";
@@ -33,13 +33,14 @@ const answers: CannedAnswers = {
 async function open(path: string | null | Promise<string>, canned: CannedAnswers = answers) {
   const ipc = fakeIpc(canned);
   const server = { id: "srv", name: "Weather" };
+  const other = { id: "other", name: "Shop" };
   TestBed.configureTestingModule({
     providers: [
       ...ipc.providers,
       { provide: FileDialogService, useValue: { pickSavePath: () => Promise.resolve(path) } },
       {
         provide: ServersStore,
-        useValue: { servers: () => [server], byId: () => new Map([["srv", server]]) },
+        useValue: { servers: () => [server, other], byId: () => new Map([["srv", server]]) },
       },
     ],
   });
@@ -47,7 +48,8 @@ async function open(path: string | null | Promise<string>, canned: CannedAnswers
   let closed = 0;
   fixture.componentInstance.closed.subscribe(() => closed++);
   await settle(fixture);
-  const page = fixture.nativeElement as HTMLElement;
+  // The dialog is in an overlay outside the component.
+  const page = document.querySelector<HTMLElement>("[role=dialog]")!;
   const choose = async (index: number) => {
     page.querySelectorAll<HTMLInputElement>("input[type=radio]")[index]?.click();
     await settle(fixture);
@@ -57,7 +59,7 @@ async function open(path: string | null | Promise<string>, canned: CannedAnswers
     await settle(fixture);
   };
   const written = () => ipc.calls.filter((call) => call.command === "sessionExport");
-  return { ipc, page, choose, press, written, closed: () => closed };
+  return { fixture, ipc, page, choose, press, written, closed: () => closed };
 }
 
 describe("SessionExport", () => {
@@ -170,6 +172,40 @@ describe("SessionExport", () => {
     expect(written()).toEqual([]);
   });
 
+  it.each(["Escape", "Close", "the removal of the component"])(
+    "writes nothing after %s while the file picker is open",
+    async (way) => {
+      let pick: (path: string) => void = () => undefined;
+      const picked = new Promise<string>((resolve) => (pick = resolve));
+      const { fixture, page, choose, press, written } = await open(picked);
+      await choose(0);
+      await press("Save file…");
+
+      if (way === "Escape") {
+        page.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }),
+        );
+      } else if (way === "Close") {
+        page.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
+      } else {
+        fixture.destroy();
+      }
+      pick("/tmp/s.json");
+      await new Promise((resolve) => setTimeout(resolve));
+
+      expect(written()).toEqual([]);
+    },
+  );
+
+  it("offers the sessions of the chosen server", async () => {
+    const { fixture, page, ipc } = await open(null);
+
+    await pick(fixture, page, "Server", "Shop");
+
+    const listed = ipc.calls.filter((call) => call.command === "sessionList");
+    expect(listed.map((call) => call.args)).toEqual([["srv"], ["other"]]);
+  });
+
   const pause = () => new Promise((resolve) => setTimeout(resolve, PREVIEW_DELAY_MS + 50));
   const input = (page: HTMLElement, label: string) =>
     page.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
@@ -240,9 +276,11 @@ describe("SessionExport", () => {
 
     await choose(0);
 
-    const fieldset = input(page, "Pattern 1").closest("fieldset")!;
+    const fieldset = input(page, "Pattern 1").closest("hx-fieldset")!;
     expect(textOf(fieldset)).toContain("unclosed group");
     expect(input(page, "Pattern 1").getAttribute("aria-invalid")).toBe("true");
+    const describedBy = input(page, "Pattern 1").getAttribute("aria-describedby")!;
+    expect(textOf(document.getElementById(describedBy)!)).toContain("unclosed group");
     expect(saveDisabled(page)).toBe(true);
   });
 

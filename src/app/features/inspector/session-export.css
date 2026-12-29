@@ -1,27 +1,8 @@
-.backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 2000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgb(0 0 0 / 45%);
-}
-
-.dialog {
-  width: min(520px, 92vw);
-  max-height: 90vh;
-  overflow: auto;
-  padding: 16px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 40%);
+.body {
   display: flex;
   flex-direction: column;
   gap: 8px;
 
-  h3,
   p,
   ul {
     margin: 0;
@@ -38,18 +19,15 @@
 
 .session {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
 }
 
-fieldset {
+.rules {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
-  margin: 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 
 .rule {
@@ -58,16 +36,17 @@ fieldset {
   gap: 6px;
   align-self: stretch;
 
-  input {
+  .rule-input {
     flex: 1;
     min-width: 0;
-    font-family: monospace;
+    font-family: var(--h-font-family-mono);
   }
 }
 
 .rule-error {
+  align-self: stretch;
   white-space: pre-wrap;
-  font-family: monospace;
+  font-family: var(--h-font-family-mono);
 }
 
 pre {
@@ -75,14 +54,4 @@ pre {
   max-height: 200px;
   flex-shrink: 0;
   overflow: auto;
-}
-
-.problem {
-  color: var(--danger);
-}
-
-.actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
