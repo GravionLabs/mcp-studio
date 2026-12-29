@@ -12,9 +12,11 @@ import { CollectionsStore } from "../collections/collections.store";
 import { ExplorerStore } from "../explorer/explorer.store";
 import { InspectorStore } from "../inspector/inspector.store";
 import { PlaygroundRunner } from "../playground/playground-runner";
+import { ServerConnection } from "../servers/server-connection.service";
 import { ServersStore } from "../servers/servers.store";
-import type { EntryCommand, OpenRoute } from "./commands.model";
+import type { ConnectionActions, OpenRoute, StudioCommand } from "./commands.model";
 import {
+  connectionCommands,
   diffCommands,
   fixedCommands,
   flowCommands,
@@ -29,8 +31,9 @@ import {
 } from "./commands.model";
 
 /**
- * Registers the commands of the app with Helix, also for every server, tool of a connected server,
- * saved request, flow and test suite, and keeps what the palette ran last and the chosen keys.
+ * Registers the commands of the app with Helix, those that open, connect and disconnect every server,
+ * one for every tool of a connected server, saved request, flow and test suite too, and keeps what
+ * the palette ran last and the chosen keys.
  */
 @Service()
 export class StudioCommands {
@@ -48,18 +51,26 @@ export class StudioCommands {
   private readonly explorer = inject(ExplorerStore);
   private readonly status = inject(ConnectionStatusService);
   private readonly toasts = inject(ToastService);
+  private readonly connection = inject(ServerConnection);
   private readonly ipc = inject(TauriIpcService);
   private readonly flows = signal<readonly FlowRecord[]>([]);
   private readonly suites = signal<ReadonlyMap<string, readonly TestSuite[]>>(new Map());
   /** Counts the openings of the palette; only the answers of the last one are taken. */
   private opening = 0;
-  private readonly registered = new Map<string, { command: EntryCommand; remove: () => void }>();
+  private readonly registered = new Map<string, { command: StudioCommand; remove: () => void }>();
 
   private readonly entries = computed(() => {
     const servers = this.servers.servers();
     const open: OpenRoute = (path, queryParams) => this.router.navigate([...path], { queryParams });
+    const connection: ConnectionActions = {
+      stateOf: (id) => this.status.stateOf(id),
+      busy: (id) => this.connection.busy(id)() || this.connection.signingIn(id)(),
+      connect: (id) => this.connection.connect(id),
+      disconnect: (id) => this.connection.disconnect(id),
+    };
     return [
       ...serverCommands(servers, open),
+      ...connectionCommands(servers, connection),
       ...toolCommands(
         servers,
         (id) => (this.isConnected(id) ? this.explorer.currentTools(id) : []),
@@ -148,7 +159,7 @@ export class StudioCommands {
     this.toasts.fail(`Could not load ${failed.map(({ what }) => what).join(", ")}`, first.error);
   }
 
-  private apply(wanted: readonly EntryCommand[]): void {
+  private apply(wanted: readonly StudioCommand[]): void {
     const current = new Map([...this.registered].map(([id, entry]) => [id, entry.command]));
     const { add, replace, remove } = diffCommands(current, wanted);
     for (const id of remove) {

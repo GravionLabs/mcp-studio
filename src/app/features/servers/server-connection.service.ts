@@ -25,7 +25,10 @@ export class ServerConnection {
   private readonly servers = inject(ServersStore);
   private readonly states = new Map<string, State>();
 
-  /** Whether a connect or disconnect call runs. The sign-in before it counts as `signingIn`. */
+  /**
+   * Whether a connect or disconnect call, or the look-up of the sign-in before a connect, runs. The
+   * sign-in itself counts as `signingIn`.
+   */
   busy(id: string): Signal<boolean> {
     return this.state(id).busy.asReadonly();
   }
@@ -84,7 +87,7 @@ export class ServerConnection {
     const state = this.state(id);
     if (state.busy() || state.signingIn()) return;
     const needsSignIn = this.servers.byId().get(id)?.oauth && state.signedIn() !== true;
-    if (needsSignIn && !(await this.signIn(id))) return;
+    if (needsSignIn && !(await this.hasStoredSignIn(state, id)) && !(await this.signIn(id))) return;
     await this.whileBusy(state, "Could not connect", () =>
       this.ipc.serverConnect(id, this.environments.activeId()),
     );
@@ -95,6 +98,25 @@ export class ServerConnection {
     await this.whileBusy(this.state(id), "Could not disconnect", () =>
       this.ipc.serverDisconnect(id),
     );
+  }
+
+  /**
+   * Whether a server whose sign-in state nobody asked for yet, as its page does, is signed in
+   * already. The server counts as busy meanwhile.
+   */
+  private async hasStoredSignIn(state: State, id: string): Promise<boolean> {
+    if (state.signedIn() === false) return false;
+    state.busy.set(true);
+    try {
+      const signedIn = await this.ipc.oauthStatus(id).catch(() => false);
+      if (signedIn) {
+        state.version++;
+        state.signedIn.set(true);
+      }
+      return signedIn;
+    } finally {
+      state.busy.set(false);
+    }
   }
 
   private async whileBusy(state: State, failure: string, call: () => Promise<unknown>) {

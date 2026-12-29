@@ -64,6 +64,8 @@ function deferred<T = void>() {
   return { answer: () => promise, resolve };
 }
 
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 const fails = async (): Promise<never> => {
   throw new Error("boom");
 };
@@ -83,12 +85,14 @@ describe("ServerConnection", () => {
     const { connection, calls, toasts } = create({ oauthSignIn: signIn.answer });
 
     const connected = connection.connect("secure");
+    await settle();
     expect(connection.signingIn("secure")()).toBe(true);
     expect(connection.busy("secure")()).toBe(false);
     signIn.resolve();
     await connected;
 
     expect(calls).toEqual([
+      ["oauthStatus", "secure"],
       ["oauthSignIn", "secure"],
       ["serverConnect", "secure", "staging"],
     ]);
@@ -104,6 +108,21 @@ describe("ServerConnection", () => {
     await connection.connect("secure");
 
     expect(calls.map(([name]) => name)).toEqual(["oauthStatus", "serverConnect"]);
+  });
+
+  it("connects with a stored sign-in that nobody asked for yet, without signing in", async () => {
+    const status = deferred<boolean>();
+    const { connection, calls, toasts } = create({ oauthStatus: status.answer });
+
+    const connected = connection.connect("secure");
+    expect(connection.busy("secure")()).toBe(true);
+    await connection.connect("secure");
+    status.resolve(true);
+    await connected;
+
+    expect(calls.map(([name]) => name)).toEqual(["oauthStatus", "serverConnect"]);
+    expect(connection.signedIn("secure")()).toBe(true);
+    expect(toasts).toEqual([]);
   });
 
   it("does not connect when the sign-in fails", async () => {
@@ -123,11 +142,12 @@ describe("ServerConnection", () => {
     const { connection, calls } = create({ oauthSignIn: signIn.answer });
 
     const first = connection.connect("secure");
+    await settle();
     await connection.connect("secure");
     signIn.resolve();
     await first;
 
-    expect(calls.map(([name]) => name)).toEqual(["oauthSignIn", "serverConnect"]);
+    expect(calls.map(([name]) => name)).toEqual(["oauthStatus", "oauthSignIn", "serverConnect"]);
   });
 
   it("ignores connect and disconnect for a busy server, but not for another one", async () => {

@@ -6,8 +6,10 @@ import type {
   TestSuite,
   ToolInfo,
 } from "../../core/bindings";
+import type { ConnectionState } from "../../core/connection-status.service";
 import { memoryStore } from "../../core/storage";
 import {
+  connectionCommands,
   diffCommands,
   fixedCommands,
   flowCommands,
@@ -331,5 +333,50 @@ describe("stored shortcuts", () => {
     const store = memoryStore({ [KEY]: '{"page:flows":1,"page:mocks":"Alt+M"}' });
 
     expect(readShortcuts(store)).toEqual({ "page:mocks": "Alt+M" });
+  });
+});
+
+describe("connectionCommands", () => {
+  const servers = [{ id: "s1", name: "Demo" } as ServerDefinition];
+
+  function connection(state: ConnectionState, busy = false) {
+    return {
+      stateOf: () => state,
+      busy: () => busy,
+      connect: vi.fn(async () => undefined),
+      disconnect: vi.fn(async () => undefined),
+    };
+  }
+
+  const listed = (state: ConnectionState, busy = false) =>
+    connectionCommands(servers, connection(state, busy))
+      .filter((command) => command.enabled!())
+      .map(({ id, title }) => [id, title]);
+
+  it.each([
+    ["disconnected", [["connect:s1", "Connect Demo"]]],
+    ["error", [["connect:s1", "Connect Demo"]]],
+    ["connected", [["disconnect:s1", "Disconnect Demo"]]],
+    ["connecting", []],
+  ] as const)("lists for a server that is %s what fits", (state, entries) => {
+    expect(listed(state)).toEqual(entries);
+  });
+
+  it.each(["disconnected", "error", "connected"] as const)(
+    "lists nothing for a busy server that is %s",
+    (state) => {
+      expect(listed(state, true)).toEqual([]);
+    },
+  );
+
+  it("connects and disconnects the server of the entry", () => {
+    const actions = connection("disconnected");
+    const [connect, disconnect] = connectionCommands(servers, actions);
+
+    void connect.run();
+    void disconnect.run();
+
+    expect(actions.connect.mock.calls).toEqual([["s1"]]);
+    expect(actions.disconnect.mock.calls).toEqual([["s1"]]);
   });
 });

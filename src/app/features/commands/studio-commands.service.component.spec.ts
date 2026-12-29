@@ -6,8 +6,8 @@ import { fakeIpc, type CannedAnswers } from "../../../testing/fake-ipc";
 import type { ServerDefinition } from "../../core/bindings";
 import { ConnectionStatusService } from "../../core/connection-status.service";
 import { KEY_VALUE_STORE, memoryStore } from "../../core/storage";
-import { ToastService } from "../../core/toast.service";
 import { ThemeService } from "../../core/theme.service";
+import { ToastService } from "../../core/toast.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
 import { InspectorStore } from "../inspector/inspector.store";
 import { PlaygroundRunner } from "../playground/playground-runner";
@@ -201,6 +201,44 @@ describe("StudioCommands", () => {
     await store.remove("a");
     await settle();
     expect(registry.get("server:a")).toBeUndefined();
+  });
+
+  it("connects through ServerConnection: none while signing in, and a failure is a toast", async () => {
+    let signedIn!: () => void;
+    const { ipc, registry, router } = start(
+      {},
+      {
+        serverList: [{ id: "a", name: "Alpha", oauth: true } as ServerDefinition],
+        oauthStatus: false,
+        oauthSignIn: () => new Promise<void>((resolve) => (signedIn = resolve)),
+        serverConnect: () => Promise.reject(new Error("no")),
+      },
+    );
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      TestBed.tick();
+    };
+    const listed = () => ["connect:a", "disconnect:a"].map((id) => registry.get(id)!.enabled!());
+    await TestBed.inject(ServersStore).load();
+    await settle();
+    expect(listed()).toEqual([true, false]);
+
+    registry.execute("connect:a");
+    await settle();
+    expect(listed()).toEqual([false, false]);
+
+    signedIn();
+    await settle();
+    expect(listed()).toEqual([true, false]);
+    expect(ipc.calls.map((call) => call.command).slice(-3)).toEqual([
+      "oauthStatus",
+      "oauthSignIn",
+      "serverConnect",
+    ]);
+    expect(TestBed.inject(ToastService).toasts()).toContainEqual(
+      expect.objectContaining({ message: expect.stringContaining("Could not connect") }),
+    );
+    expect(router.navigateByUrl).not.toHaveBeenCalled();
   });
 
   describe("flows and suites", () => {
