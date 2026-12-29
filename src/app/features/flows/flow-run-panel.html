@@ -2,25 +2,27 @@
   <h3>Run {{ record().flow.name }}</h3>
 
   @if (fields().length > 0) {
-    <form class="inputs" (submit)="$event.preventDefault(); start()">
+    <form hxForm class="inputs" (submit)="$event.preventDefault(); start()">
       @for (field of fields(); track field.name) {
-        <div class="field">
-          <label [for]="'in-' + field.name">
-            {{ field.name }} <span class="muted">({{ field.kind }})</span>
-          </label>
+        <hx-field
+          [label]="field.name + ' (' + field.kind + ')'"
+          [hint]="field.description ?? undefined"
+          [error]="errors()[field.name]"
+        >
           @switch (field.kind) {
             @case ("boolean") {
               <input
                 type="checkbox"
-                [id]="'in-' + field.name"
+                hx-checkbox
                 [checked]="raw()[field.name] === true"
                 (change)="setChecked(field.name, $event)"
               />
             }
             @case ("array") {
               <textarea
+                hx-input
+                fluid
                 rows="3"
-                [id]="'in-' + field.name"
                 placeholder='["a", "b"]'
                 [value]="raw()[field.name] ?? ''"
                 (input)="setText(field.name, $event)"
@@ -28,8 +30,9 @@
             }
             @case ("object") {
               <textarea
+                hx-input
+                fluid
                 rows="3"
-                [id]="'in-' + field.name"
                 placeholder='{"key": "value"}'
                 [value]="raw()[field.name] ?? ''"
                 (input)="setText(field.name, $event)"
@@ -37,28 +40,25 @@
             }
             @default {
               <input
-                [id]="'in-' + field.name"
+                hx-input
+                fluid
                 [value]="raw()[field.name] ?? ''"
                 (input)="setText(field.name, $event)"
               />
             }
           }
-          @if (field.description) {
-            <span class="muted small">{{ field.description }}</span>
-          }
-          @if (errors()[field.name]; as problem) {
-            <span class="problem" role="alert">{{ problem }}</span>
-          }
-        </div>
+        </hx-field>
       }
     </form>
   } @else {
     <p class="muted">This flow takes no inputs.</p>
   }
   <div class="actions">
-    <button type="button" class="primary" [disabled]="running()" (click)="start()">Run</button>
+    <button hx-button type="button" [disabled]="running()" (click)="start()">Run</button>
     @if (running()) {
-      <button type="button" (click)="cancel()">Cancel</button>
+      <button hx-button type="button" variant="outlined" severity="secondary" (click)="cancel()">
+        Cancel
+      </button>
     }
     <span class="muted">Every tool call asks you first, unless you allowed it before.</span>
   </div>
@@ -67,24 +67,24 @@
     <div class="progress">
       <p>
         <strong>{{ v.flowName }}</strong>
-        <span class="status" [class]="v.status">{{ v.status }}</span>
+        <hx-tag class="status" [value]="v.status" [severity]="severity(v.status)" />
         @if (v.error) {
           <span class="problem">{{ v.error }}</span>
         }
       </p>
-      <ol class="steps">
+      <hx-list class="steps" aria-label="Steps">
         @for (step of v.steps; track step.stepId) {
-          <li>
+          <div>
             <button
+              hx-list-row
               type="button"
-              class="step ghost"
-              [class.selected]="selectedStep() === step.stepId"
+              [selected]="selectedStep() === step.stepId"
               (click)="selectedStep.set(step.stepId)"
             >
-              <span class="status" [class]="step.status">{{ step.status }}</span>
+              <hx-tag class="status" [value]="step.status" [severity]="severity(step.status)" />
               <span class="mono">{{ step.stepId }}</span>
-              <span class="muted">{{ step.kind }}</span>
-              <span class="muted spacer">{{ durationOf(step.stepId) }}</span>
+              <span class="hx-list-row-label muted">{{ step.kind }}</span>
+              <span class="hx-list-row-meta">{{ durationOf(step.stepId) }}</span>
             </button>
             @if (step.error) {
               <p class="problem">{{ step.error }}</p>
@@ -92,9 +92,9 @@
             @if (step.text) {
               <pre class="text">{{ step.text }}</pre>
             }
-          </li>
+          </div>
         }
-      </ol>
+      </hx-list>
       @if (detail(); as d) {
         <div class="detail">
           <strong>Asked to do</strong>
@@ -121,27 +121,49 @@
     <label class="check">
       <input
         type="checkbox"
+        hx-checkbox
         [checked]="useCurrentFlow()"
         (change)="useCurrentFlow.set(!useCurrentFlow())"
       />
       Replay with the current version of the flow
     </label>
-    <ul class="history">
+    <hx-list class="history" aria-label="Earlier runs">
       @for (item of history(); track item.id) {
-        <li>
-          <button type="button" class="ghost" (click)="open(item)">
-            <span class="status" [class]="item.status">{{ item.status }}</span>
-            {{ when(item.startedAt) }}
-            @if (item.replayOf) {
-              <span class="muted">(replay)</span>
-            }
+        <div hxListItem>
+          <button hx-list-row type="button" (click)="open(item)">
+            <hx-tag class="status" [value]="item.status" [severity]="severity(item.status)" />
+            <span class="hx-list-row-label">
+              {{ when(item.startedAt) }}
+              @if (item.replayOf) {
+                <span class="muted">(replay)</span>
+              }
+            </span>
           </button>
-          <button type="button" class="ghost" [disabled]="running()" (click)="replay(item)">
+          <button
+            hx-button
+            hxListRowAction
+            size="small"
+            type="button"
+            variant="text"
+            severity="secondary"
+            [disabled]="running()"
+            (click)="replay(item)"
+          >
             Replay
           </button>
-          <button type="button" class="ghost" (click)="remove(item)">Delete</button>
-        </li>
+          <button
+            hx-button
+            hxListRowAction
+            size="small"
+            type="button"
+            variant="outlined"
+            severity="danger"
+            (click)="remove(item)"
+          >
+            Delete
+          </button>
+        </div>
       }
-    </ul>
+    </hx-list>
   }
 </section>
