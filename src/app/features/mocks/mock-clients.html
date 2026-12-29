@@ -1,12 +1,14 @@
 <details>
   <summary>Connect a client</summary>
-  <label class="transport">
-    Transport
-    <select aria-label="Transport" (change)="selectTransport($event)">
-      <option value="stdio" [selected]="transport() === 'stdio'">stdio</option>
-      <option value="http" [selected]="transport() === 'http'">HTTP</option>
-    </select>
-  </label>
+  <hx-field class="transport" label="Transport">
+    <hx-select
+      optionLabel="label"
+      optionValue="value"
+      [options]="transports"
+      [value]="transport()"
+      (valueChange)="selectTransport($event)"
+    />
+  </hx-field>
   <app-client-snippets
     [target]="target()"
     [transport]="transport()"

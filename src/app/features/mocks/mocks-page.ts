@@ -2,6 +2,7 @@ import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
 import type { Mock, MockHandshake, ProxyInfo } from "../../core/bindings";
 import { RouterLink } from "@angular/router";
+import { HxButton } from "@gravionlabs/helix-ui";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService, fileNameFor } from "../../core/file-dialog.service";
 import { describeError } from "../../core/ipc-error";
@@ -14,7 +15,7 @@ import { MocksStore } from "./mocks.store";
 
 /** The mocks with their address and the client configurations; exports, imports and removes them and leads to the options and entries of each. A mock is made in the inspector's session list. */
 @Component({
-  imports: [MockClients, RouterLink],
+  imports: [HxButton, MockClients, RouterLink],
   selector: "app-mocks-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mocks-page.html",

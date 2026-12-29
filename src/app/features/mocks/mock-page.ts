@@ -9,6 +9,7 @@ import {
   signal,
 } from "@angular/core";
 import { RouterLink } from "@angular/router";
+import { HxCheckbox, HxField, HxSelect } from "@gravionlabs/helix-ui";
 import type { MockOptions } from "../../core/bindings";
 import { describeError } from "../../core/ipc-error";
 import { ToastService } from "../../core/toast.service";
@@ -19,7 +20,7 @@ import { MocksStore } from "./mocks.store";
 
 /** The page of one mock: what an unmatched request gets, whether answers take their time, and the recorded entries. */
 @Component({
-  imports: [MockEntries, RouterLink],
+  imports: [HxCheckbox, HxField, HxSelect, MockEntries, RouterLink],
   selector: "app-mock-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mock-page.html",
@@ -35,6 +36,10 @@ export class MockPage implements OnInit {
   protected readonly missing = computed(() => this.store.mocks() !== null && !this.mock());
   protected readonly problem = signal("");
   protected readonly saving = signal(false);
+  protected readonly unmatchedOptions: { label: string; value: MockOptions["unmatched"] }[] = [
+    { label: "an error", value: "error" },
+    { label: "the first response", value: "firstResponse" },
+  ];
 
   constructor() {
     const tabs = inject(WorkspaceTabsService);
@@ -49,11 +54,15 @@ export class MockPage implements OnInit {
     this.store.load().catch((error: unknown) => this.problem.set(describeError(error)));
   }
 
-  protected async changeUnmatched(event: Event): Promise<void> {
-    const select = event.target as HTMLSelectElement;
-    const unmatched = select.value === "firstResponse" ? "firstResponse" : "error";
+  protected async changeUnmatched(
+    value: unknown,
+    select: HxSelect<MockOptions["unmatched"]>,
+  ): Promise<void> {
+    const unmatched = value === "firstResponse" ? "firstResponse" : "error";
+    // Putting the select back reports the stored value, which needs no saving.
+    if (unmatched === this.mock()?.options.unmatched) return;
     if (!(await this.save({ unmatched }))) {
-      select.value = this.mock()?.options.unmatched ?? "error";
+      select.value.set(this.mock()?.options.unmatched ?? "error");
     }
   }
 
