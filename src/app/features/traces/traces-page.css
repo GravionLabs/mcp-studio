@@ -6,14 +6,12 @@
 .list {
   width: 260px;
   flex: none;
-  padding: 12px;
-  border-right: 1px solid var(--border);
+  padding: var(--h-space-3);
+  border-right: 1px solid var(--h-border-divider);
   overflow-y: auto;
 
-  ul {
-    list-style: none;
-    margin: 8px 0 0;
-    padding: 0;
+  hx-list {
+    margin-top: var(--h-space-2);
   }
 }
 
@@ -24,135 +22,101 @@
 }
 
 .item {
-  width: 100%;
-  text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-
-  &.selected {
-    background: var(--bg-active);
-  }
+  min-width: 0;
+  text-align: left;
 }
 
 .small {
-  font-size: 11px;
+  font-size: var(--h-font-size-xs);
 }
 
 .view {
   flex: 1;
   min-width: 0;
-  padding: 12px 16px;
+  padding: var(--h-space-3) var(--h-space-4);
   overflow: auto;
 }
 
 .summary {
   display: flex;
   align-items: baseline;
-  gap: 12px;
+  gap: var(--h-space-3);
 
   h2 {
     margin: 0;
   }
 }
 
-.table {
-  margin-top: 12px;
-  display: flex;
-  flex-direction: column;
+.waterfall {
+  width: 100%;
+  margin-top: var(--h-space-3);
+
+  th {
+    text-align: left;
+  }
+
+  .num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
 }
 
-.row {
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) minmax(200px, 2fr) 90px 110px;
-  align-items: center;
-  gap: 8px;
-  padding: 3px 6px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
+.timeline {
+  width: 50%;
+}
 
-  &:not(.head):hover,
-  &.selected {
-    background: var(--bg-active);
-  }
-
-  &.head {
-    color: var(--text-muted);
-    border-bottom: 1px solid var(--border);
-  }
+tr.selected {
+  background: var(--h-highlight-background);
 }
 
 .label {
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
+  gap: var(--h-space-2);
   white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.kind {
-  font-size: 11px;
 }
 
 .track {
   position: relative;
+  min-width: 200px;
   height: 14px;
-  background: var(--bg-elevated);
-  border-radius: 2px;
+  background: var(--h-surface-hover);
+  border-radius: var(--h-border-radius-xs);
 }
 
 .bar {
   position: absolute;
   top: 2px;
   bottom: 2px;
-  border-radius: 2px;
-  background: var(--accent);
+  border-radius: var(--h-border-radius-xs);
+  background: var(--h-primary-color);
 
   &.session {
-    background: var(--text-muted);
+    background: var(--h-text-muted-color);
   }
 
+  /* A failed span is striped and a cancelled one hollow, so neither is told by its color alone. */
   &.error {
-    background: var(--danger);
+    background: repeating-linear-gradient(
+      45deg,
+      var(--h-message-error-color) 0 3px,
+      transparent 3px 5px
+    );
   }
 
   &.cancelled {
-    background: var(--warn);
-  }
-}
-
-.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.badge {
-  font-size: 11px;
-  padding: 0 6px;
-  border-radius: 8px;
-
-  &.err {
-    color: var(--danger);
-    border: 1px solid var(--danger);
-  }
-
-  &.warn {
-    color: var(--warn);
-    border: 1px solid var(--warn);
+    background: transparent;
+    border: 2px solid var(--h-message-warn-color);
   }
 }
 
 .detail {
-  margin-top: 16px;
+  margin-top: var(--h-space-4);
 }
 
 .pad {
-  padding: 16px;
+  padding: var(--h-space-4);
 }
