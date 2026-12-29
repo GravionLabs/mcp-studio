@@ -6,4 +6,8 @@ export interface KeyValueRow {
   secret?: boolean;
   /** The existing `keyring:` reference when the secret is already stored. */
   stored?: string;
+  /** Shown while the value is empty, for example the form the value has. */
+  placeholder?: string;
+  /** The pair is left out while the value is blank. */
+  optional?: boolean;
 }

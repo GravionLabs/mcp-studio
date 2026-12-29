@@ -1,0 +1,17 @@
+<details>
+  <summary>Connect a client</summary>
+  <label class="transport">
+    Transport
+    <select aria-label="Transport" (change)="selectTransport($event)">
+      <option value="stdio" [selected]="transport() === 'stdio'">stdio</option>
+      <option value="http" [selected]="transport() === 'http'">HTTP</option>
+    </select>
+  </label>
+  <app-client-snippets
+    [group]="'mock-' + mock().id"
+    [target]="target()"
+    [transport]="transport()"
+    [proxyBinary]="proxyBinary()"
+    [url]="mock().url"
+  />
+</details>

@@ -51,6 +51,20 @@ sequenceDiagram
   (`.mcp.json`) and Claude Desktop.
 - Proxy sessions are stored with `sessions.origin = 'proxy'`.
 
+## Mocks
+
+- The clients of a mock are recorded like those of a proxy: over HTTP by the same grouping (a mock
+  assigns no session id, so a client with a handshake has one recording per peer address), over stdio
+  one recording per connection. They are stored with `sessions.origin = 'mock'` and named after the
+  mock, also on the Traces page.
+- A request without a matching recorded response is stored with the mark `no_match`, which the
+  inspector shows as **no match**. With `no_match_fallback` the first response of the same tool,
+  resource or prompt answered it (**no match, fallback**). The answer on the wire is not changed by
+  the mark.
+- A request is recorded when it arrives and its answer when it is sent. When the client goes away
+  while an answer waits (the latency of a mock), the request stays without an answer.
+- Input that is not JSON is recorded as text, with the error it was answered with.
+
 ## Token metering
 
 Tokens are measured at three points because each answers a different question.

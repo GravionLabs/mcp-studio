@@ -1,7 +1,12 @@
 <section class="page">
   <h2>Browse registry</h2>
-  <p class="muted">
-    The servers of the MCP Registry (registry.modelcontextprotocol.io), each in its latest version.
+  <p class="muted registry">
+    The servers of the MCP Registry
+    @if (store.registry(); as registry) {
+      at <span class="mono">{{ registry }}</span
+      >,
+    }
+    each in its latest version.
   </p>
   <input
     type="search"
@@ -41,7 +46,7 @@
         <p class="muted" role="status">Loading…</p>
       } @else if (store.error(); as error) {
         <div class="problem" role="alert">
-          <p>The MCP Registry (registry.modelcontextprotocol.io) could not be read: {{ error }}.</p>
+          <p>The MCP Registry could not be read: {{ error }}.</p>
           <button type="button" (click)="store.retry()">Try again</button>
         </div>
       } @else {
@@ -70,7 +75,17 @@
         <h4>Packages</h4>
         <ul class="packages">
           @for (pack of server.packages; track $index) {
-            <li class="mono">{{ line(pack) }}</li>
+            <li class="offer">
+              <span class="mono">{{ line(pack) }}</span>
+              @if (pack.draft; as draft) {
+                <button type="button" (click)="add(draft)">Add</button>
+              } @else {
+                <button type="button" disabled [attr.aria-describedby]="'blocked-' + $index">
+                  Add
+                </button>
+                <small class="muted" [id]="'blocked-' + $index">Off: {{ pack.blocked }}.</small>
+              }
+            </li>
           } @empty {
             <li class="muted">None</li>
           }
@@ -79,7 +94,19 @@
         <h4>Remotes</h4>
         <ul class="remotes">
           @for (remote of server.remotes; track $index) {
-            <li class="mono">{{ remote.transport }} · {{ remote.url }}</li>
+            <li class="offer">
+              <span class="mono">{{ remote.transport }} · {{ remote.url }}</span>
+              @if (remote.draft; as draft) {
+                <button type="button" (click)="add(draft)">Add</button>
+              } @else {
+                <button type="button" disabled [attr.aria-describedby]="'blocked-remote-' + $index">
+                  Add
+                </button>
+                <small class="muted" [id]="'blocked-remote-' + $index"
+                  >Off: {{ remote.blocked }}.</small
+                >
+              }
+            </li>
           } @empty {
             <li class="muted">None</li>
           }

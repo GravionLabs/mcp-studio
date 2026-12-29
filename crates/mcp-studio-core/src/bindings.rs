@@ -47,10 +47,16 @@ use crate::{
         Completion, CompletionRequest, ContentBlock, Message, ProviderSettings, ProviderStatus,
         ProviderTestResult, Role, StopReason, StreamEvent, ToolDefinition, Usage,
     },
-    mcp_registry::{McpRegistryPackage, McpRegistryPage, McpRegistryRemote, McpRegistryServer},
+    mcp_registry::{
+        McpRegistryDraft, McpRegistryMissingArg, McpRegistryMissingEnv, McpRegistryMissingHeader,
+        McpRegistryPackage, McpRegistryPage, McpRegistryRemote, McpRegistryServer,
+    },
     message_store::{MessageFilter, ResponseCheck, RetentionPolicy},
     metering::{ContextCost, SessionUsage, ToolCost},
-    mock::{Mock, MockHandshake},
+    mock::{
+        entries::{MockEntry, MockPayloads},
+        Mock, MockHandshake, MockOptions, Unmatched,
+    },
     model::AppInfo,
     otlp::{ExportConfig, ExportStatus},
     output_check::{OutputCheck, OutputViolation},
@@ -75,9 +81,17 @@ pub fn ipc_types() -> Types {
         .register::<McpRegistryPage>()
         .register::<McpRegistryServer>()
         .register::<McpRegistryPackage>()
+        .register::<McpRegistryDraft>()
+        .register::<McpRegistryMissingArg>()
+        .register::<McpRegistryMissingEnv>()
+        .register::<McpRegistryMissingHeader>()
         .register::<McpRegistryRemote>()
         .register::<Mock>()
+        .register::<MockEntry>()
         .register::<MockHandshake>()
+        .register::<MockOptions>()
+        .register::<MockPayloads>()
+        .register::<Unmatched>()
         .register::<TransportKind>()
         .register::<ServerInput>()
         .register::<ServerDefinition>()

@@ -75,7 +75,12 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   keyring and never in the database.
 - **Browse registry**: list and search (by name) the servers of the
   [MCP Registry](https://registry.modelcontextprotocol.io), a public service that is only contacted
-  when you open the page, and see the packages, remotes and repository of one.
+  when you open the page, and see the packages, remotes and repository of one. **Add** on an npm, PyPI
+  or OCI package that runs over stdio fills in the server form (`npx`, `uvx` or `docker`), and on a
+  Streamable HTTP remote the address and the headers; you check it, complete it and save, and nothing
+  is started or sent before.
+  **Settings > MCP Registry** takes the address of another registry, for example the one of your
+  company.
 - **Explore**: capabilities, tools (with a parameter table and schemas; a tool with a user interface
   (MCP Apps) has the mark **UI**, and its `ui://` resource is listed even when the server leaves it
   out), resources (including URI
@@ -136,8 +141,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   as imported with the names of the file and the server. **Sessions…** lists all sessions and removes
   imported ones. The history retention applies to the imported messages too, by their own times.
 - **Mock a server**: **Create mock…** under **Sessions…** copies the answered requests of a session
-  and serves them at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without the real
-  server. The **Mocks** page lists and removes them (see [Mock a server](#mock-a-server)).
+  and serves them over stdio and at `http://127.0.0.1:<port>/mock/<name>` while the app runs, without
+  the real server. The **Mocks** page lists, exports, imports and removes them and leads to their
+  options and recorded entries (see [Mock a server](#mock-a-server)).
 - **Collections and history**: save requests in folders, share them as JSON files, and rerun anything
   from the history.
 
@@ -182,7 +188,15 @@ A mock answers from a recorded session, so a client can be tried without the rea
 1. Record a session, or import one.
 2. In the inspector choose **Sessions…**, then **Create mock…**, and give it a name (unique without
    regard to case).
-3. Point a client at the address shown on the **Mocks** page, with the Streamable HTTP transport.
+3. On the **Mocks** page open **Connect a client**, choose the transport and the client, and copy the
+   configuration. Over stdio the client starts `mcp-studio-proxy --mock <name>`; over Streamable HTTP
+   it uses the address of the mock. MCP Studio must be running in both cases.
+
+The inspector shows what clients ask a mock, live and with one session per client; **Sessions…** lists
+them under the name of the mock. A request the mock had no recorded response for is marked **no
+match**, so you see what the recording lacks; **no match, fallback** says that the fallback answered
+it. These sessions cannot be exported or made into another mock. The history retention applies to
+them, and removing the mock removes them.
 
 The mock keeps its own copy, so it stays when the history retention removes the session. It answers a
 request with the response recorded for the same method and parameters (the order of keys and
@@ -193,6 +207,27 @@ other capabilities or another name or version of itself than the recorded one ge
 **Mocks** page says which handshake a mock holds. Secrets are masked in recordings, so a request
 that carries one does not match. Requests the server sent on its own (sampling, progress, list
 changes) are not replayed.
+
+**Options** of a mock on the **Mocks** page change two things, from the next request on, also for a
+client that is connected already:
+
+- **Unmatched requests get** an error (the default), or the first response: a `tools/call`,
+  `resources/read` or `prompts/get` with other parameters gets the first recorded response of the same
+  tool, URI or prompt. Without one, and for every other method, it still gets the error.
+- **Answers take as long as recorded**, at most 60 seconds (off by default). Other requests are
+  answered meanwhile, and a client that goes away gets no more answer.
+
+**Recorded entries** on the same page lists the recorded requests with method, name and duration.
+**Edit** opens the parameters and the response of one as JSON; the response has either `result` or
+`error`. **Delete** removes the entry for good. Both change only the mock, not the session it was made
+of, and apply to the next request, also of a client that is connected already.
+
+To share a mock, for example in Git, **Export…** on the **Mocks** page writes it with its options and
+responses to one JSON file, and **Import mock…** makes a new mock of such a file. An unchanged mock
+gives the same file. When its name is taken, the new mock gets a number (`<name> 2`), and the existing
+one stays as it is. Authorization, cookie and API key headers, bearer tokens and values under keys such
+as `password` or `apiKey` are masked in the file as in an exported session, so a request that carries
+one does not match in the imported mock. The responses can still be confidential.
 
 ## Run flows in CI
 

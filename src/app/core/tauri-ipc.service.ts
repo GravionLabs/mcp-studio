@@ -37,6 +37,9 @@ import type {
   LogEvent,
   MessageFilter,
   Mock,
+  MockEntry,
+  MockOptions,
+  MockPayloads,
   MessageRecord,
   ProxyInfo,
   ResponseCheck,
@@ -468,6 +471,16 @@ export class TauriIpcService {
     return this.call("mcp_registry_list", { search, cursor });
   }
 
+  /** The address of the registry that is asked. */
+  mcpRegistryAddress(): Promise<string> {
+    return this.call("mcp_registry_address");
+  }
+
+  /** Stores that address, or the official one for an empty text. Sends no request. */
+  mcpRegistrySetAddress(address: string): Promise<string> {
+    return this.call("mcp_registry_set_address", { address });
+  }
+
   /** Opens a repository link in the browser; the core refuses all but `https`. */
   mcpRegistryOpenLink(url: string): Promise<void> {
     return this.call("mcp_registry_open_link", { url });
@@ -482,8 +495,41 @@ export class TauriIpcService {
     return this.call("mock_create", { sessionId, name });
   }
 
+  /** The options apply to the next request, also of a client that is connected already. */
+  mockSetOptions(id: string, options: MockOptions): Promise<void> {
+    return this.call("mock_set_options", { id, options });
+  }
+
   mockRemove(id: string): Promise<void> {
     return this.call("mock_remove", { id });
+  }
+
+  /** Writes the mock to a file, with secrets masked. */
+  mockExport(id: string, path: string): Promise<void> {
+    return this.call("mock_export", { id, path });
+  }
+
+  /** Stores the mock of a file as a new one, under a free name when its name is taken. */
+  mockImport(path: string): Promise<Mock> {
+    return this.call("mock_import", { path });
+  }
+
+  /** The recorded entries without their payloads; `mockEntryRead` gives those of one entry. */
+  mockEntries(mockId: string): Promise<MockEntry[]> {
+    return this.call("mock_entries", { mockId });
+  }
+
+  mockEntryRead(mockId: string, position: number): Promise<MockPayloads> {
+    return this.call("mock_entry_read", { mockId, position });
+  }
+
+  /** Rejects with the reason when the texts are no JSON or the response is not complete. */
+  mockEntrySave(mockId: string, position: number, payloads: MockPayloads): Promise<void> {
+    return this.call("mock_entry_save", { mockId, position, payloads });
+  }
+
+  mockEntryRemove(mockId: string, position: number): Promise<void> {
+    return this.call("mock_entry_remove", { mockId, position });
   }
 
   /** Stores the session of a file as a new, imported session. */

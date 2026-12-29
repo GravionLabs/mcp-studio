@@ -8,9 +8,12 @@ use mcp_studio_core::{
     environments::Environments,
     events::CollectingSink,
     http_proxy::HttpProxy,
+    message_store::{query_messages, MessageFilter},
     mock,
+    recording::{Direction, MessageMark},
     registry::{Registry, ServerInput, TransportKind},
     secrets::{MemoryStore, SecretStore},
+    session_file,
 };
 use rmcp::{
     model::{
@@ -49,6 +52,7 @@ async fn upstream() -> (Child, String) {
 struct Harness {
     db: Db,
     proxy: HttpProxy,
+    sink: Arc<CollectingSink>,
     registry: Registry,
     secrets: Arc<MemoryStore>,
     _upstream: Child,
@@ -56,16 +60,20 @@ struct Harness {
 }
 
 async fn harness() -> Harness {
-    let db = Db::open_in_memory().await.unwrap();
+    harness_with(Db::open_in_memory().await.unwrap()).await
+}
+
+async fn harness_with(db: Db) -> Harness {
     let registry = Registry::new(db.clone());
     let secrets = Arc::new(MemoryStore::default());
     let (child, upstream_url) = upstream().await;
+    let sink = Arc::new(CollectingSink::default());
     let proxy = HttpProxy::start(
         db.clone(),
         registry.clone(),
         Environments::new(db.clone()),
         secrets.clone() as Arc<dyn SecretStore>,
-        Arc::new(CollectingSink::default()),
+        sink.clone(),
         0,
     )
     .await
@@ -73,6 +81,7 @@ async fn harness() -> Harness {
     Harness {
         db,
         proxy,
+        sink,
         registry,
         secrets,
         _upstream: child,
@@ -789,20 +798,21 @@ async fn served_again_as_a_mock(lifecycle: ClientLifecycleMode, handshake: &str)
     let url = h.proxy.mock_url(&mock.name);
     assert!(url.ends_with("/mock/My%20Shop"), "{url}");
     assert_eq!(h.proxy.mocks().await.unwrap()[0].url, url);
-    let sessions_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
-        .fetch_one(h.db.pool())
-        .await
-        .unwrap();
-
     let client = connect(url, lifecycle).await;
     assert_eq!(calls_of(&client).await, recorded);
     client.cancel().await.ok();
 
-    let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
-        .fetch_one(h.db.pool())
-        .await
-        .unwrap();
-    assert_eq!(sessions, sessions_before, "a mock records nothing");
+    // The whole client is one session, also when it did a handshake without a session id.
+    h.proxy.shutdown().await;
+    let of_mock: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND method = 'prompts/get'), \
+         (SELECT COUNT(*) FROM messages WHERE session_id = s.id AND mark IS NOT NULL) \
+         FROM sessions s WHERE origin = 'mock' AND ended_at IS NOT NULL",
+    )
+    .fetch_all(h.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(of_mock, [(1, 0)]);
 }
 
 /// A mock named `m` of a session that holds one `tools/list`.
@@ -893,6 +903,151 @@ async fn a_mock_answers_as_json_without_a_session() {
         .await
         .unwrap();
     assert_eq!(other_case.status(), 200);
+}
+
+#[tokio::test]
+async fn requests_to_a_mock_appear_live_in_one_session_per_client() {
+    let h = harness().await;
+    let url = listing_mock(&h).await;
+
+    post_stateless(&url, 1, "tools/list", Some("first")).await;
+    post_stateless(&url, 1, "tools/list", Some("second")).await;
+    post_stateless(&url, 2, "prompts/list", Some("first")).await;
+    h.proxy.shutdown().await;
+
+    let sessions = session_file::sessions(&h.db, None).await.unwrap();
+    let of_mock: Vec<_> = sessions.iter().filter(|s| s.origin == "mock").collect();
+    assert_eq!(
+        of_mock
+            .iter()
+            .map(|s| (s.server_name.as_str(), s.messages, s.ended_at.is_some()))
+            .collect::<Vec<_>>(),
+        [("m", 2, true), ("m", 4, true)],
+        "newest first"
+    );
+    let first = MessageFilter {
+        session_id: Some(of_mock[1].id.clone()),
+        ..Default::default()
+    };
+    let stored = query_messages(&h.db, &first).await.unwrap();
+    let no_match = Some(MessageMark::NoMatch);
+    assert_eq!(
+        stored
+            .iter()
+            .map(|m| (m.direction, m.method.as_deref(), m.is_error, m.mark))
+            .collect::<Vec<_>>(),
+        [
+            (Direction::Out, Some("tools/list"), false, None),
+            (Direction::In, None, false, None),
+            (Direction::Out, Some("prompts/list"), false, no_match),
+            (Direction::In, None, true, None),
+        ]
+    );
+    let mut live: Vec<i64> = h
+        .sink
+        .messages
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|m| m.id)
+        .collect();
+    live.sort_unstable();
+    assert_eq!(live.len(), 6);
+    assert!(stored.iter().all(|m| live.contains(&m.id)));
+}
+
+#[tokio::test]
+async fn a_mock_answers_while_nothing_can_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    // A file, so that one connection can lock the others out.
+    let h = harness_with(Db::open(&dir.path().join("studio.sqlite")).await.unwrap()).await;
+    let url = listing_mock(&h).await;
+    let ask = |id: u32| {
+        reqwest::Client::new()
+            .post(&url)
+            // Less than the time a write waits for the lock.
+            .timeout(std::time::Duration::from_secs(4))
+            .body(stateless_request(id, "tools/list", None).to_string())
+            .send()
+    };
+
+    let lock = h.db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert_eq!(ask(1).await.unwrap().status(), 200);
+    drop(lock);
+    wait_for_row(
+        h.db.pool(),
+        "the exchange to be written after the lock",
+        "SELECT COUNT(*) = 2 FROM messages WHERE session_id != 's'",
+    )
+    .await;
+
+    sqlx::query(
+        "CREATE TRIGGER full BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT, 'full'); END",
+    )
+    .execute(h.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(ask(2).await.unwrap().status(), 200);
+}
+
+#[tokio::test]
+async fn a_waiting_answer_of_a_mock_blocks_neither_other_clients_nor_the_end() {
+    let h = harness().await;
+    let url = listing_mock(&h).await;
+    let id = h.proxy.mocks().await.unwrap()[0].id.clone();
+    let options = mock::MockOptions {
+        latency: true,
+        ..Default::default()
+    };
+    mock::set_options(&h.db, &id, options).await.unwrap();
+    let recorded_as = async |duration_ms: i64| {
+        sqlx::query("UPDATE mock_responses SET duration_ms = ?")
+            .bind(duration_ms)
+            .execute(h.db.pool())
+            .await
+            .unwrap();
+    };
+    let ask = |id: u32, method: &str| {
+        reqwest::Client::new()
+            .post(&url)
+            .body(stateless_request(id, method, None).to_string())
+            .send()
+    };
+    // This client goes away while its answer waits; the wait of the next one ends later.
+    recorded_as(2_000).await;
+    let gone = tokio::spawn(ask(11, "tools/list"));
+    wait_for_row(
+        h.db.pool(),
+        "the waiting request to be recorded",
+        "SELECT COUNT(*) = 1 FROM messages WHERE jsonrpc_id = '11'",
+    )
+    .await;
+    gone.abort();
+    assert_eq!(ask(12, "tools/list").await.unwrap().status(), 200);
+
+    recorded_as(60_000).await;
+    let waiting = tokio::spawn(ask(13, "tools/list"));
+    wait_for_row(
+        h.db.pool(),
+        "the waiting request to be recorded",
+        "SELECT COUNT(*) = 1 FROM messages WHERE jsonrpc_id = '13'",
+    )
+    .await;
+    assert_eq!(ask(14, "ping").await.unwrap().status(), 200);
+    assert!(!waiting.is_finished());
+
+    tokio::time::timeout(std::time::Duration::from_secs(20), h.proxy.shutdown())
+        .await
+        .expect("the end does not wait for the answer");
+    waiting.abort();
+    let answered: Vec<String> = sqlx::query_scalar(
+        "SELECT jsonrpc_id FROM messages \
+         WHERE session_id != 's' AND direction = 'in' ORDER BY id",
+    )
+    .fetch_all(h.db.pool())
+    .await
+    .unwrap();
+    assert_eq!(answered, ["12", "14"]);
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ import type { HxSettingsRegistry } from "@gravionlabs/helix-app";
 import type { KeyValueStore } from "../../core/storage";
 import type { TraceExportSettings } from "../traces/trace-export-settings";
 import type { BackupSettings } from "./backup-settings";
+import type { McpRegistrySettings } from "./mcp-registry-settings";
 import type { RetentionSettings } from "./retention-settings";
 
 export const SETTINGS_GROUP_DATA = "data";
@@ -11,6 +12,7 @@ export const SETTINGS_PAGE_HISTORY = "history";
 export const SETTINGS_PAGE_STORAGE = "storage";
 export const SETTINGS_PAGE_BACKUP = "backup";
 export const SETTINGS_PAGE_OPENTELEMETRY = "opentelemetry";
+export const SETTINGS_PAGE_MCP_REGISTRY = "mcp-registry";
 /** The page that the removed `legacy` page of the first settings tab opened as, kept for stored page ids. */
 const SETTINGS_PAGE_LEGACY = "legacy";
 
@@ -29,6 +31,8 @@ export interface StudioSettingsDeps {
   traceExport: TraceExportSettings;
   /** The header editor on the OpenTelemetry page; gets the item as `$implicit`. */
   traceExportHeaders: TemplateRef<unknown>;
+  /** The state of the MCP Registry page. */
+  mcpRegistry: McpRegistrySettings;
   /** Whether a number field on the shown page is empty, which the items are not told. */
   hasEmptyNumberField: () => boolean;
 }
@@ -41,7 +45,7 @@ export function registerStudioSettings(
   registry: HxSettingsRegistry,
   deps: StudioSettingsDeps,
 ): () => void {
-  const { retention, backup, traceExport } = deps;
+  const { retention, backup, traceExport, mcpRegistry } = deps;
   registry.retire(SETTINGS_PAGE_LEGACY, SETTINGS_PAGE_HISTORY);
   const exportLocked = () => !traceExport.loaded() || traceExport.busy();
   const unregister = [
@@ -215,6 +219,41 @@ export function registerStudioSettings(
               buttonLabel: "Export now",
               run: () => traceExport.exportNow(),
               disabled: () => traceExport.busy() || !traceExport.exporting(),
+            },
+          ],
+        },
+      ],
+    }),
+    registry.registerPage({
+      id: SETTINGS_PAGE_MCP_REGISTRY,
+      group: SETTINGS_GROUP_INTEGRATIONS,
+      title: "MCP Registry",
+      order: 20,
+      sections: () => [
+        {
+          id: "registry",
+          title: "Registry",
+          description:
+            "The registry that Browse registry asks, for example the one of your company. It is only " +
+            "contacted when you open that page. Reset brings the official one back.",
+          form: { dirty: mcpRegistry.dirty, save: () => mcpRegistry.save() },
+          items: [
+            {
+              id: "address",
+              kind: "text",
+              label: "Address",
+              placeholder: "https://registry.modelcontextprotocol.io",
+              get: mcpRegistry.value,
+              set: (value) => mcpRegistry.stage(value),
+              disabled: () => mcpRegistry.address() === null || mcpRegistry.busy(),
+            },
+            {
+              id: "reset",
+              kind: "action",
+              label: "Official registry",
+              buttonLabel: "Reset",
+              run: () => mcpRegistry.reset(),
+              disabled: mcpRegistry.busy,
             },
           ],
         },

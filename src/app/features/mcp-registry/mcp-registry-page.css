@@ -51,6 +51,14 @@ ul {
   overflow-wrap: anywhere;
 }
 
+.offer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
 .badge {
   display: inline-block;
   padding: 0 8px;

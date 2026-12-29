@@ -37,7 +37,11 @@ use mcp_studio_core::{
         check_response, query_messages, MessageFilter, ResponseCheck, RetentionPolicy,
     },
     metering::{self, ContextCost, SessionUsage},
-    mock::{self, Mock},
+    mock::{
+        self,
+        entries::{MockEntry, MockPayloads},
+        Mock, MockOptions,
+    },
     model::{AppInfo, JsonValue},
     oauth,
     otlp::{ExportConfig, ExportStatus},
@@ -75,11 +79,30 @@ pub fn app_info() -> AppInfo {
 /// One page of the MCP Registry. Only the **Browse registry** page calls it.
 #[tauri::command]
 pub async fn mcp_registry_list(
+    state: State<'_, AppState>,
     search: Option<String>,
     cursor: Option<String>,
 ) -> CommandResult<McpRegistryPage> {
-    McpRegistryClient::default()
+    let address = mcp_registry::load_address(&state.settings).await?;
+    McpRegistryClient::new(&address)
         .list(search.as_deref(), cursor.as_deref())
+        .await
+        .map_err(|e| CommandError(e.to_string()))
+}
+
+/// The address of the registry that is asked.
+#[tauri::command]
+pub async fn mcp_registry_address(state: State<'_, AppState>) -> CommandResult<String> {
+    Ok(mcp_registry::load_address(&state.settings).await?)
+}
+
+/// Stores the address of the registry; an empty one brings the official one back. Sends no request.
+#[tauri::command]
+pub async fn mcp_registry_set_address(
+    state: State<'_, AppState>,
+    address: String,
+) -> CommandResult<String> {
+    mcp_registry::save_address(&state.settings, &address)
         .await
         .map_err(|e| CommandError(e.to_string()))
 }
@@ -1146,9 +1169,75 @@ pub async fn mock_create(
     Ok(created)
 }
 
+/// Changes the options of a mock, also for the clients that are connected to it.
+#[tauri::command]
+pub async fn mock_set_options(
+    state: State<'_, AppState>,
+    id: String,
+    options: MockOptions,
+) -> CommandResult<()> {
+    Ok(mock::set_options(&state.db, &id, options).await?)
+}
+
 #[tauri::command]
 pub async fn mock_remove(state: State<'_, AppState>, id: String) -> CommandResult<()> {
     Ok(mock::remove(&state.db, &id).await?)
+}
+
+/// Writes a mock as a file with secrets masked.
+#[tauri::command]
+pub async fn mock_export(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> CommandResult<()> {
+    Ok(mock::export(&state.db, &id, std::path::Path::new(&path)).await?)
+}
+
+/// Stores the mock of a file as a new one, under a free name.
+#[tauri::command]
+pub async fn mock_import(state: State<'_, AppState>, path: String) -> CommandResult<Mock> {
+    let mut imported = mock::import(&state.db, std::path::Path::new(&path)).await?;
+    imported.url = state.http_proxy.mock_url(&imported.name);
+    Ok(imported)
+}
+
+/// The recorded entries of a mock without their payloads.
+#[tauri::command]
+pub async fn mock_entries(
+    state: State<'_, AppState>,
+    mock_id: String,
+) -> CommandResult<Vec<MockEntry>> {
+    Ok(mock::entries::list(&state.db, &mock_id).await?)
+}
+
+#[tauri::command]
+pub async fn mock_entry_read(
+    state: State<'_, AppState>,
+    mock_id: String,
+    position: i64,
+) -> CommandResult<MockPayloads> {
+    Ok(mock::entries::read(&state.db, &mock_id, position).await?)
+}
+
+/// Replaces request and response of an entry, also for the clients that are connected.
+#[tauri::command]
+pub async fn mock_entry_save(
+    state: State<'_, AppState>,
+    mock_id: String,
+    position: i64,
+    payloads: MockPayloads,
+) -> CommandResult<()> {
+    Ok(mock::entries::save(&state.db, &mock_id, position, &payloads).await?)
+}
+
+#[tauri::command]
+pub async fn mock_entry_remove(
+    state: State<'_, AppState>,
+    mock_id: String,
+    position: i64,
+) -> CommandResult<()> {
+    Ok(mock::entries::remove(&state.db, &mock_id, position).await?)
 }
 
 /// Stores the session of a file as a new, imported session.

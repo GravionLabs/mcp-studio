@@ -1,9 +1,10 @@
+import { Component } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
-import { provideRouter } from "@angular/router";
+import { Router, RouterOutlet, provideRouter } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, settle, textOf } from "../../../testing/screen";
+import { button, field, settle, textOf, type } from "../../../testing/screen";
 import { App } from "../../app";
 import { routes } from "../../app.routes";
 import type { McpRegistryServer } from "../../core/bindings";
@@ -16,17 +17,72 @@ const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
   description: "Forecasts",
   version: "2.1.0",
   packages: [
-    { registryType: "npm", identifier: "@acme/weather", version: "2.1.0", transport: "stdio" },
+    {
+      registryType: "npm",
+      identifier: "@acme/weather",
+      version: "2.1.0",
+      transport: "stdio",
+      draft: {
+        input: {
+          name: "Acme Weather",
+          transport: "stdio",
+          command: "npx",
+          args: ["-y", "@acme/weather@2.1.0", "<city>"],
+          env: { API_KEY: "" },
+          cwd: null,
+          url: null,
+          headers: {},
+          tags: [],
+        },
+        secretEnv: ["API_KEY"],
+        secretHeaders: [],
+        missingArgs: [{ name: "city", secret: false }],
+        missingEnv: [{ name: "API_KEY", pattern: null }],
+        missingUrl: [],
+        missingHeaders: [],
+      },
+      blocked: null,
+    },
   ],
-  remotes: [{ transport: "streamable-http", url: "https://acme.example/mcp" }],
+  remotes: [
+    {
+      transport: "streamable-http",
+      url: "https://{tenant}.acme.example/mcp",
+      draft: {
+        input: {
+          name: "Acme Weather",
+          transport: "http",
+          command: null,
+          args: [],
+          env: {},
+          cwd: null,
+          url: "https://<tenant>.acme.example/mcp",
+          headers: { Authorization: "", "X-Units": "celsius" },
+          tags: [],
+        },
+        secretEnv: [],
+        secretHeaders: ["Authorization"],
+        missingArgs: [],
+        missingEnv: [],
+        missingUrl: [{ name: "tenant", secret: false }],
+        missingHeaders: [{ name: "Authorization", pattern: "Bearer <token>", required: true }],
+      },
+      blocked: null,
+    },
+  ],
   repositoryUrl: "https://github.com/acme/weather",
   deprecated: false,
   statusMessage: null,
   ...over,
 });
 
+const OFFICIAL = "https://registry.modelcontextprotocol.io";
+
+const commands = (ipc: { calls: { command: string }[] }) =>
+  ipc.calls.map((call) => call.command).filter((command) => command !== "mcpRegistryAddress");
+
 async function open(canned: CannedAnswers) {
-  const ipc = fakeIpc(canned);
+  const ipc = fakeIpc({ mcpRegistryAddress: OFFICIAL, ...canned });
   TestBed.configureTestingModule({ providers: [...ipc.providers] });
   const fixture = TestBed.createComponent(McpRegistryPage);
   await settle(fixture);
@@ -44,6 +100,17 @@ const listing = (...servers: McpRegistryServer[]): CannedAnswers => ({
 });
 
 describe("Browse registry", () => {
+  it("names the stored registry it shows", async () => {
+    const { page } = await open({
+      ...listing(server()),
+      mcpRegistryAddress: "https://registry.acme.example/mcp",
+    });
+
+    expect(textOf(page.querySelector(".registry")!)).toContain(
+      "at https://registry.acme.example/mcp, each",
+    );
+  });
+
   it("shows the detail of a server without a further request", async () => {
     const { ipc, page, press, entry } = await open(listing(server()));
     expect(textOf(entry())).toContain("Forecasts");
@@ -57,13 +124,13 @@ describe("Browse registry", () => {
       "Forecasts",
       "Version 2.1.0",
       "npm · @acme/weather · 2.1.0 · stdio",
-      "streamable-http · https://acme.example/mcp",
+      "streamable-http · https://{tenant}.acme.example/mcp",
       "https://github.com/acme/weather",
     ]) {
       expect(detail).toContain(text);
     }
     expect(detail).not.toContain("deprecated");
-    expect(ipc.calls.map((call) => call.command)).toEqual(["mcpRegistryList"]);
+    expect(commands(ipc)).toEqual(["mcpRegistryList"]);
   });
 
   it("marks a deprecated server and shows its status message", async () => {
@@ -133,7 +200,7 @@ describe("Browse registry", () => {
     "it answered HTTP 500",
     "the answer is not valid JSON",
     "the answer is larger than 10 MB",
-  ])("names the registry and offers to try again: %s", async (detail) => {
+  ])("says why it failed and offers to try again: %s", async (detail) => {
     let fail = true;
     const { page, press } = await open({
       mcpRegistryList: () => {
@@ -143,9 +210,7 @@ describe("Browse registry", () => {
     });
     const alerts = page.querySelectorAll('[role="alert"]');
     expect(alerts).toHaveLength(1);
-    expect(textOf(alerts[0])).toContain(
-      `The MCP Registry (registry.modelcontextprotocol.io) could not be read: ${detail}.`,
-    );
+    expect(textOf(alerts[0])).toContain(`The MCP Registry could not be read: ${detail}.`);
     expect(textOf(page)).not.toContain("Loading");
 
     fail = false;
@@ -196,6 +261,139 @@ describe("Browse registry", () => {
     expect(ipc.calls.at(-1)?.args).toEqual([null, "next"]);
     expect(page.querySelectorAll(".entry")).toHaveLength(2);
     expect(textOf(page)).not.toContain("Load more");
+  });
+});
+
+describe("Add", () => {
+  @Component({ imports: [RouterOutlet], template: "<router-outlet />" })
+  class Shell {}
+
+  async function browse(canned: CannedAnswers) {
+    const ipc = fakeIpc({ mcpRegistryAddress: OFFICIAL, ...canned });
+    TestBed.configureTestingModule({ providers: [provideRouter(routes), ...ipc.providers] });
+    const fixture = TestBed.createComponent(Shell);
+    const page = fixture.nativeElement as HTMLElement;
+    const goTo = async (url: string) => {
+      await TestBed.inject(Router).navigateByUrl(url);
+      await settle(fixture);
+    };
+    const press = async (element: HTMLElement) => {
+      element.click();
+      await settle(fixture);
+    };
+    await goTo("/servers/registry");
+    await press(page.querySelector<HTMLElement>(".entry")!);
+    return { ipc, page, goTo, press };
+  }
+
+  const changes = (ipc: { calls: { command: string }[] }) =>
+    ipc.calls
+      .map((call) => call.command)
+      .filter((name) => /secretSet|serverAdd|Connect/.test(name));
+
+  it("opens the filled form and saves only what the user completed there", async () => {
+    const { ipc, page, press } = await browse({
+      ...listing(server()),
+      secretSet: undefined,
+      serverAdd: (input) => ({ ...input, id: "new", createdAt: 0, updatedAt: 0 }),
+    });
+
+    await press(button(page, "Add"));
+
+    expect(TestBed.inject(Router).url).toBe("/servers/new");
+    expect(field(page, "Name").value).toBe("Acme Weather");
+    expect(field(page, "Command").value).toBe("npx");
+    expect(field(page, "Arguments").value).toBe("-y @acme/weather@2.1.0 <city>");
+    const value = page.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+    expect(value.type).toBe("password");
+    const problems = textOf(page.querySelector('[role="alert"]')!);
+    expect(problems).toContain("<city>");
+    expect(problems).toContain("API_KEY");
+    await press(button(page, "Save"));
+    expect(changes(ipc)).toEqual([]);
+
+    type(field(page, "Arguments"), "-y @acme/weather@2.1.0 Bern");
+    type(value, "s3cr3t");
+    await press(button(page, "Save"));
+
+    expect(changes(ipc)).toEqual(["secretSet", "serverAdd"]);
+    const saved = ipc.calls.find((call) => call.command === "serverAdd")!.args[0];
+    expect(saved).toMatchObject({
+      command: "npx",
+      args: ["-y", "@acme/weather@2.1.0", "Bern"],
+      env: { API_KEY: expect.stringMatching(/^keyring:/) },
+    });
+  });
+
+  it("offers each package and each remote, and opens the form of the chosen remote", async () => {
+    const { ipc, page, press } = await browse({
+      ...listing(server()),
+      secretSet: undefined,
+      serverAdd: (input) => ({ ...input, id: "new", createdAt: 0, updatedAt: 0 }),
+    });
+    expect(textOf(button(page.querySelector(".packages")!, "Add"))).toBe("Add");
+
+    await press(button(page.querySelector(".remotes")!, "Add"));
+
+    expect(field(page, "Streamable HTTP").checked).toBe(true);
+    expect(field(page, "URL").value).toBe("https://<tenant>.acme.example/mcp");
+    const inputs = (label: string) =>
+      Array.from(page.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`));
+    expect(inputs("Name").map((input) => input.value)).toEqual(["Authorization", "X-Units"]);
+    const [token, units] = inputs("Value");
+    expect([token!.type, token!.value, token!.placeholder]).toEqual([
+      "password",
+      "",
+      "Bearer <token>",
+    ]);
+    expect([units!.type, units!.value]).toEqual(["text", "celsius"]);
+    await press(button(page, "Save"));
+    expect(changes(ipc)).toEqual([]);
+
+    type(field(page, "URL"), "https://bern.acme.example/mcp");
+    type(token!, "Bearer s3cr3t");
+    await press(button(page, "Save"));
+
+    expect(changes(ipc)).toEqual(["secretSet", "serverAdd"]);
+    const saved = ipc.calls.find((call) => call.command === "serverAdd")!.args[0];
+    expect(saved).toMatchObject({
+      transport: "http",
+      url: "https://bern.acme.example/mcp",
+      headers: { Authorization: expect.stringMatching(/^keyring:/), "X-Units": "celsius" },
+    });
+  });
+
+  it("leaves the form of New server empty after it was cancelled", async () => {
+    const { ipc, page, goTo, press } = await browse(listing(server()));
+    await press(button(page, "Add"));
+    await press(button(page, "Cancel"));
+
+    await goTo("/servers/new");
+
+    expect(field(page, "Name").value).toBe("");
+    expect(field(page, "Command").value).toBe("");
+    expect(field(page, "Arguments").value).toBe("");
+    expect(page.querySelector('input[aria-label="Value"]')).toBeNull();
+    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(changes(ipc)).toEqual([]);
+  });
+
+  it("is off with the reason beside it", async () => {
+    const [pack] = server().packages;
+    const blocked = { ...pack!, draft: null, blocked: "the entry has a checksum" };
+    const [remote] = server().remotes;
+    const sse = { ...remote!, draft: null, blocked: "legacy SSE transport is not supported" };
+    const { page } = await browse(listing(server({ packages: [blocked], remotes: [sse] })));
+
+    for (const [list, reason] of [
+      [".packages", "Off: the entry has a checksum."],
+      [".remotes", "Off: legacy SSE transport is not supported."],
+    ] as const) {
+      const add = button(page.querySelector(list)!, "Add");
+      expect(add.hasAttribute("disabled")).toBe(true);
+      const described = page.querySelector(`#${add.getAttribute("aria-describedby")}`)!;
+      expect(textOf(described)).toBe(reason);
+    }
   });
 });
 

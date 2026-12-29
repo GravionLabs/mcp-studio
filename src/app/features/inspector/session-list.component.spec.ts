@@ -38,6 +38,7 @@ const row = {
   tokens: 3,
   tokenSource: "estimate" as const,
   spanId: null,
+  mark: null,
 };
 
 async function open(
@@ -86,10 +87,44 @@ async function open(
   return { ipc, page, press, click, called };
 }
 
+describe("sessions of a mock in the inspector", () => {
+  const ofMock = { ...recorded, id: "mocked", origin: "mock", serverName: "Shop" };
+  const request = {
+    ...row,
+    sessionId: "mocked",
+    direction: "out" as const,
+    method: "prompts/list",
+    payload: "{}",
+    mark: "noMatch" as const,
+  };
+
+  it("have the name of the mock and mark a request without a recorded response", async () => {
+    const { page, click } = await open({ sessionList: [ofMock], messagesQuery: [request] });
+
+    expect(page.querySelector(".msg .serverless")?.getAttribute("title")).toBe("mock Shop");
+    expect(textOf(page.querySelector(".msg .mark") as HTMLElement)).toBe("no match");
+
+    await click(".msg");
+    const detail = textOf(page.querySelector(".detail") as HTMLElement);
+    expect(detail).toContain("mock Shop");
+    expect(detail).toContain("no match");
+  });
+
+  it("are listed with only the action to open them", async () => {
+    const { page, press } = await open({ sessionList: [ofMock], messagesQuery: [] });
+
+    await press("Sessions…");
+
+    const entry = page.querySelector("app-session-list .session") as HTMLElement;
+    expect(textOf(entry)).toContain("mock Shop");
+    expect(Array.from(entry.querySelectorAll("button"), textOf)).toEqual(["Open"]);
+  });
+});
+
 describe("imported sessions in the inspector", () => {
   it("marks their messages and shows the texts of the file as text", async () => {
     const { page, click } = await open();
-    expect(page.querySelector(".msg .imported")?.getAttribute("title")).toContain("given.json");
+    expect(page.querySelector(".msg .serverless")?.getAttribute("title")).toContain("given.json");
 
     await click(".msg");
 

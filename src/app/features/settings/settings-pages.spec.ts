@@ -15,12 +15,14 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { TraceExportSettings } from "../traces/trace-export-settings";
 import type { BackupSettings } from "./backup-settings";
+import { McpRegistrySettings } from "./mcp-registry-settings";
 import { RetentionSettings } from "./retention-settings";
 import {
   SETTINGS_COLLAPSED_STORAGE_KEY,
   SETTINGS_GROUP_DATA,
   SETTINGS_GROUP_INTEGRATIONS,
   SETTINGS_PAGE_HISTORY,
+  SETTINGS_PAGE_MCP_REGISTRY,
   SETTINGS_PAGE_OPENTELEMETRY,
   SETTINGS_PAGE_STORAGE,
   SETTINGS_PAGE_STORAGE_KEY,
@@ -41,8 +43,26 @@ const deps = {
   backupPreview,
   traceExport: newTraceExport().traceExport,
   traceExportHeaders,
+  mcpRegistry: newMcpRegistry().mcpRegistry,
   hasEmptyNumberField,
 };
+
+function newMcpRegistry() {
+  const official = "https://registry.modelcontextprotocol.io";
+  const ipc = {
+    mcpRegistryAddress: vi.fn(() => Promise.resolve("https://registry.acme.example")),
+    mcpRegistrySetAddress: vi.fn((address: string) => Promise.resolve(address || official)),
+  };
+  const toasts = { fail: vi.fn() };
+  const mcpRegistry = Injector.create({
+    providers: [
+      { provide: McpRegistrySettings },
+      { provide: TauriIpcService, useValue: ipc },
+      { provide: ToastService, useValue: toasts },
+    ],
+  }).get(McpRegistrySettings);
+  return { mcpRegistry, ipc, toasts, official };
+}
 
 function newTraceExport() {
   const ipc = {
@@ -356,7 +376,7 @@ describe("OpenTelemetry page", () => {
     registerStudioSettings(registry, deps);
 
     const integrations = registry.groups().find((g) => g.id === SETTINGS_GROUP_INTEGRATIONS);
-    expect(integrations?.pages.map((p) => p.title)).toEqual(["OpenTelemetry"]);
+    expect(integrations?.pages.map((p) => p.title)).toEqual(["OpenTelemetry", "MCP Registry"]);
     const sections = registry.resolve(page)?.sections() ?? [];
     expect(sections.map((s) => s.title)).toEqual(["Export", "Status"]);
     expect(sections[0]?.description).toContain("OpenTelemetry collector");
@@ -432,6 +452,78 @@ describe("OpenTelemetry page", () => {
     await traceExport.save();
     expect(now.disabled?.()).toBe(true);
     expect(status.value()).toBe("Export is off. Nothing leaves this computer.");
+  });
+});
+
+describe("MCP Registry page", () => {
+  it("is a page of the integrations group with a saved address and Reset", () => {
+    const registry = newRegistry();
+    registerStudioSettings(registry, deps);
+
+    const page = registry
+      .groups()
+      .find((g) => g.id === SETTINGS_GROUP_INTEGRATIONS)!
+      .pages.find((p) => p.id === SETTINGS_PAGE_MCP_REGISTRY)!;
+    const [section] = page.sections!();
+
+    expect(page.title).toBe("MCP Registry");
+    expect(section.form).toBeDefined();
+    expect(section.items.map((item) => item.id)).toEqual(["address", "reset"]);
+  });
+
+  it("only stages a typed address until Save", async () => {
+    const { mcpRegistry, ipc } = newMcpRegistry();
+    await mcpRegistry.load();
+
+    mcpRegistry.stage("https://other.example");
+
+    expect(mcpRegistry.dirty()).toBe(true);
+    expect(mcpRegistry.address()).toBe("https://registry.acme.example");
+    expect(ipc.mcpRegistrySetAddress).not.toHaveBeenCalled();
+
+    await mcpRegistry.save();
+
+    expect(mcpRegistry.address()).toBe("https://other.example");
+    expect(mcpRegistry.dirty()).toBe(false);
+  });
+
+  it("throws why an address is refused and keeps it staged", async () => {
+    const { mcpRegistry, ipc } = newMcpRegistry();
+    await mcpRegistry.load();
+    ipc.mcpRegistrySetAddress.mockRejectedValueOnce(new Error("not an address"));
+    mcpRegistry.stage("ftp://x");
+
+    await expect(mcpRegistry.save()).rejects.toThrow("not an address");
+
+    expect(mcpRegistry.value()).toBe("ftp://x");
+    expect(mcpRegistry.busy()).toBe(false);
+  });
+
+  it("brings the official address back with Reset and drops the staged one", async () => {
+    const { mcpRegistry, official } = newMcpRegistry();
+    await mcpRegistry.load();
+    mcpRegistry.stage("https://other.example");
+
+    await mcpRegistry.reset();
+
+    expect(mcpRegistry.value()).toBe(official);
+    expect(mcpRegistry.dirty()).toBe(false);
+  });
+
+  it("saves nothing while the stored address is unknown", async () => {
+    const { mcpRegistry, ipc, toasts } = newMcpRegistry();
+    ipc.mcpRegistryAddress.mockRejectedValueOnce(new Error("no database"));
+    await mcpRegistry.load();
+    mcpRegistry.stage("https://other.example");
+
+    await mcpRegistry.save();
+
+    expect(mcpRegistry.dirty()).toBe(false);
+    expect(ipc.mcpRegistrySetAddress).not.toHaveBeenCalled();
+    expect(toasts.fail).toHaveBeenCalledWith(
+      "Could not load the registry address",
+      expect.any(Error),
+    );
   });
 });
 

@@ -18,6 +18,14 @@ describe("rowsToRecord", () => {
     expect(writes).toEqual([]);
   });
 
+  it("leaves an optional row out only while it is blank", () => {
+    const row = (key: string, value: string) => ({ key, value, optional: true });
+    expect(rowsToRecord([row("A", ""), row("B", " "), row("C", "1")], () => "n", [])).toEqual({
+      C: "1",
+    });
+    expect(rowsToRecord([{ key: "D", value: "" }], () => "n", [])).toEqual({ D: "" });
+  });
+
   it("turns secrets into references and reports writes", () => {
     const writes: SecretWrite[] = [];
     const record = rowsToRecord(

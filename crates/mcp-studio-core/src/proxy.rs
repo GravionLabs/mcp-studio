@@ -4,28 +4,36 @@
 //! That small program connects to the [`ProxyService`] inside the running app over a loopback TCP
 //! connection secured with a token from `proxy.json`. The app starts the real server, records every
 //! JSON-RPC message that passes in either direction, and forwards the bytes unchanged.
+//!
+//! With `--mock <name>` the app starts no server: the answers come from [`crate::mock`], and each
+//! connection is recorded as a session of the mock.
 
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     process::Stdio,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
+use futures_util::{stream::FuturesUnordered, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
+    sync::mpsc,
+    task::JoinHandle,
 };
 
 use crate::{
     db::{new_id, now_ms, Db, DbError, DbResult},
     environments::Environments,
     events::{EventSink, LogEvent, LogSource},
-    message_store::MessageWriter,
+    message_store::{end_session, start_client_session, MessageWriter, SessionOwner},
+    mock,
     recording::{Direction, RecordedMessage, Recorder},
     registry::{Registry, ServerDefinition, TransportKind},
-    secrets::SecretStore,
+    secrets::{Redactor, SecretStore},
     session::{build_command, prepare, Prepared},
 };
 
@@ -40,12 +48,16 @@ pub struct Discovery {
     pub version: String,
 }
 
-/// First line the proxy program sends.
+/// First line the proxy program sends; it declares the same line in its `main.rs`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Hello {
     pub token: String,
-    /// Server id or name.
+    /// Server id or name; unused when `mock` is set.
+    #[serde(default)]
     pub server: String,
+    /// Name of a mock to answer from instead of a server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mock: Option<String>,
 }
 
 /// Answer to [`Hello`].
@@ -146,6 +158,26 @@ impl ProxyService {
         if !constant_time_eq(hello.token.as_bytes(), self.inner.token.as_bytes()) {
             return reject(&mut write_half, "invalid token").await;
         }
+        if let Some(name) = &hello.mock {
+            let owner = match mock::find(&self.inner.db, name).await {
+                Ok(Some(owner)) => owner,
+                Ok(None) => {
+                    let message = format!("no mock named \"{name}\" in MCP Studio");
+                    return reject(&mut write_half, &message).await;
+                }
+                Err(error) => return reject(&mut write_half, &error.to_string()).await,
+            };
+            write_half.write_all(b"{\"ok\":true}\n").await?;
+            let id = owner.id.clone();
+            let (recorder, recording) =
+                record_mock(self.inner.db.clone(), owner, self.inner.sink.clone());
+            let served = serve_mock(&self.inner.db, &id, reader, &mut write_half, &recorder).await;
+            drop(recorder);
+            // The client is not kept waiting for the last writes.
+            drop(write_half);
+            let _ = recording.await;
+            return Ok(served?);
+        }
         let server = match self.find_server(&hello.server).await {
             Ok(server) => server,
             Err(error) => return reject(&mut write_half, &error.to_string()).await,
@@ -183,18 +215,12 @@ impl ProxyService {
         write_half.write_all(b"{\"ok\":true}\n").await?;
 
         let session_id = new_id();
-        sqlx::query(
-            "INSERT INTO sessions (id, server_id, origin, started_at) VALUES (?, ?, 'proxy', ?)",
-        )
-        .bind(&session_id)
-        .bind(&server.id)
-        .bind(now_ms())
-        .execute(self.inner.db.pool())
-        .await?;
+        let owner = SessionOwner::server(&server.id, &server.input.name);
+        start_client_session(&self.inner.db, &session_id, &owner).await?;
         let writer = MessageWriter::spawn(
             self.inner.db.clone(),
             session_id.clone(),
-            server.id.clone(),
+            owner,
             prepared.redactor.clone(),
             self.inner.sink.clone(),
         );
@@ -250,11 +276,7 @@ impl ProxyService {
         let _ = stderr_task.await;
         drop(recorder);
         writer.finish().await;
-        sqlx::query("UPDATE sessions SET ended_at = ? WHERE id = ?")
-            .bind(now_ms())
-            .bind(&session_id)
-            .execute(self.inner.db.pool())
-            .await?;
+        end_session(&self.inner.db, &session_id).await?;
         Ok(())
     }
 
@@ -292,6 +314,154 @@ async fn reject<W: AsyncWrite + Unpin>(writer: &mut W, message: &str) -> DbResul
     Ok(())
 }
 
+/// Reads the next line into `line`, with its line break; `false` at the end of the input.
+async fn next_line<R: AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
+    line: &mut Vec<u8>,
+) -> std::io::Result<bool> {
+    line.clear();
+    reader
+        .take(MAX_LINE_BYTES as u64 + 1)
+        .read_until(b'\n', line)
+        .await?;
+    if line.len() > MAX_LINE_BYTES {
+        return Err(std::io::Error::other("message too large"));
+    }
+    Ok(!line.is_empty())
+}
+
+/// Records one connection to a mock as a session, until the recorder is dropped. The writes happen in
+/// the returned task, so that a slow or failing one never delays or fails an answer.
+fn record_mock(
+    db: Db,
+    owner: SessionOwner,
+    sink: Arc<dyn EventSink>,
+) -> (impl Recorder, JoinHandle<()>) {
+    let (tx, mut messages) = mpsc::unbounded_channel();
+    let recording = tokio::spawn(async move {
+        let session_id = new_id();
+        if let Err(error) = start_client_session(&db, &session_id, &owner).await {
+            eprintln!(
+                "mcp-studio: failed to record the mock \"{}\": {error}",
+                owner.name
+            );
+            return;
+        }
+        let writer = MessageWriter::spawn(
+            db.clone(),
+            session_id.clone(),
+            owner,
+            // The mock knows no secret: those of the recorded server are masked in its responses.
+            Redactor::default(),
+            sink,
+        );
+        let recorder = writer.recorder();
+        while let Some(message) = messages.recv().await {
+            recorder.record(message);
+        }
+        drop(recorder);
+        writer.finish().await;
+        let _ = end_session(&db, &session_id).await;
+    });
+    let recorder = move |message: RecordedMessage| {
+        // Without a session nothing is recorded.
+        let _ = tx.send(message);
+    };
+    (recorder, recording)
+}
+
+/// Answers newline-delimited messages from a mock until the client ends its input or goes away.
+/// Other messages are read and answered while an answer waits; one that still waits at the end is
+/// dropped.
+async fn serve_mock<R, W>(
+    db: &Db,
+    mock_id: &str,
+    mut reader: BufReader<R>,
+    writer: &mut W,
+    recorder: &dyn Recorder,
+) -> std::io::Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut waiting = FuturesUnordered::new();
+    let mut line = Vec::new();
+    loop {
+        let more = {
+            // Started once per line: a read that is started again would lose what it has read.
+            let read = next_line(&mut reader, &mut line);
+            tokio::pin!(read);
+            loop {
+                tokio::select! {
+                    more = &mut read => break more?,
+                    Some(answer) = waiting.next() => send_answer(writer, recorder, &answer).await?,
+                }
+            }
+        };
+        if !more {
+            return Ok(());
+        }
+        let received = now_ms();
+        let text = line.trim_ascii();
+        if text.is_empty() {
+            continue;
+        }
+        let null = serde_json::Value::Null;
+        let unmarked = |message| mock::Answer {
+            message: Some(message),
+            wait: Duration::ZERO,
+            marks: Vec::new(),
+        };
+        let (message, answer) = match serde_json::from_slice::<serde_json::Value>(text) {
+            Ok(message) => {
+                let answer = match mock::answer(db, mock_id, &message).await {
+                    Ok(answer) => answer,
+                    Err(error) => unmarked(mock::error_response(
+                        message.get("id").unwrap_or(&null),
+                        mock::INTERNAL_ERROR,
+                        &error.to_string(),
+                    )),
+                };
+                (message, answer)
+            }
+            Err(_) => (
+                serde_json::Value::String(String::from_utf8_lossy(text).into_owned()),
+                unmarked(mock::error_response(
+                    &null,
+                    mock::PARSE_ERROR,
+                    "invalid JSON",
+                )),
+            ),
+        };
+        for request in mock::record_requests(received, &message, &answer.marks) {
+            recorder.record(request);
+        }
+        match answer.message {
+            None => {}
+            Some(message) if answer.wait.is_zero() => {
+                send_answer(writer, recorder, &message).await?;
+            }
+            Some(message) => waiting.push(async move {
+                tokio::time::sleep(answer.wait).await;
+                message
+            }),
+        }
+    }
+}
+
+/// Records an answer of a mock and writes it as one line.
+async fn send_answer<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    recorder: &dyn Recorder,
+    answer: &serde_json::Value,
+) -> std::io::Result<()> {
+    for answer in mock::record_answers(answer) {
+        recorder.record(answer);
+    }
+    writer.write_all(format!("{answer}\n").as_bytes()).await?;
+    writer.flush().await
+}
+
 /// Copies newline-delimited messages, recording each one. Bytes are forwarded exactly as read.
 async fn pump<R, W>(
     mut reader: BufReader<R>,
@@ -304,18 +474,7 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut line = Vec::new();
-    loop {
-        line.clear();
-        let read = (&mut reader)
-            .take(MAX_LINE_BYTES as u64 + 1)
-            .read_until(b'\n', &mut line)
-            .await?;
-        if read == 0 {
-            return Ok(());
-        }
-        if line.len() > MAX_LINE_BYTES {
-            return Err(std::io::Error::other("message too large"));
-        }
+    while next_line(&mut reader, &mut line).await? {
         writer.write_all(&line).await?;
         writer.flush().await?;
         let trimmed = line.trim_ascii();
@@ -325,13 +484,9 @@ where
         let payload = serde_json::from_slice(trimmed).unwrap_or_else(|_| {
             serde_json::Value::String(String::from_utf8_lossy(trimmed).into_owned())
         });
-        recorder.record(RecordedMessage {
-            direction,
-            ts: now_ms(),
-            bytes: trimmed.len(),
-            payload,
-        });
+        recorder.record(RecordedMessage::new(direction, now_ms(), payload));
     }
+    Ok(())
 }
 
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -512,6 +667,216 @@ mod tests {
             Some(name.into())
         );
         assert!(locate_sidecar_with("mcp-studio-proxy", None, Some(app)).is_none());
+    }
+
+    #[test]
+    fn a_hello_is_read_with_and_without_a_mock() {
+        let read = |line: &str| serde_json::from_str::<Hello>(line).unwrap();
+
+        let server = read(r#"{"token":"t","server":"Shop"}"#);
+        assert_eq!((server.server.as_str(), server.mock), ("Shop", None));
+
+        let mock = read(r#"{"token":"t","mock":"Shop"}"#);
+        assert_eq!(
+            (mock.server.as_str(), mock.mock.as_deref()),
+            ("", Some("Shop"))
+        );
+    }
+
+    /// A mock that holds one `tools/list`.
+    async fn listing_mock() -> (Db, String) {
+        let db = Db::open_in_memory().await.unwrap();
+        sqlx::raw_sql(
+            r#"INSERT INTO sessions (id, origin, started_at) VALUES ('s', 'imported', 1);
+            INSERT INTO messages (session_id, direction, payload, bytes, ts) VALUES
+            ('s', 'out', '{"jsonrpc":"2.0","id":1,"method":"tools/list"}', 1, 1),
+            ('s', 'in', '{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}', 1, 1);"#,
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+        let id = mock::create(&db, "s", "m").await.unwrap().id;
+        (db, id)
+    }
+
+    fn unrecorded(_: RecordedMessage) {}
+
+    /// The lines a mock writes for the whole input of a client.
+    async fn mock_output(db: &Db, id: &str, input: &str) -> Vec<serde_json::Value> {
+        let mut output = Vec::new();
+        serve_mock(
+            db,
+            id,
+            BufReader::new(input.as_bytes()),
+            &mut output,
+            &unrecorded,
+        )
+        .await
+        .unwrap();
+        String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_mock_writes_one_line_per_answer_and_ends_with_the_input() {
+        let (db, id) = listing_mock().await;
+        // A notification and an empty line get no answer; the last line has no line break.
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":7,"method":"tools/list"}"#,
+            "\r\n\n",
+            r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            "\n{broken\n",
+            r#"[{"jsonrpc":"2.0","id":8,"method":"ping"},{"jsonrpc":"2.0","method":"x"}]"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#,
+        );
+        assert_eq!(
+            mock_output(&db, &id, input).await,
+            [
+                serde_json::json!({"jsonrpc": "2.0", "id": 7, "result": {"tools": []}}),
+                serde_json::json!({"jsonrpc": "2.0", "id": null,
+                    "error": {"code": -32700, "message": "invalid JSON"}}),
+                serde_json::json!([{"jsonrpc": "2.0", "id": 8, "result": {}}]),
+                serde_json::json!({"jsonrpc": "2.0", "id": 9, "result": {}}),
+            ]
+        );
+        assert!(mock_output(&db, &id, "").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_mock_that_cannot_be_read_answers_with_an_error_and_goes_on() {
+        let (db, id) = listing_mock().await;
+        sqlx::query("UPDATE mock_responses SET result = '{'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let input = concat!(
+            r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#,
+        );
+        let output = mock_output(&db, &id, input).await;
+        assert_eq!(output[0]["id"], 1);
+        assert_eq!(output[0]["error"]["code"], -32603);
+        assert_eq!(output[1]["id"], 2);
+    }
+
+    #[tokio::test]
+    async fn a_mock_ends_when_the_client_goes_away_or_a_line_is_too_long() {
+        let (db, id) = listing_mock().await;
+        let (client, app) = tokio::io::duplex(1024);
+        let (read, mut write) = tokio::io::split(app);
+        drop(client);
+        serve_mock(&db, &id, BufReader::new(read), &mut write, &unrecorded)
+            .await
+            .unwrap();
+
+        // The client no longer reads the answers, but its input goes on.
+        let (client, mut write) = tokio::io::duplex(1024);
+        drop(client);
+        let (mut input, read) = tokio::io::duplex(1024);
+        input
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")
+            .await
+            .unwrap();
+        let gone = serve_mock(&db, &id, BufReader::new(read), &mut write, &unrecorded).await;
+        assert_eq!(gone.unwrap_err().kind(), std::io::ErrorKind::BrokenPipe);
+
+        let endless = BufReader::with_capacity(1 << 20, tokio::io::repeat(b'x'));
+        let too_long = serve_mock(&db, &id, endless, &mut tokio::io::sink(), &unrecorded).await;
+        assert_eq!(too_long.unwrap_err().to_string(), "message too large");
+    }
+
+    /// [`listing_mock`] whose `tools/list` took `duration_ms`, with latency on.
+    async fn slow_mock(duration_ms: i64) -> (Db, String) {
+        let (db, id) = listing_mock().await;
+        sqlx::query("UPDATE mock_responses SET duration_ms = ?")
+            .bind(duration_ms)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        let options = mock::MockOptions {
+            latency: true,
+            ..Default::default()
+        };
+        mock::set_options(&db, &id, options).await.unwrap();
+        (db, id)
+    }
+
+    const LIST: &str = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n";
+    const PING: &str = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+
+    #[tokio::test]
+    async fn a_mock_with_latency_answers_other_requests_while_an_answer_waits() {
+        let (db, id) = slow_mock(90_000).await;
+        tokio::time::pause();
+        // The clock moves only with `advance`: a running blocking task keeps it from jumping ahead
+        // while the test waits for the database.
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let hold = tokio::task::spawn_blocking(move || held.recv());
+
+        let (client, app) = tokio::io::duplex(1024);
+        let serving = tokio::spawn(async move {
+            let (read, mut write) = tokio::io::split(app);
+            serve_mock(&db, &id, BufReader::new(read), &mut write, &unrecorded).await
+        });
+        let (read, mut write) = tokio::io::split(client);
+        let mut answers = BufReader::new(read).lines();
+        // The ping arrives in two parts, and the wait ends between them.
+        let (start, rest) = PING.split_at(10);
+        write
+            .write_all(format!("{LIST}{PING}{start}").as_bytes())
+            .await
+            .unwrap();
+        let first = answers.next_line().await.unwrap().unwrap();
+        assert!(first.contains(r#""id":2"#), "{first}");
+
+        tokio::time::advance(Duration::from_secs(59)).await;
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        let early = futures_util::FutureExt::now_or_never(answers.next_line());
+        assert!(early.is_none(), "{early:?}");
+
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let second = answers.next_line().await.unwrap().unwrap();
+        assert!(second.contains(r#""tools":[]"#), "{second}");
+        write.write_all(rest.as_bytes()).await.unwrap();
+        let third = answers.next_line().await.unwrap().unwrap();
+        assert!(third.contains(r#""id":2"#), "{third}");
+
+        write.shutdown().await.unwrap();
+        serving.await.unwrap().unwrap();
+        drop(release);
+        let _ = hold.await;
+    }
+
+    #[tokio::test]
+    async fn a_waiting_answer_is_dropped_when_the_client_ends() {
+        let (db, id) = slow_mock(60_000).await;
+        let (tx, recorded) = std::sync::mpsc::channel();
+        let recorder = move |message: RecordedMessage| tx.send(message.direction).unwrap();
+        let mut output = Vec::new();
+        let serving = serve_mock(
+            &db,
+            &id,
+            BufReader::new(LIST.as_bytes()),
+            &mut output,
+            &recorder,
+        );
+        tokio::time::timeout(Duration::from_secs(30), serving)
+            .await
+            .expect("the end does not wait for the answer")
+            .unwrap();
+        assert!(output.is_empty());
+        assert_eq!(
+            recorded.try_iter().collect::<Vec<_>>(),
+            [Direction::Out],
+            "the request alone is recorded"
+        );
     }
 
     #[test]

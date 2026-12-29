@@ -80,7 +80,7 @@ function queryMessages(filter: Partial<MessageFilter>) {
   return MESSAGES.filter((m) => matchesFilter(m, state, methodOf)).slice(-(filter.limit ?? 500));
 }
 
-/** Without a server, the sessions of all of them. The demo has no imported session. */
+/** Without a server, the sessions of all of them. The demo has no session without a server. */
 function sessionsOf(serverId: unknown): SessionSummary[] {
   const messages = MESSAGES.filter((m) => !serverId || m.serverId === serverId);
   return [...new Set(messages.map((m) => m.sessionId))].map((id) => {
@@ -450,6 +450,7 @@ export function createDemoBackend(): DemoBackend {
     test_suite_list: (a) => SUITES.filter((s) => s.serverId === a["serverId"]),
 
     // Settings, providers, prices, clients and import
+    mcp_registry_address: () => "https://registry.modelcontextprotocol.io",
     retention_get: () => ({ maxAgeDays: 30, maxMessages: 100_000 }),
     storage_info: () => ({
       databaseBytes: 4_194_304,

@@ -580,6 +580,45 @@ export type MaskingRules = {
 	paths: string[],
 };
 
+/**  A server that is not saved yet, made from a package or a remote. The user checks and completes it. */
+export type McpRegistryDraft = {
+	input: ServerInput,
+	/**  The names in `input.env` whose values belong in the keyring. */
+	secretEnv: string[],
+	/**  The names in `input.headers` whose values belong in the keyring. */
+	secretHeaders: string[],
+	/**  Each is `<name>` in `input.args`. */
+	missingArgs: McpRegistryMissingArg[],
+	/**  Each is empty in `input.env`. */
+	missingEnv: McpRegistryMissingEnv[],
+	/**  Each is `<name>` in `input.url`. */
+	missingUrl: McpRegistryMissingArg[],
+	/**  Each is empty in `input.headers`. */
+	missingHeaders: McpRegistryMissingHeader[],
+};
+
+/**  A value of the arguments or the address that only the user can give. */
+export type McpRegistryMissingArg = {
+	name: string,
+	secret: boolean,
+};
+
+/**  An environment variable whose value only the user can give. */
+export type McpRegistryMissingEnv = {
+	name: string,
+	/**  The form of the value when the entry fixes a part of it, for example `Bearer <token>`. */
+	pattern: string | null,
+};
+
+/**  A header whose value only the user can give. */
+export type McpRegistryMissingHeader = {
+	name: string,
+	/**  The form of the value when the entry fixes a part of it, for example `Bearer <token>`. */
+	pattern: string | null,
+	/**  Without it the header is not sent while it is empty. */
+	required: boolean,
+};
+
 export type McpRegistryPackage = {
 	/**  For example `npm`, `pypi` or `oci`. */
 	registryType: string,
@@ -587,6 +626,10 @@ export type McpRegistryPackage = {
 	version: string | null,
 	/**  For example `stdio` or `streamable-http`. */
 	transport: string | null,
+	/**  What **Add** puts into the server form; `None` when it is off. */
+	draft: McpRegistryDraft | null,
+	/**  Why **Add** is off. */
+	blocked: string | null,
 };
 
 export type McpRegistryPage = {
@@ -596,8 +639,13 @@ export type McpRegistryPage = {
 };
 
 export type McpRegistryRemote = {
+	/**  For example `streamable-http` or `sse`. */
 	transport: string,
 	url: string,
+	/**  What **Add** puts into the server form; `None` when it is off. */
+	draft: McpRegistryDraft | null,
+	/**  Why **Add** is off. */
+	blocked: string | null,
 };
 
 export type McpRegistryServer = {
@@ -640,10 +688,21 @@ export type MessageFilter = {
 	limit?: number | null,
 };
 
+/**  What a mock did with a request that matches no recorded one. */
+export type MessageMark = 
+/**  The mock holds no recorded response for the request and answered with an error. */
+"noMatch" | 
+/**
+ *  The mock holds no recorded response for the request; the fallback answered it with the first
+ *  one of the same tool, resource or prompt.
+ */
+"noMatchFallback";
+
 /**  A recorded JSON-RPC message as stored, sent to the UI live and returned by queries. */
 export type MessageRecord = {
 	id: number,
 	sessionId: string,
+	/**  Empty when the session belongs to no server: an imported one, or one of a mock. */
 	serverId: string,
 	direction: Direction,
 	jsonrpcId: string | null,
@@ -662,6 +721,8 @@ export type MessageRecord = {
 	tokenSource: TokenSource | null,
 	/**  The span this message belongs to: its tool call, or the session. */
 	spanId: string | null,
+	/**  Set on a request to a mock that matches no recorded one; empty for every other message. */
+	mark: MessageMark | null,
 };
 
 /**  A secret the workspace refers to that is not in this computer's keyring. */
@@ -682,6 +743,17 @@ export type Mock = {
 	responses: number,
 	/**  The handshakes it can answer with a result. */
 	handshakes: MockHandshake[],
+	options: MockOptions,
+};
+
+/**  An entry, as it is listed. */
+export type MockEntry = {
+	/**  Names the entry within its mock. Positions have gaps where entries were deleted. */
+	position: number,
+	method: string,
+	/**  The tool, resource or prompt the request asks for; empty for methods that name none. */
+	name: string | null,
+	durationMs: number,
 };
 
 /**  One recorded `initialize` or `server/discover`. */
@@ -691,6 +763,20 @@ export type MockHandshake = {
 	protocolVersion: string | null,
 	/**  Name and version of the client that sent `initialize`. */
 	client: string | null,
+};
+
+/**  How a mock answers. The default is what a mock did before it had options. */
+export type MockOptions = {
+	unmatched: Unmatched,
+	/**  Whether an answer takes as long as recorded, at most 60 seconds. */
+	latency: boolean,
+};
+
+/**  Request and response of an entry as JSON text, so that numbers keep their digits in the webview. */
+export type MockPayloads = {
+	params: string,
+	/**  An object with either `result` or `error`. */
+	response: string,
 };
 
 /**  The outcome of checking a tool result against the `outputSchema` of the tool. */
@@ -1033,13 +1119,16 @@ export type SessionState = {
 /**  A recorded or imported session. */
 export type SessionSummary = {
 	id: string,
-	/**  `studio`, `proxy` or `imported`. */
+	/**  `studio`, `proxy`, `imported` or `mock` (a client of a mock). */
 	origin: string,
 	startedAt: number,
 	/**  Empty while the session is still being recorded. */
 	endedAt: number | null,
 	messages: number,
-	/**  Name of the server: the registered one, or the one the imported file names. */
+	/**
+	 *  Name of the server: the registered one, or the one the imported file names. For a session of
+	 *  a mock, the name of the mock.
+	 */
 	serverName: string,
 	/**  Name of the file of an imported session. */
 	fileName: string | null,
@@ -1315,6 +1404,11 @@ export type ToolUi = {
 
 /**  How a server is reached. */
 export type TransportKind = "stdio" | "http";
+
+/**  What a request gets that matches no recorded one. */
+export type Unmatched = "error" | 
+/**  The first recorded response of the same tool, resource or prompt; the error without one. */
+"firstResponse";
 
 /**  A configuration file that could not be read, so none of its servers are listed. */
 export type UnreadableFile = {

@@ -8,12 +8,18 @@ export const CLIENTS: readonly { id: ClientKind; label: string }[] = [
   { id: "opencode", label: "OpenCode" },
 ];
 
+/** What a client is connected to. */
+export interface SnippetTarget {
+  kind: "server" | "mock";
+  name: string;
+}
+
 export interface SnippetInput {
-  serverName: string;
+  target: SnippetTarget;
   transport: "stdio" | "http";
-  /** Absolute path of the `mcp-studio-proxy` program (stdio servers). */
+  /** Absolute path of the `mcp-studio-proxy` program (for stdio). */
   proxyBinary: string | null;
-  /** Local HTTP proxy URL for the server (HTTP servers). */
+  /** Local HTTP address of the target (for HTTP). */
   proxyUrl: string | null;
 }
 
@@ -36,10 +42,15 @@ export function safeName(name: string): string {
   return cleaned === "" ? "mcp-server" : cleaned;
 }
 
+/** The arguments of `mcp-studio-proxy` that name the target. */
+function targetArgs({ kind, name }: SnippetTarget): string[] {
+  return [kind === "mock" ? "--mock" : "--server", name];
+}
+
 function serverEntry(input: SnippetInput): Record<string, unknown> | null {
   if (input.transport === "stdio") {
     if (!input.proxyBinary) return null;
-    return { command: input.proxyBinary, args: ["--server", input.serverName] };
+    return { command: input.proxyBinary, args: targetArgs(input.target) };
   }
   if (!input.proxyUrl) return null;
   return { type: "http", url: input.proxyUrl };
@@ -50,11 +61,11 @@ function json(value: unknown): string {
 }
 
 function claudeSnippets(input: SnippetInput, entry: Record<string, unknown>): Snippet[] {
-  const name = safeName(input.serverName);
+  const name = safeName(input.target.name);
   const file = json({ mcpServers: { [name]: entry } });
   const cli =
     input.transport === "stdio"
-      ? ["claude", "mcp", "add", name, "--", input.proxyBinary ?? "", "--server", input.serverName]
+      ? ["claude", "mcp", "add", name, "--", input.proxyBinary ?? "", ...targetArgs(input.target)]
       : ["claude", "mcp", "add", "--transport", "http", name, input.proxyUrl ?? ""];
   return [
     {
@@ -79,7 +90,7 @@ function claudeSnippets(input: SnippetInput, entry: Record<string, unknown>): Sn
 }
 
 function githubSnippets(input: SnippetInput, entry: Record<string, unknown>): Snippet[] {
-  const name = safeName(input.serverName);
+  const name = safeName(input.target.name);
   const stdio = input.transport === "stdio";
   return [
     {
@@ -102,12 +113,12 @@ function githubSnippets(input: SnippetInput, entry: Record<string, unknown>): Sn
 }
 
 function opencodeSnippets(input: SnippetInput): Snippet[] {
-  const name = safeName(input.serverName);
+  const name = safeName(input.target.name);
   const entry =
     input.transport === "stdio"
       ? {
           type: "local",
-          command: [input.proxyBinary ?? "", "--server", input.serverName],
+          command: [input.proxyBinary ?? "", ...targetArgs(input.target)],
           enabled: true,
         }
       : { type: "remote", url: input.proxyUrl ?? "", enabled: true };
@@ -122,8 +133,8 @@ function opencodeSnippets(input: SnippetInput): Snippet[] {
 }
 
 /**
- * Configuration text that routes the chosen client through MCP Studio for the given server, or an
- * empty list when the proxy is not available (e.g. the proxy program was not found).
+ * Configuration text that routes the chosen client through MCP Studio to the given server or mock, or
+ * an empty list when the proxy is not available (e.g. the proxy program was not found).
  */
 export function snippetsFor(input: SnippetInput, client: ClientKind = "claude"): Snippet[] {
   const entry = serverEntry(input);

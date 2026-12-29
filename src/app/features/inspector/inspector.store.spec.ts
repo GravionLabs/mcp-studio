@@ -1,5 +1,5 @@
 import { Injector, runInInjectionContext } from "@angular/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { MessageFilter, MessageRecord, SessionSummary } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { NO_FILTER } from "./inspector.model";
@@ -21,6 +21,7 @@ const message = (overrides: Partial<MessageRecord> = {}): MessageRecord => ({
   tokens: null,
   tokenSource: null,
   spanId: null,
+  mark: null,
   ...overrides,
 });
 
@@ -35,12 +36,18 @@ const session = (id: string, origin: string): SessionSummary => ({
 });
 
 function create(rows: MessageRecord[] = [], failures = 0) {
+  /** Sessions of mocks that were started later. */
+  const ofMock: SessionSummary[] = [];
+  let listings = 0;
   const removed: string[] = [];
   const queries: MessageFilter[] = [];
   const checks: number[] = [];
   let handler: ((m: MessageRecord) => void) | undefined;
   const ipc = {
-    sessionList: async () => [session("rec", "studio"), session("old", "imported")],
+    sessionList: async () => {
+      listings++;
+      return [session("rec", "studio"), session("old", "imported"), ...ofMock];
+    },
     sessionImport: async (path: string) => {
       if (path === "broken") throw new Error("not imported");
       return session("new", "imported");
@@ -66,6 +73,8 @@ function create(rows: MessageRecord[] = [], failures = 0) {
     queries,
     checks,
     removed,
+    ofMock,
+    listings: () => listings,
     emit: (m: MessageRecord) => handler?.(m),
   };
 }
@@ -180,9 +189,23 @@ describe("InspectorStore with imported sessions", () => {
   it("knows the imported sessions, not the recorded ones", async () => {
     const { store } = create();
 
-    await store.loadImported();
+    await store.loadServerless();
 
-    expect([...store.imported().keys()]).toEqual(["old"]);
+    expect([...store.serverless().keys()]).toEqual(["old"]);
+  });
+
+  it("looks up a session of a mock once, when its first live message arrives", async () => {
+    const { store, ofMock, listings } = create();
+    await store.loadServerless();
+    ofMock.push(session("fresh", "mock"));
+
+    store.receive(message({ id: 1, sessionId: "fresh", serverId: "" }));
+    store.receive(message({ id: 2, sessionId: "fresh", serverId: "" }));
+    store.receive(message({ id: 3, sessionId: "rec", serverId: "srv" }));
+
+    await vi.waitFor(() => expect(store.serverless().get("fresh")?.origin).toBe("mock"));
+    expect([...store.serverless().keys()]).toEqual(["old", "fresh"]);
+    expect(listings()).toBe(2);
   });
 
   it("shows the session of an imported file alone, also for live messages", async () => {
@@ -192,7 +215,7 @@ describe("InspectorStore with imported sessions", () => {
     await store.importSession("given.json");
     store.receive(message({ sessionId: "sess" }));
 
-    expect(store.imported().get("new")?.fileName).toBe("given.json");
+    expect(store.serverless().get("new")?.fileName).toBe("given.json");
     expect(store.filter()).toEqual({ ...NO_FILTER, sessionId: "new" });
     expect(queries.at(-1)).toMatchObject({ sessionId: "new", serverId: null, errorsOnly: false });
     expect(store.messages()).toEqual([]);
@@ -209,13 +232,13 @@ describe("InspectorStore with imported sessions", () => {
 
   it("goes back to all messages when the shown session is removed", async () => {
     const { store, removed, queries } = create();
-    await store.loadImported();
+    await store.loadServerless();
     await store.openSession("old");
 
     await store.removeSession("old");
 
     expect(removed).toEqual(["old"]);
-    expect(store.imported().size).toBe(0);
+    expect(store.serverless().size).toBe(0);
     expect(store.filter().sessionId).toBe("");
     expect(queries.at(-1)?.sessionId).toBeNull();
   });

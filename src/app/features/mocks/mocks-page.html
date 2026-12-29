@@ -3,9 +3,15 @@
   <p class="muted">
     A mock answers with the responses of a recorded session, without the real server, as long as MCP
     Studio runs. Make one in the inspector with <strong>Sessions…</strong>, then
-    <strong>Create mock…</strong>. A client gets an answer only for a request with the same method
-    and parameters as a recorded one, also for the handshake.
+    <strong>Create mock…</strong>. A client gets a recorded response for a request with the same
+    method and parameters as a recorded one, also for the handshake. <strong>Options</strong> say
+    what other requests get, and whether answers take as long as recorded. The same page lists the
+    recorded entries to edit or delete them. <strong>Export…</strong> writes a mock to a file to
+    share. Secrets are masked in it, but its contents can still be confidential.
   </p>
+  <button type="button" class="ghost" [disabled]="importing()" (click)="importMock()">
+    Import mock…
+  </button>
   @if (mocks(); as list) {
     <ul>
       @for (mock of list; track mock.id) {
@@ -13,6 +19,10 @@
           <div class="head">
             <strong>{{ mock.name }}</strong>
             <span class="muted">{{ mock.responses }} recorded responses</span>
+            <a [routerLink]="['/mocks', mock.id]" [attr.aria-label]="'Options of ' + mock.name"
+              >Options</a
+            >
+            <button type="button" class="ghost" (click)="exportMock(mock)">Export…</button>
             <button type="button" class="ghost" (click)="remove(mock)">Remove</button>
           </div>
           <div class="address">
@@ -27,6 +37,9 @@
               none recorded, so a client that needs one cannot connect
             }
           </div>
+          @if (proxy(); as info) {
+            <app-mock-clients [mock]="mock" [proxyBinary]="info.proxyBinary" />
+          }
         </li>
       } @empty {
         <li class="muted">There is no mock.</li>

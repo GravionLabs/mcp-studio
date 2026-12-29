@@ -1,0 +1,39 @@
+@if (snippets().length > 0) {
+  <label class="client">
+    Client
+    <select aria-label="Client" (change)="selectClient($event)">
+      @for (c of clients; track c.id) {
+        <option [value]="c.id" [selected]="c.id === client()">{{ c.label }}</option>
+      }
+    </select>
+  </label>
+  <ng-content />
+  <div class="tabs" [appTablist]="group()" aria-label="Client">
+    @for (snippet of snippets(); track snippet.title; let index = $index) {
+      <button
+        type="button"
+        class="ghost"
+        [appTab]="'' + index"
+        [tabSelected]="index === selected()"
+        [class.active]="index === selected()"
+        (click)="selected.set(index)"
+      >
+        {{ snippet.title }}
+      </button>
+    }
+  </div>
+  <div [appTabPanel]="'' + selected()" [tabPanelGroup]="group()">
+    @if (current(); as snippet) {
+      <p class="muted hint">{{ snippet.hint }}</p>
+      <div class="command">
+        <pre class="mono">{{ snippet.text }}</pre>
+        <button type="button" (click)="copy(snippet.text)">Copy</button>
+      </div>
+    }
+  </div>
+} @else {
+  <p class="warn" role="status">
+    The <code>mcp-studio-proxy</code> program was not found next to the app. Build it with
+    <code>cargo build -p mcp-studio-proxy</code> or set <code>MCP_STUDIO_PROXY_BIN</code>.
+  </p>
+}

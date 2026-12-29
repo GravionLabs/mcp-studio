@@ -246,12 +246,13 @@ impl SpanTracker {
         }
     }
 
-    /// Stores the session span. On failure the tracker stays disabled.
+    /// Stores the session span. `owner` is the attribute with the id of the server or mock. On
+    /// failure the tracker stays disabled.
     pub async fn open_session(
         &mut self,
         conn: &mut SqliteConnection,
         name: &str,
-        server_id: &str,
+        owner: (&str, &str),
         ts: i64,
     ) -> DbResult<()> {
         sqlx::query(
@@ -262,7 +263,7 @@ impl SpanTracker {
         .bind(&self.session_id)
         .bind(name)
         .bind(ts)
-        .bind(serde_json::json!({ "serverId": server_id, "sessionId": self.session_id }).to_string())
+        .bind(serde_json::json!({ owner.0: owner.1, "sessionId": self.session_id }).to_string())
         .execute(conn)
         .await?;
         self.enabled = true;

@@ -5,22 +5,22 @@ versioned migrations. Secrets are stored only as keyring references.
 
 ## Tables
 
-| Table                   | Key fields                                                                                                                                                                                                                                              |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `servers`               | id, name, transport (`stdio` \| `http`), command, args (JSON), env (JSON, secrets as `keyring:` references), cwd, url, headers (JSON), tags, roots (JSON, folders offered to the server), protocol_version (`NULL` = automatic), created_at, updated_at |
-| `tool_definitions`      | server_id, name, definition (JSON with sorted keys, secrets masked), sha256 — per tool what the user has seen last                                                                                                                                      |
-| `tool_definition_reads` | server_id, latest (JSON, what the last read found), pending (JSON, tool name to definition or `null`, not seen yet)                                                                                                                                     |
-| `environments`          | id, name, variables (JSON) — for `{{var}}` placeholders in args, headers, and tool arguments                                                                                                                                                            |
-| `collections`           | id, parent_id, name, sort_order — a folder tree                                                                                                                                                                                                         |
-| `requests`              | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                                                                |
-| `history`               | id, server_id, method, target, arguments (JSON, as entered), is_error, cancelled, duration_ms, result (JSON, secrets masked; large results replaced by a marker), error, ts                                                                             |
-| `sessions`              | id, server_id, origin (`studio` \| `proxy` \| `imported`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON), imported_file, imported_server — an imported session, and only it, has no server_id                         |
-| `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts                                                                                               |
-| `spans`                 | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                 |
-| `flows`                 | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                             |
-| `mocks`                 | id, name, name_key (the name in lowercase, unique), created_at — see Mocks below                                                                                                                                                                        |
-| `mock_responses`        | mock_id, position, method, params (without `_meta`, keys sorted), result or error (JSON), duration_ms                                                                                                                                                   |
-| `prices`                | model, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, currency                                                                                                                                                             |
+| Table                   | Key fields                                                                                                                                                                                                                                                                  |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `servers`               | id, name, transport (`stdio` \| `http`), command, args (JSON), env (JSON, secrets as `keyring:` references), cwd, url, headers (JSON), tags, roots (JSON, folders offered to the server), protocol_version (`NULL` = automatic), created_at, updated_at                     |
+| `tool_definitions`      | server_id, name, definition (JSON with sorted keys, secrets masked), sha256 — per tool what the user has seen last                                                                                                                                                          |
+| `tool_definition_reads` | server_id, latest (JSON, what the last read found), pending (JSON, tool name to definition or `null`, not seen yet)                                                                                                                                                         |
+| `environments`          | id, name, variables (JSON) — for `{{var}}` placeholders in args, headers, and tool arguments                                                                                                                                                                                |
+| `collections`           | id, parent_id, name, sort_order — a folder tree                                                                                                                                                                                                                             |
+| `requests`              | id, collection_id, server_id, method, tool_name, arguments (JSON), notes                                                                                                                                                                                                    |
+| `history`               | id, server_id, method, target, arguments (JSON, as entered), is_error, cancelled, duration_ms, result (JSON, secrets masked; large results replaced by a marker), error, ts                                                                                                 |
+| `sessions`              | id, server_id, mock_id, origin (`studio` \| `proxy` \| `imported` \| `mock`), started_at, ended_at, protocol_version, server_info (JSON), capabilities (JSON), imported_file, imported_server — `studio` and `proxy` have a server_id, `mock` a mock_id, `imported` neither |
+| `messages`              | id, session_id, span_id, direction (`out` \| `in`), jsonrpc_id, method, payload (JSON), bytes, is_error, tokens, token_source (`estimate` \| `exact`), ts, mark (`no_match`, `no_match_fallback`, or `NULL`)                                                                |
+| `spans`                 | id, trace_id, parent_id, kind (`session` \| `flow` \| `step` \| `llm` \| `tool`), name, started_at, ended_at, status, attributes (JSON)                                                                                                                                     |
+| `flows`                 | id, name, graph (JSON), version, updated_at                                                                                                                                                                                                                                 |
+| `mocks`                 | id, name, name_key (the name in lowercase, unique), created_at, unmatched (`error` \| `first_response`), latency — see Mocks below                                                                                                                                          |
+| `mock_responses`        | mock_id, position, method, params (without `_meta`, keys sorted), result or error (JSON), duration_ms                                                                                                                                                                       |
+| `prices`                | model, input_per_mtok, output_per_mtok, cache_read_per_mtok, cache_write_per_mtok, currency                                                                                                                                                                                 |
 
 ## Rules
 
@@ -31,6 +31,7 @@ versioned migrations. Secrets are stored only as keyring references.
 - A secret in `servers.env` or `servers.headers` is written as `keyring:<service>/<key>` and resolved
   only in Rust when the process or request starts.
 - History retention is configurable on the Settings page (default: 30 days or 100,000 messages, whichever comes first). The limits are stored in the `settings` table under `retention` and applied at startup and when saved.
+- The address of another MCP Registry is stored in the `settings` table under `mcp_registry.address`; empty or absent means the official one. It holds no user name or password.
 
 ## Mocks
 
@@ -39,7 +40,24 @@ A mock (`mock.rs`) is a copy of the answered requests of one session: each reque
 does not refer to the session, so retention and removing a session leave it alone. It is stored in
 one transaction and is not part of the workspace export. A request matches a row with the same method
 and `params`; the first by position is the answer. The payloads are those of `messages`, so secrets
-are masked in them. The duration is stored for a later latency option and not used yet.
+are masked in them. A mock can also come from a file (see [Export and import](#export-and-import)).
+
+Two columns of `mocks` hold its options, which are read for every request. `unmatched` says what a
+request without a match gets: `error`, or `first_response`, the first row by position of the same
+tool, resource or prompt (`tools/call`, `resources/read`, `prompts/get`), and the error without one.
+With `latency` an answer waits for the `duration_ms` of its row, at most 60 seconds. The defaults
+(`error`, 0) are what a mock did before it had options.
+
+The user can edit and delete single rows (`mock/entries.rs`), named by `mock_id` and `position`. An edit
+replaces `params`, `result` and `error` in one statement; `params` are stored in the same form as
+recorded ones, and `method` and `duration_ms` stay. Deleting a row leaves a gap in `position`. A mock
+can lose all its rows; it then answers only `ping`, and its exported file is refused at import.
+
+The sessions of the clients of a mock have the origin `mock` and refer to it, so they and their
+messages go with it; the spans stay until retention removes them, as for a server. `messages.mark` is
+set on a request of such a client that found no recorded response (`no_match`, or `no_match_fallback`
+when the fallback answered it); it is text without a `CHECK`, so that another mark needs no rebuild
+of the table. Such a session is not exported.
 
 ## Export and import
 
@@ -78,6 +96,16 @@ are masked in them. The duration is stored for a later latency option and not us
   is refused with the reason. The session is stored in one transaction. Retention applies to its
   messages as to all others, by their own times, so messages older than the age limit go at the next
   cleanup. Imported sessions are listed under **Sessions…** and removed there one by one.
+- One mock exports to a JSON file (`mock_file.rs`): `format: "mcp-studio-mock"`, `version: 1`, `name`,
+  `options` (`unmatched`: `error` or `firstResponse`, `latency`) and `responses` in their order
+  (`method`, `params`, either `result` or `error`, `durationMs`). It is pretty printed and holds no
+  time of the export and no id, so an unchanged mock gives the same bytes. It is masked like an
+  exported session, but without a server there are no known secrets to look for; the stored payloads
+  had them masked when they were recorded. The user cannot add own masking.
+- Such a file imports as a new mock in one transaction. When the name is taken (without regard to
+  case), the new mock gets the first free `<name> 2`, `<name> 3` and so on. A file with another
+  `format`, another `version`, invalid JSON, a missing field, no response, a negative duration, a
+  name a mock cannot have or more than 200 MB is refused with the reason.
 
 ## Baseline files
 
@@ -119,20 +147,22 @@ the file. It runs the calls only with `--allow-tools`, without an environment, s
 
 ## Migrations
 
-| Migration                       | Adds                                          |
-| ------------------------------- | --------------------------------------------- |
-| `0001_init`                     | All tables of the first version               |
-| `0002_message_flags`            | `messages.is_error` for cheap error filtering |
-| `0003_history`                  | The `history` table                           |
-| `0004_server_oauth`             | `servers.oauth`                               |
-| `0009_server_azure_credentials` | `servers.azure_credentials`                   |
-| `0010_client_routes`            | `client_routes`                               |
-| `0011_server_roots`             | `servers.roots`                               |
-| `0012_server_protocol_version`  | `servers.protocol_version`                    |
-| `0013_tool_definitions`         | `tool_definitions`, `tool_definition_reads`   |
-| `0014_flow_call_output_schema`  | `flow_run_calls.output_schema`                |
-| `0015_imported_sessions`        | Sessions without a server (origin `imported`) |
-| `0016_mocks`                    | `mocks`, `mock_responses`                     |
+| Migration                       | Adds                                           |
+| ------------------------------- | ---------------------------------------------- |
+| `0001_init`                     | All tables of the first version                |
+| `0002_message_flags`            | `messages.is_error` for cheap error filtering  |
+| `0003_history`                  | The `history` table                            |
+| `0004_server_oauth`             | `servers.oauth`                                |
+| `0009_server_azure_credentials` | `servers.azure_credentials`                    |
+| `0010_client_routes`            | `client_routes`                                |
+| `0011_server_roots`             | `servers.roots`                                |
+| `0012_server_protocol_version`  | `servers.protocol_version`                     |
+| `0013_tool_definitions`         | `tool_definitions`, `tool_definition_reads`    |
+| `0014_flow_call_output_schema`  | `flow_run_calls.output_schema`                 |
+| `0015_imported_sessions`        | Sessions without a server (origin `imported`)  |
+| `0016_mocks`                    | `mocks`, `mock_responses`                      |
+| `0017_mock_sessions`            | Sessions of mocks (`mock_id`), `messages.mark` |
+| `0018_mock_options`             | `mocks.unmatched`, `mocks.latency`             |
 
 ## Routing clients
 

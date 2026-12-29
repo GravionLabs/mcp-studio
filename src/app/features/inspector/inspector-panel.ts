@@ -22,10 +22,11 @@ import {
   formatBytes,
   formatClock,
   formatTokens,
-  importedMark,
   labelFor,
+  matchMark,
   outputMark,
   prettyPayload,
+  sessionSource,
   tokenSourceHint,
 } from "./inspector.model";
 import { InspectorStore } from "./inspector.store";
@@ -75,12 +76,12 @@ export class InspectorPanel implements OnInit {
   protected readonly exportOpen = signal(false);
   protected readonly sessionsOpen = signal(false);
   protected readonly importing = signal(false);
-  /** The mark of the session the list is limited to, when that one is imported. */
+  /** The session the list is limited to; one of a server is not named. */
   protected readonly openedSession = computed(() => {
     const id = this.store.filter().sessionId;
     if (!id) return null;
-    const imported = this.store.imported().get(id);
-    return imported ? importedMark(imported) : "one session";
+    const session = this.store.serverless().get(id);
+    return session ? sessionSource(session) : "one session";
   });
   protected readonly actions = computed(() => {
     const message = this.store.selected();
@@ -143,14 +144,14 @@ export class InspectorPanel implements OnInit {
       .then(() => this.store.load())
       .catch((error: unknown) => this.toasts.fail("Could not load messages", error));
     this.store
-      .loadImported()
-      .catch((error: unknown) => this.toasts.fail("Could not load the imported sessions", error));
+      .loadServerless()
+      .catch((error: unknown) => this.toasts.fail("Could not load the sessions", error));
   }
 
-  /** The mark of a message of an imported session, or null. */
-  protected imported(message: MessageRecord): string | null {
-    const session = this.store.imported().get(message.sessionId);
-    return session ? importedMark(session) : null;
+  /** The origin and the source of a message whose session has no server, or null. */
+  protected serverless(message: MessageRecord): { origin: string; source: string } | null {
+    const session = this.store.serverless().get(message.sessionId);
+    return session ? { origin: session.origin, source: sessionSource(session) } : null;
   }
 
   protected async importSession(): Promise<void> {
@@ -183,6 +184,7 @@ export class InspectorPanel implements OnInit {
     return labelFor(message, this.store.requestMethod(message));
   }
 
+  protected matchMark = matchMark;
   protected clock = formatClock;
   protected bytes = formatBytes;
   protected tokens = formatTokens;

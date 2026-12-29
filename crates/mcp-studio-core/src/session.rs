@@ -60,7 +60,7 @@ use crate::{
     explorer::{self, ServerDetails, ToolInfo},
     history::{History, NewEntry},
     lifecycle::{self, Cancellable, SilentProbe},
-    message_store::MessageWriter,
+    message_store::{MessageWriter, SessionOwner},
     model::JsonValue,
     oauth::{self, KeyringCredentialStore, UrlOpener},
     output_check::{self, OutputCheck},
@@ -869,7 +869,7 @@ impl SessionManager {
         let writer = MessageWriter::spawn(
             self.db.clone(),
             session_id.clone(),
-            server_id.to_owned(),
+            SessionOwner::server(server_id, &server.input.name),
             prepared.redactor.clone(),
             self.sink.clone(),
         );
@@ -1231,7 +1231,10 @@ impl SessionManager {
         values: &mut [serde_json::Value],
     ) -> DbResult<()> {
         let server = self.registry.get(server_id).await?;
-        crate::session_file::mask_values(&self.db, self.secrets.as_ref(), &server, values).await
+        let known =
+            crate::session_file::known_secrets(&self.db, self.secrets.as_ref(), &server).await?;
+        crate::session_file::mask_values(known, values);
+        Ok(())
     }
 
     fn redact_json(&self, server_id: &str, value: &serde_json::Value) -> serde_json::Value {

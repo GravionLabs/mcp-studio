@@ -4,7 +4,10 @@ import {
   NO_FILTER,
   describeResponseCheck,
   detailActions,
-  importedMark,
+  isServerless,
+  matchMark,
+  sessionActions,
+  sessionSource,
   mayBeToolResult,
   outputMark,
   formatBytes,
@@ -32,6 +35,10 @@ const message = (overrides: Partial<MessageRecord> = {}) => ({
   isError: false,
   ts: 0,
   durationMs: null,
+  tokens: null,
+  tokenSource: null,
+  spanId: null,
+  mark: null,
   ...overrides,
 });
 
@@ -211,7 +218,7 @@ describe("an imported session", () => {
   };
 
   it("is marked with the names of the file and of the server, as they are", () => {
-    expect(importedMark(session)).toBe("imported from <i>given</i>.json · server <b>Weather</b>");
+    expect(sessionSource(session)).toBe("imported from <i>given</i>.json · server <b>Weather</b>");
     expect(sessionLabel(session)).toContain(" · imported · 1 message");
   });
 
@@ -226,6 +233,53 @@ describe("an imported session", () => {
     const filter = { ...NO_FILTER, sessionId: "i" };
     expect(matchesFilter(record, filter)).toBe(true);
     expect(matchesFilter({ ...record, sessionId: "other" }, filter)).toBe(false);
+  });
+});
+
+describe("sessions of a mock", () => {
+  const session = (origin: string): SessionSummary => ({
+    id: "s",
+    origin,
+    startedAt: 0,
+    endedAt: 1000,
+    messages: 2,
+    serverName: "Shop",
+    fileName: null,
+  });
+
+  it("are named after the mock", () => {
+    expect(sessionSource(session("mock"))).toBe("mock Shop");
+    expect(sessionSource(session("proxy"))).toBe("Shop");
+    expect(sessionLabel(session("mock"))).toContain("answered by a mock · 2 messages");
+  });
+
+  it("belong to no server, as the imported ones", () => {
+    const serverless = ["studio", "proxy", "imported", "mock"].filter((origin) =>
+      isServerless(session(origin)),
+    );
+    expect(serverless).toEqual(["imported", "mock"]);
+  });
+
+  it("can only be opened, not made into a new mock or removed", () => {
+    expect(sessionActions(session("mock"))).toEqual(["open"]);
+    expect(sessionActions(session("proxy"))).toEqual(["open", "createMock"]);
+    expect(sessionActions(session("imported"))).toEqual(["open", "createMock", "remove"]);
+  });
+
+  it("offer nothing that needs a server for a message", () => {
+    const request = message({ serverId: "", mark: "noMatch", tokens: 3, tokenSource: "estimate" });
+    expect(detailActions(request)).toEqual(["countExactly", "copy"]);
+  });
+
+  it("mark only the requests without a recorded response", () => {
+    expect(matchMark(message({ serverId: "", mark: "noMatch" }))?.text).toBe("no match");
+    expect(matchMark(message({ serverId: "" }))).toBeNull();
+  });
+
+  it("say when the fallback answered a request without a match", () => {
+    const mark = matchMark(message({ serverId: "", mark: "noMatchFallback" }));
+    expect(mark?.text).toBe("no match, fallback");
+    expect(mark?.hint).toContain("the fallback answered");
   });
 });
 
