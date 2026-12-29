@@ -7,6 +7,15 @@ import {
   inject,
   signal,
 } from "@angular/core";
+import {
+  HxAutoComplete,
+  HxButton,
+  HxField,
+  HxInput,
+  HxList,
+  HxListRow,
+  HxSelect,
+} from "@gravionlabs/helix-ui";
 import type { TestSuite } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
@@ -22,6 +31,7 @@ import {
   exportSuite,
   importSuite,
   isUnsaved,
+  matchingTools,
   newCase,
   newSuite,
   problems,
@@ -32,6 +42,7 @@ import {
 @Component({
   selector: "app-suites-page",
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [HxAutoComplete, HxButton, HxField, HxInput, HxList, HxListRow, HxSelect],
   templateUrl: "./suites-page.html",
   styleUrl: "./suites-page.css",
 })
@@ -51,6 +62,11 @@ export class SuitesPage implements OnInit {
     const id = this.serverId();
     return id ? this.explorer.snapshot(id).tools.map((t) => t.name) : [];
   });
+  /** What was typed into the tool field that has the focus; empty offers every tool. */
+  protected readonly toolQuery = signal("");
+  protected readonly suggestions = computed(() =>
+    matchingTools(this.toolNames(), this.toolQuery()),
+  );
   protected readonly issues = computed(() => {
     const draft = this.draft();
     return draft ? problems(draft) : [];
@@ -96,7 +112,7 @@ export class SuitesPage implements OnInit {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement | HTMLTextAreaElement).value;
   }
 
   protected create(): void {
