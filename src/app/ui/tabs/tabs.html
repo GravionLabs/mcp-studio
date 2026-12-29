@@ -1,25 +1,12 @@
-<div class="tabs" appTablist="workspace" aria-label="Open pages">
-  @for (tab of tabs.tabs(); track tab.id) {
-    <!-- The tab directive makes this focusable (roving tabindex). -->
-    <!-- eslint-disable-next-line @angular-eslint/template/interactive-supports-focus -->
-    <div
-      class="tab"
-      [appTab]="tab.id"
-      [tabSelected]="tab.id === tabs.activeId()"
-      [class.active]="tab.id === tabs.activeId()"
-      (click)="select(tab.id, tab.route)"
-      (keydown.enter)="select(tab.id, tab.route)"
-      (keydown.space)="$event.preventDefault(); select(tab.id, tab.route)"
-    >
-      <span class="title">{{ tab.title }}</span>
-      <button
-        class="ghost close"
-        type="button"
-        [attr.aria-label]="'Close ' + tab.title"
-        (click)="close($event, tab.id)"
-      >
-        ×
-      </button>
-    </div>
-  }
-</div>
+<!-- The listeners catch what bubbles up from the tabs, which are focusable themselves. -->
+<hx-tab-bar
+  ariaLabel="Open pages"
+  allTabsButton
+  [tabs]="items()"
+  [value]="tabs.activeId()"
+  (valueChange)="select($event)"
+  (closed)="close($event)"
+  (click)="reopen($event)"
+  (keydown.enter)="reopen($event)"
+  (keydown.space)="reopen($event)"
+/>

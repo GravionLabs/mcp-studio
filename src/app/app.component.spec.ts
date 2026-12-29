@@ -104,7 +104,7 @@ describe("App shell", () => {
 
   it("opens a page in its tab, marks it, and focuses the tab the next time", async () => {
     const { page, router, item, marked, click } = await render();
-    const tabs = () => page.querySelectorAll("app-tabs .tab").length;
+    const tabs = () => page.querySelectorAll('app-tabs [role="tab"]').length;
     expect(marked()).toEqual(["Servers"]);
 
     await click(item("Traces"));

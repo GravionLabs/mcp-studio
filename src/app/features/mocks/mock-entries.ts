@@ -7,6 +7,7 @@ import {
   signal,
   untracked,
 } from "@angular/core";
+import { HxButton } from "@gravionlabs/helix-ui";
 import type { MockEntry, MockPayloads } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { describeError } from "../../core/ipc-error";
@@ -25,7 +26,7 @@ interface OpenEntry {
 
 /** The recorded entries of a mock. The payloads of an entry are read when it is opened. */
 @Component({
-  imports: [MockEntryEditor],
+  imports: [HxButton, MockEntryEditor],
   selector: "app-mock-entries",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mock-entries.html",
