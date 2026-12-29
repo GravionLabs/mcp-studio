@@ -1,8 +1,0 @@
-{
-  "flow-generate.css": {
-    "declaration-property-value-disallowed-list": 1
-  },
-  "flow-generate.html": {
-    "helix/no-raw-control": 5
-  }
-}

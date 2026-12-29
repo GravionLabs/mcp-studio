@@ -7,6 +7,7 @@ import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
 import { RouterLink } from "@angular/router";
+import { HxButton, HxInput, HxList, HxListItem } from "@gravionlabs/helix-ui";
 import { FlowGenerate } from "./flow-generate";
 import { FlowRunPanel } from "./flow-run-panel";
 import { describeFlow, newFlow } from "./flows.model";
@@ -14,7 +15,7 @@ import { describeFlow, newFlow } from "./flows.model";
 /** The flow library: create, import from and export to YAML files, delete. */
 @Component({
   selector: "app-flows-page",
-  imports: [FlowGenerate, FlowRunPanel, RouterLink],
+  imports: [FlowGenerate, FlowRunPanel, HxButton, HxInput, HxList, HxListItem, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./flows-page.html",
   styleUrl: "./flows-page.css",

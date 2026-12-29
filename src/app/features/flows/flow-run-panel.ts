@@ -1,5 +1,17 @@
 import type { OnDestroy, OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from "@angular/core";
+import {
+  HxButton,
+  HxCheckbox,
+  HxField,
+  HxForm,
+  HxInput,
+  HxList,
+  HxListItem,
+  HxListRow,
+  HxListRowAction,
+  HxTag,
+} from "@gravionlabs/helix-ui";
 import type { FlowRecord, FlowRun, RunEvent, RunSummary } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -13,13 +25,26 @@ import {
   inputFields,
   parseInputs,
   startView,
+  statusSeverity,
   viewOf,
 } from "./run.model";
 
 /** Runs one flow: a form for its inputs, live progress, the result, and the earlier runs. */
 @Component({
   selector: "app-flow-run",
-  imports: [JsonView],
+  imports: [
+    HxButton,
+    HxCheckbox,
+    HxField,
+    HxForm,
+    HxInput,
+    HxList,
+    HxListItem,
+    HxListRow,
+    HxListRowAction,
+    HxTag,
+    JsonView,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./flow-run-panel.html",
   styleUrl: "./flow-run-panel.css",
@@ -61,6 +86,7 @@ export class FlowRunPanel implements OnInit, OnDestroy {
     return run?.outputs ? JSON.stringify(run.outputs, null, 2) : null;
   });
   protected formatDuration = formatDuration;
+  protected severity = statusSeverity;
 
   ngOnInit(): void {
     void this.ipc

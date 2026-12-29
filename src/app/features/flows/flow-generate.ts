@@ -7,6 +7,7 @@ import {
   signal,
 } from "@angular/core";
 import { Router } from "@angular/router";
+import { HxButton, HxCheckbox, HxField, HxFieldset, HxInput } from "@gravionlabs/helix-ui";
 import type { GeneratedFlow } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -19,6 +20,7 @@ import { blocker, issueLines, outcome, toggled } from "./generate.model";
  */
 @Component({
   selector: "app-flow-generate",
+  imports: [HxButton, HxCheckbox, HxField, HxFieldset, HxInput],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./flow-generate.html",
   styleUrl: "./flow-generate.css",
