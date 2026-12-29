@@ -2,23 +2,31 @@
   <aside class="list">
     <div class="list-head">
       <strong>Sessions</strong>
-      <button type="button" class="ghost" [disabled]="loading()" (click)="refresh()">
+      <button
+        hx-button
+        type="button"
+        size="small"
+        variant="text"
+        severity="secondary"
+        [disabled]="loading()"
+        (click)="refresh()"
+      >
         Refresh
       </button>
     </div>
     @if (traces().length === 0) {
       <p class="muted">No sessions recorded yet. Connect to a server or record a client.</p>
     }
-    <ul>
+    <hx-list aria-label="Sessions">
       @for (trace of traces(); track trace.id) {
-        <li>
-          <button
-            type="button"
-            class="ghost item"
-            [class.selected]="trace.traceId === selectedTrace()"
-            (click)="select(trace.traceId)"
-          >
-            <span class="name">{{ trace.name }}</span>
+        <button
+          hx-list-row
+          type="button"
+          [selected]="trace.traceId === selectedTrace()"
+          (click)="select(trace.traceId)"
+        >
+          <span class="item">
+            <span>{{ trace.name }}</span>
             <span class="muted small">{{ clock(trace.startedAt) }}</span>
             <span class="muted small">
               {{ duration(trace) }}
@@ -26,10 +34,10 @@
                 · {{ formatTokens(trace.tokens, "estimate") }}
               }
             </span>
-          </button>
-        </li>
+          </span>
+        </button>
       }
-    </ul>
+    </hx-list>
   </aside>
 
   <section class="view">
@@ -45,54 +53,69 @@
           }
         </span>
         @if (waterfall().errors > 0) {
-          <span class="badge err">{{ waterfall().errors }} with errors</span>
+          <hx-tag severity="danger" [value]="waterfall().errors + ' with errors'" />
         }
         @if (waterfall().cancelled > 0) {
-          <span class="badge warn">{{ waterfall().cancelled }} cancelled</span>
+          <hx-tag severity="warn" [value]="waterfall().cancelled + ' cancelled'" />
         }
       </header>
 
-      <div class="table" role="table" aria-label="Waterfall">
-        <div class="row head" role="row">
-          <span role="columnheader">Span</span>
-          <span role="columnheader">Timeline</span>
-          <span role="columnheader" class="num">Duration</span>
-          <span role="columnheader" class="num">Tokens</span>
-        </div>
-        @for (row of waterfall().rows; track row.span.id) {
-          <button
-            type="button"
-            class="row"
-            role="row"
-            [class.selected]="row.span.id === selectedSpan()"
-            (click)="selectedSpan.set(row.span.id)"
-          >
-            <span class="label" [style.padding-left.px]="row.depth * 16" role="cell">
-              <span class="kind muted">{{ row.span.kind }}</span>
-              {{ row.span.name }}
-              @if (row.span.status === "error") {
-                <span class="badge err">error</span>
-              } @else if (row.span.status === "cancelled") {
-                <span class="badge warn">cancelled</span>
-              }
-            </span>
-            <span class="track" role="cell">
-              <span
-                class="bar"
-                [class.error]="row.span.status === 'error'"
-                [class.cancelled]="row.span.status === 'cancelled'"
-                [class.session]="row.span.kind === 'session'"
-                [style.left.%]="row.offsetPct"
-                [style.width.%]="row.widthPct"
-              ></span>
-            </span>
-            <span class="num" role="cell">{{ formatDuration(row.durationMs) }}</span>
-            <span class="num" role="cell" [title]="hint('estimate')">
-              {{ row.span.tokens === null ? "–" : formatTokens(row.span.tokens, "estimate") }}
-            </span>
-          </button>
-        }
-      </div>
+      <table hx-table size="small" hoverable class="waterfall" aria-label="Waterfall">
+        <thead>
+          <tr>
+            <th scope="col">Span</th>
+            <th scope="col" class="timeline">Timeline</th>
+            <th scope="col" class="num">Duration</th>
+            <th scope="col" class="num">Tokens</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of waterfall().rows; track row.span.id) {
+            <!-- The whole row takes the mouse; the keyboard uses the button, whose click bubbles up. -->
+            <tr
+              [class.selected]="row.span.id === selectedSpan()"
+              (click)="selectedSpan.set(row.span.id)"
+            >
+              <td>
+                <span class="label" [style.padding-left.px]="row.depth * 16">
+                  <button
+                    hx-button
+                    type="button"
+                    size="small"
+                    variant="text"
+                    severity="secondary"
+                    [attr.aria-pressed]="row.span.id === selectedSpan()"
+                  >
+                    <span class="muted small">{{ row.span.kind }}</span>
+                    {{ row.span.name }}
+                  </button>
+                  @if (row.span.status === "error") {
+                    <hx-tag severity="danger" value="error" />
+                  } @else if (row.span.status === "cancelled") {
+                    <hx-tag severity="warn" value="cancelled" />
+                  }
+                </span>
+              </td>
+              <td>
+                <div class="track">
+                  <span
+                    class="bar"
+                    [class.error]="row.span.status === 'error'"
+                    [class.cancelled]="row.span.status === 'cancelled'"
+                    [class.session]="row.span.kind === 'session'"
+                    [style.left.%]="row.offsetPct"
+                    [style.width.%]="row.widthPct"
+                  ></span>
+                </div>
+              </td>
+              <td class="num">{{ formatDuration(row.durationMs) }}</td>
+              <td class="num" [title]="hint('estimate')">
+                {{ row.span.tokens === null ? "–" : formatTokens(row.span.tokens, "estimate") }}
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
 
       @if (detail(); as d) {
         <div class="detail">

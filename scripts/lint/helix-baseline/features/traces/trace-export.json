@@ -1,8 +1,0 @@
-{
-  "trace-export.css": {
-    "declaration-property-value-disallowed-list": 2
-  },
-  "trace-export.html": {
-    "helix/no-raw-control": 4
-  }
-}

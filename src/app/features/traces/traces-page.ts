@@ -1,5 +1,6 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
+import { HxButton, HxList, HxListRow, HxTable, HxTag } from "@gravionlabs/helix-ui";
 import type { Span } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -12,7 +13,7 @@ import { buildWaterfall, formatDuration } from "./waterfall.model";
 /** Sessions as traces: pick a session, see its calls as a waterfall of duration, tokens, and errors. */
 @Component({
   selector: "app-traces-page",
-  imports: [JsonView, TraceExport],
+  imports: [HxButton, HxList, HxListRow, HxTable, HxTag, JsonView, TraceExport],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./traces-page.html",
   styleUrl: "./traces-page.css",

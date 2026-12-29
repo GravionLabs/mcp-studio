@@ -1,8 +1,8 @@
 .export {
-  margin-bottom: 12px;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  margin-bottom: var(--h-space-3);
+  padding: var(--h-space-2) var(--h-space-3);
+  border: 1px solid var(--h-border-panel);
+  border-radius: var(--h-border-radius-md);
 
   summary {
     cursor: pointer;
@@ -10,22 +10,19 @@
 }
 
 .field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 8px 0;
+  margin: var(--h-space-2) 0;
 }
 
 .check {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--h-space-2);
 }
 
 .actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--h-space-2);
   flex-wrap: wrap;
 }
 
