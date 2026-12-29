@@ -2,19 +2,25 @@ import { TestBed } from "@angular/core/testing";
 import { Router } from "@angular/router";
 import { HxCommandRegistry, HxPaletteRegistry, HxShortcutRegistry } from "@gravionlabs/helix-app";
 import { describe, expect, it, vi } from "vitest";
+import { fakeIpc, type CannedAnswers } from "../../../testing/fake-ipc";
+import type { ServerDefinition } from "../../core/bindings";
+import { ConnectionStatusService } from "../../core/connection-status.service";
 import { KEY_VALUE_STORE, memoryStore } from "../../core/storage";
 import { ThemeService } from "../../core/theme.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
+import { ServersStore } from "../servers/servers.store";
 import { StudioCommands } from "./studio-commands.service";
 
 const KEY = "mcp-studio.palette.recent";
 
-function start(initial: Record<string, string> = {}) {
+function start(initial: Record<string, string> = {}, answers: CannedAnswers = {}) {
   const store = memoryStore(initial);
   const router = { navigateByUrl: vi.fn() };
   const theme = { toggle: vi.fn() };
+  const ipc = fakeIpc(answers);
   TestBed.configureTestingModule({
     providers: [
+      ...ipc.providers,
       { provide: KEY_VALUE_STORE, useValue: store },
       { provide: Router, useValue: router },
       { provide: ThemeService, useValue: theme },
@@ -23,6 +29,7 @@ function start(initial: Record<string, string> = {}) {
   const service = TestBed.inject(StudioCommands);
   TestBed.tick();
   return {
+    ipc,
     service,
     store,
     router,
@@ -72,5 +79,67 @@ describe("StudioCommands", () => {
 
   it("starts empty from a broken stored value", () => {
     expect(start({ [KEY]: "{not json" }).palette.recent()).toEqual([]);
+  });
+
+  it("loads the tools of connected servers when the palette opens and follows the stores", async () => {
+    let name = "Alpha";
+    const servers = () => [
+      { id: "a", name } as ServerDefinition,
+      { id: "broken", name: "Broken" } as ServerDefinition,
+      { id: "off", name: "Off" } as ServerDefinition,
+    ];
+    const { ipc, registry, palette } = start(
+      {},
+      {
+        serverList: servers,
+        serverRemove: undefined,
+        serverDetails: (id) =>
+          id === "broken" ? Promise.reject(new Error("no")) : ({ name: id } as never),
+        toolsList: [{ name: "echo" }],
+        resourcesList: [],
+        resourceTemplatesList: [],
+        promptsList: [],
+      },
+    );
+    const store = TestBed.inject(ServersStore);
+    const status = TestBed.inject(ConnectionStatusService);
+    const settle = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      TestBed.tick();
+    };
+    const tools = () =>
+      registry
+        .commands()
+        .filter((c) => c.id.startsWith("tool:"))
+        .map((c) => [c.id, c.detail]);
+    await store.load();
+    status.update({ serverId: "a", state: "connected" });
+    status.update({ serverId: "broken", state: "connected" });
+    await settle();
+    expect(ipc.calls.filter((c) => c.command === "serverDetails")).toEqual([]);
+
+    palette.open();
+    await settle();
+
+    expect(tools()).toEqual([["tool:a:echo", "Alpha"]]);
+    expect(ipc.calls.filter((c) => c.command === "serverDetails").map((c) => c.args[0])).toEqual([
+      "a",
+      "broken",
+    ]);
+
+    name = "Renamed";
+    await store.load();
+    await settle();
+    expect(registry.get("server:a")?.title).toBe("Renamed");
+    expect(tools()).toEqual([["tool:a:echo", "Renamed"]]);
+
+    status.update({ serverId: "a", state: "disconnected" });
+    await settle();
+    expect(tools()).toEqual([]);
+    expect(registry.get("server:a")).toBeDefined();
+
+    await store.remove("a");
+    await settle();
+    expect(registry.get("server:a")).toBeUndefined();
   });
 });
