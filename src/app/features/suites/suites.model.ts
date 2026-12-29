@@ -102,6 +102,12 @@ export function problems(draft: SuiteDraft): string[] {
   return found;
 }
 
+/** The tools offered for what was typed: those whose name contains it, ignoring case. */
+export function matchingTools(names: readonly string[], typed: string): string[] {
+  const query = typed.toLowerCase();
+  return names.filter((name) => name.toLowerCase().includes(query));
+}
+
 export function describeExpectation(expectation: Expectation): string {
   switch (expectation.kind) {
     case "tool":
