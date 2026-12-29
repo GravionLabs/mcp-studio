@@ -21,15 +21,6 @@
 
 table {
   width: 100%;
-  border-collapse: collapse;
-
-  th,
-  td {
-    text-align: left;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-  }
 
   .disabled {
     opacity: 0.55;
@@ -47,21 +38,8 @@ table {
   white-space: nowrap;
 }
 
-.badge {
-  display: inline-block;
+.flags hx-tag {
   margin-right: 4px;
-  padding: 0 8px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  font-size: 11px;
-
-  &.dup {
-    color: var(--warn);
-  }
-
-  &.no {
-    color: var(--danger);
-  }
 }
 
 .actions {

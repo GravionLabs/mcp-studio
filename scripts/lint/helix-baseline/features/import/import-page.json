@@ -1,9 +1,0 @@
-{
-  "import-page.css": {
-    "declaration-property-value-allowed-list": 1,
-    "declaration-property-value-disallowed-list": 4
-  },
-  "import-page.html": {
-    "helix/no-raw-control": 6
-  }
-}
