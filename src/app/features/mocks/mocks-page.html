@@ -9,7 +9,14 @@
     recorded entries to edit or delete them. <strong>Export…</strong> writes a mock to a file to
     share. Secrets are masked in it, but its contents can still be confidential.
   </p>
-  <button type="button" class="ghost" [disabled]="importing()" (click)="importMock()">
+  <button
+    hx-button
+    type="button"
+    variant="text"
+    severity="secondary"
+    [disabled]="importing()"
+    (click)="importMock()"
+  >
     Import mock…
   </button>
   @if (mocks(); as list) {
@@ -22,12 +29,36 @@
             <a [routerLink]="['/mocks', mock.id]" [attr.aria-label]="'Options of ' + mock.name"
               >Options</a
             >
-            <button type="button" class="ghost" (click)="exportMock(mock)">Export…</button>
-            <button type="button" class="ghost" (click)="remove(mock)">Remove</button>
+            <button
+              hx-button
+              type="button"
+              variant="text"
+              severity="secondary"
+              (click)="exportMock(mock)"
+            >
+              Export…
+            </button>
+            <button
+              hx-button
+              type="button"
+              variant="outlined"
+              severity="danger"
+              (click)="remove(mock)"
+            >
+              Remove
+            </button>
           </div>
           <div class="address">
             <code>{{ mock.url }}</code>
-            <button type="button" class="ghost" (click)="copy(mock.url)">Copy</button>
+            <button
+              hx-button
+              type="button"
+              variant="text"
+              severity="secondary"
+              (click)="copy(mock.url)"
+            >
+              Copy
+            </button>
           </div>
           <div class="muted">
             Handshake:

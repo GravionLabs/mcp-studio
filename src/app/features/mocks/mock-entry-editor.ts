@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, input, output } from "@angular/core";
+import { HxButton } from "@gravionlabs/helix-ui";
 import type { MockPayloads } from "../../core/bindings";
 import { JsonEditor } from "../../ui/json-editor/json-editor";
 
 /** Request and response of a recorded entry as JSON. The parent keeps the texts and saves them. */
 @Component({
-  imports: [JsonEditor],
+  imports: [HxButton, JsonEditor],
   selector: "app-mock-entry-editor",
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./mock-entry-editor.html",
