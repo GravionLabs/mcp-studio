@@ -1,10 +1,10 @@
 import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
 import { RouterOutlet } from "@angular/router";
+import { HxConfirmDialog } from "@gravionlabs/helix-ui";
 import { PaneLayoutService } from "./ui/pane-layout.service";
 import { ResizeHandleDirective } from "./ui/resize-handle.directive";
 import { ClientRequests } from "./features/client-requests/client-requests";
 import { FlowConfirmations } from "./features/flows/flow-confirmations";
-import { DialogHost } from "./ui/dialog/dialog-host";
 import { StatusBar } from "./ui/status-bar/status-bar";
 import { TabPanel } from "./ui/tablist/tablist";
 import { Tabs } from "./ui/tabs/tabs";
@@ -19,7 +19,7 @@ import { InspectorPanel } from "./features/inspector/inspector-panel";
   imports: [
     RouterOutlet,
     ResizeHandleDirective,
-    DialogHost,
+    HxConfirmDialog,
     ClientRequests,
     FlowConfirmations,
     StatusBar,
