@@ -10,6 +10,8 @@ import { ToastService } from "../../core/toast.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
 import { CollectionsStore } from "../collections/collections.store";
 import { ExplorerStore } from "../explorer/explorer.store";
+import { InspectorStore } from "../inspector/inspector.store";
+import { PlaygroundRunner } from "../playground/playground-runner";
 import { ServersStore } from "../servers/servers.store";
 import type { EntryCommand, OpenRoute } from "./commands.model";
 import {
@@ -39,6 +41,8 @@ export class StudioCommands {
   private readonly registry = inject(HxCommandRegistry);
   private readonly shortcuts = inject(HxShortcutRegistry);
   private readonly store = inject(KEY_VALUE_STORE);
+  private readonly playground = inject(PlaygroundRunner);
+  private readonly inspector = inject(InspectorStore);
   private readonly servers = inject(ServersStore);
   private readonly collections = inject(CollectionsStore);
   private readonly explorer = inject(ExplorerStore);
@@ -72,6 +76,15 @@ export class StudioCommands {
     toggleTheme: () => this.theme.toggle(),
     toggleInspector: () => this.layout.toggleInspector(),
     palette: this.palette,
+    playground: () => this.playground.current(),
+    inspector: {
+      canStep: () => this.layout.inspectorOpen() && this.inspector.messages().length > 0,
+      step: (step) => this.inspector.step(step),
+      search: () => {
+        if (!this.layout.inspectorOpen()) this.layout.toggleInspector();
+        this.inspector.wantSearchFocus();
+      },
+    },
   });
 
   constructor() {

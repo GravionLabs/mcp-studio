@@ -49,6 +49,20 @@ export function matchesFilter(
   return true;
 }
 
+/**
+ * The message before (`-1`) or after (`1`) the selected one. Without a selection in the list, the
+ * first or the last one; null at the end of the list and in an empty one.
+ */
+export function neighbourMessage(
+  messages: readonly MessageRecord[],
+  selectedId: number | null,
+  step: 1 | -1,
+): MessageRecord | null {
+  const at = messages.findIndex((message) => message.id === selectedId);
+  if (at === -1) return (step === 1 ? messages[0] : messages.at(-1)) ?? null;
+  return messages[at + step] ?? null;
+}
+
 /** An action of the detail of a message. None of them sends anything to an MCP server. */
 export type DetailAction = "copy" | "countExactly";
 
