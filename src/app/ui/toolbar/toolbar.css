@@ -3,8 +3,8 @@
   align-items: center;
   gap: 8px;
   padding: 4px 12px;
-  background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border);
+  background: var(--h-surface-card);
+  border-bottom: 1px solid var(--h-content-border-color);
 }
 
 .spacer {

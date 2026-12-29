@@ -1,22 +1,5 @@
-/* The app's own names for Helix tokens, until the pages that read them have moved to Helix (#396). The tokens
-   switch with the class `.app-dark`, which `HxTheme` sets on <html>. */
-:root {
-  --bg: var(--h-content-background);
-  --bg-elevated: var(--h-surface-card);
-  --bg-hover: var(--h-surface-hover);
-  --bg-active: var(--h-highlight-background);
-  --border: var(--h-content-border-color);
-  --text: var(--h-text-color);
-  --text-muted: var(--h-text-muted-color);
-  --accent: var(--h-primary-color);
-  --accent-text: var(--h-primary-contrast-color);
-  --ok: var(--h-message-success-color);
-  --warn: var(--h-message-warn-color);
-  --danger: var(--h-message-error-color);
-  --radius: var(--h-content-border-radius);
-  --font-mono: var(--h-font-family-mono);
-}
-
+/* The layout of the document and the classes the pages share; colors and sizes are Helix tokens (`--h-*`), which
+   switch with the class `.app-dark` that `HxTheme` sets on <html>. */
 * {
   box-sizing: border-box;
 }
@@ -25,8 +8,8 @@ html,
 body {
   margin: 0;
   height: 100%;
-  background: var(--bg);
-  color: var(--text);
+  background: var(--h-content-background);
+  color: var(--h-text-color);
 }
 
 /* The app's text size is set on <body> only: the root size belongs to Helix, whose controls are sized in rem
@@ -41,72 +24,14 @@ html[style*="font-size"] body {
   font-size: inherit;
 }
 
-/* Helix controls carry an `hx-` class and style themselves, so the element rules skip them; `:where()` keeps
-   the specificity of a bare element (#341). */
-button:where(:not([class*="hx-"])),
-input:where(:not([class*="hx-"])),
-select:where(:not([class*="hx-"])),
-textarea:where(:not([class*="hx-"])) {
-  font: inherit;
-  color: inherit;
-}
-
-button:where(:not([class*="hx-"])) {
-  background: var(--bg-elevated);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 4px 10px;
-  cursor: pointer;
-
-  &:hover:not(:disabled) {
-    background: var(--bg-hover);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-
-  &.primary {
-    background: var(--accent);
-    color: var(--accent-text);
-    border-color: var(--accent);
-  }
-
-  &.danger {
-    color: var(--danger);
-  }
-
-  &.ghost {
-    background: transparent;
-    border-color: transparent;
-  }
-}
-
-input:where(:not([class*="hx-"])),
-select:where(:not([class*="hx-"])),
-textarea:where(:not([class*="hx-"])) {
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 4px 8px;
-}
-
-input:where(:not([class*="hx-"])):focus-visible,
-select:where(:not([class*="hx-"])):focus-visible,
-textarea:where(:not([class*="hx-"])):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -1px;
-}
-
 code,
 pre,
 .mono {
-  font-family: var(--font-mono);
+  font-family: var(--h-font-family-mono);
 }
 
 .muted {
-  color: var(--text-muted);
+  color: var(--h-text-muted-color);
 }
 
 /* The messages of `ToastService` (`<hx-toast>`): above the status bar. A long detail keeps its line

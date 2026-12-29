@@ -9,12 +9,7 @@ import { JsonCodeEditor } from "./json-code-editor";
   templateUrl: "./json-editor.html",
   // The name belongs to the text box inside, not to this element.
   host: { "[attr.aria-label]": "null", "[attr.aria-labelledby]": "null" },
-  styles: `
-    :host {
-      display: block;
-      min-width: 0;
-    }
-  `,
+  styleUrl: "./json-editor.css",
 })
 export class JsonEditor {
   readonly value = input.required<string>();
