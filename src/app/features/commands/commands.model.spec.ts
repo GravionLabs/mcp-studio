@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { memoryStore } from "../../core/storage";
-import { fixedCommands, readRecent, writeRecent } from "./commands.model";
+import {
+  fixedCommands,
+  readRecent,
+  readShortcuts,
+  writeRecent,
+  writeShortcuts,
+} from "./commands.model";
 
 function deps(open = false) {
   return {
@@ -31,6 +37,7 @@ describe("fixedCommands", () => {
       ["page:prices", "Prices"],
       ["page:clients", "Clients"],
       ["page:settings", "Settings"],
+      ["page:shortcuts", "Keyboard shortcuts"],
       ["action:theme", "Toggle light and dark theme"],
       ["action:inspector", "Show or hide the inspector"],
       ["playground:run", "Run the tool"],
@@ -63,6 +70,7 @@ describe("fixedCommands", () => {
       "/prices",
       "/clients",
       "/settings",
+      "/settings?page=shortcuts",
     ]);
   });
 
@@ -140,5 +148,27 @@ describe("recent commands", () => {
       "page:flows",
       "page:mocks",
     ]);
+  });
+});
+
+describe("stored shortcuts", () => {
+  const KEY = "mcp-studio.shortcuts";
+
+  it("reads back the changed and the removed keys", () => {
+    const store = memoryStore();
+
+    writeShortcuts(store, { "page:flows": "Mod+Shift+F", "palette:open": "" });
+
+    expect(readShortcuts(store)).toEqual({ "page:flows": "Mod+Shift+F", "palette:open": "" });
+  });
+
+  it.each(["{not json", "null", '["Mod+J"]', '"Mod+J"'])("gives the defaults for %s", (value) => {
+    expect(readShortcuts(memoryStore({ [KEY]: value }))).toEqual({});
+  });
+
+  it("drops the entries that are no text", () => {
+    const store = memoryStore({ [KEY]: '{"page:flows":1,"page:mocks":"Alt+M"}' });
+
+    expect(readShortcuts(store)).toEqual({ "page:mocks": "Alt+M" });
   });
 });

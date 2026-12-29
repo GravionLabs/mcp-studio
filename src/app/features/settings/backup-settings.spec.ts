@@ -53,6 +53,7 @@ function open() {
   const backup = injector.get(BackupSettings);
   const registry = injector.get(HxSettingsRegistry);
   registerStudioSettings(registry, {
+    commands: [],
     retention: {} as RetentionSettings,
     backup,
     backupPreview: template,

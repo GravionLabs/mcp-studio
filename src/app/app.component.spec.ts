@@ -32,12 +32,15 @@ const ANSWERS: CannedAnswers = {
   environmentList: [],
   flowList: [],
   historyList: [],
+  mcpRegistryAddress: "https://registry.modelcontextprotocol.io",
   messagesQuery: [],
   priceList: [],
   proxySetEnvironment: undefined,
+  retentionGet: { maxAgeDays: 30, maxMessages: 100000 },
   serverList: [],
   sessionList: [],
   spansQuery: [],
+  storageInfo: { databaseBytes: 0, messages: 0, historyEntries: 0 },
   toolDefinitionChanges: [],
   toolPolicyGet: {},
   traceExportConfig: {},
@@ -276,6 +279,33 @@ describe("App command palette", () => {
     expect(options()[0]).toBe("Flows");
     expect(textOf(palette()!)).toContain("Recently used");
     expect(localStorage.getItem("mcp-studio.palette.recent")).toBe('["page:flows"]');
+  });
+
+  it("opens the shortcuts page with ?, but types it in a text field", async () => {
+    const { fixture, router, press, textField } = await start();
+    const input = textField();
+
+    await press("?", { shiftKey: true });
+    expect(router.url).toBe("/");
+
+    input.blur();
+    await press("?", { shiftKey: true });
+    await settle(fixture);
+    expect(textOf((fixture.nativeElement as HTMLElement).querySelector("h1")!)).toContain(
+      "Keyboard shortcuts",
+    );
+  });
+
+  it("lists the command in the palette, and runs a changed key instead of the old one", async () => {
+    localStorage.setItem("mcp-studio.shortcuts", '{"palette:open":"Mod+J","page:flows":"Alt+F"}');
+    const { modK, press, palette, options } = await start();
+
+    await modK();
+    expect(palette()).toBeUndefined();
+
+    await press("j", { code: "KeyJ", ctrlKey: true });
+    expect(options()).toContainEqual(expect.stringContaining("Keyboard shortcuts"));
+    expect(options()).toContainEqual(expect.stringMatching(/Flows.*Alt.*F$/));
   });
 
   it("closes with Escape", async () => {
