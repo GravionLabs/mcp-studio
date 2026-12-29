@@ -3,9 +3,11 @@ import { provideRouter, Router } from "@angular/router";
 import { HX_UPDATE_BACKEND, HxUpdateService } from "@gravionlabs/helix-app";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeIpc, type CannedAnswers, type FakeIpc } from "../testing/fake-ipc";
-import { button, settle } from "../testing/screen";
+import { layOutForFocus, openDialogs, settleDialogs } from "../testing/dialogs";
+import { button, settle, textOf, type } from "../testing/screen";
 import { App } from "./app";
 import { appConfig } from "./app.config";
+import { DialogService } from "./core/dialog.service";
 import { routes } from "./app.routes";
 
 const PAGES = [
@@ -210,5 +212,91 @@ describe("App start", () => {
     await settle(fixture);
     expect(updates.check).toHaveBeenCalledOnce();
     expect(updates.install).not.toHaveBeenCalled();
+  });
+});
+
+describe("App command palette", () => {
+  /** The app with the providers of `appConfig`, which has the key listener. */
+  async function start() {
+    layOutForFocus();
+    ipc = fakeIpc(ANSWERS);
+    TestBed.configureTestingModule({ providers: [...appConfig.providers, ...ipc.providers] });
+    const fixture = TestBed.createComponent(App);
+    // Only an attached element can take the focus and send its keys to the document.
+    document.body.append(fixture.nativeElement as HTMLElement);
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl("/");
+    await settle(fixture);
+    const press = async (key: string, init: KeyboardEventInit = {}) => {
+      const target = document.activeElement ?? document.body;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+      await settleDialogs(fixture);
+    };
+    // happy-dom is no Mac, so `Mod` is Ctrl.
+    const modK = () => press("k", { code: "KeyK", ctrlKey: true });
+    const textField = () => {
+      const input = document.createElement("input");
+      (fixture.nativeElement as HTMLElement).append(input);
+      input.focus();
+      return input;
+    };
+    const palette = () => openDialogs().find((dialog) => dialog.querySelector("[role=combobox]"));
+    const options = () =>
+      Array.from(palette()?.querySelectorAll("[role=option]") ?? [], (option) => textOf(option));
+    const search = async (text: string) => {
+      type(palette()!.querySelector("input")!, text);
+      await settleDialogs(fixture);
+    };
+    return { fixture, router, press, modK, textField, palette, options, search };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+    document.body.replaceChildren();
+  });
+
+  it("opens with Mod+K from a text field, runs the entry of Enter and lists it as recent", async () => {
+    const { router, press, modK, textField, palette, options, search } = await start();
+    textField();
+
+    await modK();
+    const dialog = palette()!;
+    expect(dialog.querySelector("[role=listbox]")).not.toBeNull();
+    expect(document.activeElement).toBe(dialog.querySelector("[role=combobox]"));
+    expect(options()).toContain("Flows");
+    expect(options()).not.toContain("Open the command palette");
+
+    await search("flo");
+    await press("Enter");
+    expect(router.url).toBe("/flows");
+    expect(palette()).toBeUndefined();
+
+    await modK();
+    expect(options()[0]).toBe("Flows");
+    expect(textOf(palette()!)).toContain("Recently used");
+    expect(localStorage.getItem("mcp-studio.palette.recent")).toBe('["page:flows"]');
+  });
+
+  it("closes with Escape", async () => {
+    const { press, modK, palette } = await start();
+
+    await modK();
+    await press("Escape", { keyCode: 27 });
+
+    expect(palette()).toBeUndefined();
+  });
+
+  it("opens nothing above a modal dialog", async () => {
+    const { fixture, modK, palette } = await start();
+    const question = () => document.querySelector('[role=alertdialog][aria-modal="true"]');
+    void TestBed.inject(DialogService).confirm("Delete it?");
+    await settleDialogs(fixture);
+    expect(question()).not.toBeNull();
+
+    await modK();
+
+    expect(palette()).toBeUndefined();
+    expect(question()).not.toBeNull();
   });
 });
