@@ -11,6 +11,19 @@ import {
   untracked,
 } from "@angular/core";
 import { RouterLink } from "@angular/router";
+import {
+  HxAutoComplete,
+  HxButton,
+  HxInput,
+  HxList,
+  HxListRow,
+  HxTab,
+  HxTabContent,
+  HxTabList,
+  HxTabPanel,
+  HxTabPanels,
+  HxTabs,
+} from "@gravionlabs/helix-ui";
 import type { PromptInfo } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -28,14 +41,28 @@ import {
   uiAddress,
 } from "./explorer.model";
 import { ExplorerStore } from "./explorer.store";
-import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
 type Section = "tools" | "resources" | "prompts";
 
 /** Browse what a connected server offers: tools, resources, and prompts. */
 @Component({
   selector: "app-explorer",
-  imports: [JsonView, RouterLink, ResultView, TabList, Tab, TabPanel],
+  imports: [
+    HxAutoComplete,
+    HxButton,
+    HxInput,
+    HxList,
+    HxListRow,
+    HxTab,
+    HxTabContent,
+    HxTabList,
+    HxTabPanel,
+    HxTabPanels,
+    HxTabs,
+    JsonView,
+    ResultView,
+    RouterLink,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./explorer.html",
   styleUrl: "./explorer.css",
@@ -110,6 +137,10 @@ export class Explorer implements OnInit {
   protected readonly templateValues = signal<Record<string, string>>({});
   /** Suggestions per field: `prompt:<argument>` or `template:<variable>`. */
   protected readonly suggestions = signal<Record<string, string[]>>({});
+  /** Typed characters before a field shows suggestions; never, for a server without completions. */
+  protected readonly suggestFrom = computed(() =>
+    this.snapshot().details?.hasCompletions ? 1 : Number.POSITIVE_INFINITY,
+  );
   protected readonly watched = computed(() => this.store.watched(this.serverId()));
   protected readonly changed = computed(() => this.store.changed(this.serverId()));
   protected readonly canWatch = computed(() => this.snapshot().details?.canSubscribe === true);
@@ -213,14 +244,17 @@ export class Explorer implements OnInit {
     }
   }
 
-  protected setPromptValue(name: string, value: string): void {
-    this.promptValues.update((all) => ({ ...all, [name]: value }));
-    this.suggest(`prompt:${name}`, value);
+  /** `value` of `hx-auto-complete`: the typed or chosen text, `null` for an empty field. */
+  protected setPromptValue(name: string, value: unknown): void {
+    const text = typeof value === "string" ? value : "";
+    this.promptValues.update((all) => ({ ...all, [name]: text }));
+    this.suggest(`prompt:${name}`, text);
   }
 
-  protected setTemplateValue(name: string, value: string): void {
-    this.templateValues.update((all) => ({ ...all, [name]: value }));
-    this.suggest(`template:${name}`, value);
+  protected setTemplateValue(name: string, value: unknown): void {
+    const text = typeof value === "string" ? value : "";
+    this.templateValues.update((all) => ({ ...all, [name]: text }));
+    this.suggest(`template:${name}`, text);
   }
 
   private suggest(key: string, value: string): void {

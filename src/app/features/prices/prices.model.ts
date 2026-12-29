@@ -35,32 +35,37 @@ export function toDraft(price: Price): PriceDraft {
   };
 }
 
-function amount(label: string, text: string, required: boolean): number | null | string {
-  const trimmed = text.trim();
-  if (trimmed === "") return required ? `${label} is required` : null;
-  const value = Number(trimmed);
-  if (!Number.isFinite(value) || value < 0) return `${label} must be a number of zero or more`;
-  return value;
-}
+/** The fields of a draft that can be wrong, each with its problem as text. */
+export type PriceErrors = Partial<
+  Record<"model" | "input" | "output" | "cacheRead" | "cacheWrite", string>
+>;
 
-/** Converts a draft to a price, or returns the problem as text. */
-export function draftToPrice(draft: PriceDraft): Price | string {
-  if (draft.model.trim() === "") return "Model is required";
-  const input = amount("Input price", draft.input, true);
-  const output = amount("Output price", draft.output, true);
-  const cacheRead = amount("Cache read price", draft.cacheRead, false);
-  const cacheWrite = amount("Cache write price", draft.cacheWrite, false);
-  for (const value of [input, output, cacheRead, cacheWrite]) {
-    if (typeof value === "string") return value;
-  }
-  return {
+/** Converts a draft to a price, or returns the problem of each wrong field. */
+export function draftToPrice(draft: PriceDraft): Price | { errors: PriceErrors } {
+  const errors: PriceErrors = {};
+  const amount = (field: keyof PriceErrors, label: string, text: string): number | null => {
+    const trimmed = text.trim();
+    if (trimmed === "") return null;
+    const value = Number(trimmed);
+    if (Number.isFinite(value) && value >= 0) return value;
+    errors[field] = `${label} must be a number of zero or more`;
+    return null;
+  };
+  const required = (field: keyof PriceErrors, label: string, text: string): number => {
+    if (text.trim() === "") errors[field] = `${label} is required`;
+    return amount(field, label, text) ?? 0;
+  };
+
+  if (draft.model.trim() === "") errors.model = "Model is required";
+  const price: Price = {
     model: draft.model.trim(),
-    inputPerMtok: input as number,
-    outputPerMtok: output as number,
-    cacheReadPerMtok: cacheRead as number | null,
-    cacheWritePerMtok: cacheWrite as number | null,
+    inputPerMtok: required("input", "Input price", draft.input),
+    outputPerMtok: required("output", "Output price", draft.output),
+    cacheReadPerMtok: amount("cacheRead", "Cache read price", draft.cacheRead),
+    cacheWritePerMtok: amount("cacheWrite", "Cache write price", draft.cacheWrite),
     currency: draft.currency.trim().toUpperCase() || "USD",
   };
+  return Object.keys(errors).length > 0 ? { errors } : price;
 }
 
 /** Formats money; costs are estimates, so they are prefixed with `~`. */

@@ -1,20 +1,24 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
+import { HxButton, HxField, HxInput, HxRadio, HxTable } from "@gravionlabs/helix-ui";
 import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
 import { RouterLink } from "@angular/router";
 import { WorkspaceTabsService } from "../../ui/tabs/workspace-tabs.service";
-import type { PriceDraft } from "./prices.model";
+import type { PriceDraft, PriceErrors } from "./prices.model";
 import { draftToPrice, emptyDraft, toDraft } from "./prices.model";
 import { PricesStore } from "./prices.store";
 
 type NumberField = "input" | "output" | "cacheRead" | "cacheWrite";
 
+/** A row of the table, with the problems found when it was last saved. */
+type Row = PriceDraft & { errors?: PriceErrors };
+
 /** Edit the price per million tokens of each model; costs in the app use the model marked "Use". */
 @Component({
   selector: "app-prices-page",
-  imports: [RouterLink],
+  imports: [HxButton, HxField, HxInput, HxRadio, HxTable, RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./prices-page.html",
   styleUrl: "./prices-page.css",
@@ -30,7 +34,7 @@ export class PricesPage implements OnInit {
   protected readonly countingModel = signal("");
   protected readonly hasKey = signal(false);
 
-  protected readonly drafts = signal<PriceDraft[]>([emptyDraft()]);
+  protected readonly drafts = signal<Row[]>([emptyDraft()]);
   protected readonly fields: { key: NumberField; label: string }[] = [
     { key: "input", label: "Input" },
     { key: "output", label: "Output" },
@@ -66,7 +70,11 @@ export class PricesPage implements OnInit {
   }
 
   protected edit(index: number, patch: Partial<PriceDraft>): void {
-    this.drafts.update((list) => list.map((d, i) => (i === index ? { ...d, ...patch } : d)));
+    // A changed field loses its error; the others keep theirs until the next save.
+    const fixed = Object.fromEntries(Object.keys(patch).map((key) => [key, undefined]));
+    this.drafts.update((list) =>
+      list.map((d, i) => (i === index ? { ...d, ...patch, errors: { ...d.errors, ...fixed } } : d)),
+    );
   }
 
   protected editField(index: number, key: NumberField, event: Event): void {
@@ -81,8 +89,10 @@ export class PricesPage implements OnInit {
     const draft = this.drafts()[index];
     if (!draft) return;
     const price = draftToPrice(draft);
-    if (typeof price === "string") {
-      this.toasts.fail("Could not save the price", price);
+    if ("errors" in price) {
+      this.drafts.update((list) =>
+        list.map((d, i) => (i === index ? { ...d, errors: price.errors } : d)),
+      );
       return;
     }
     try {

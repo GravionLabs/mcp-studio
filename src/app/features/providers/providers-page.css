@@ -6,8 +6,8 @@
 .card {
   margin: 16px 0;
   padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border: 1px solid var(--h-content-border-color);
+  border-radius: var(--h-content-border-radius);
 
   h3 {
     margin: 0 0 4px;
@@ -21,15 +21,7 @@
   flex-wrap: wrap;
   margin: 8px 0;
 
-  label,
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-
-  input,
-  select {
+  hx-field {
     min-width: 240px;
   }
 }

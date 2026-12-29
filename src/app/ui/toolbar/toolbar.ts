@@ -1,12 +1,10 @@
 import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
-import { RouterLink } from "@angular/router";
 import { ThemeService } from "../../core/theme.service";
 import { EnvironmentsStore } from "../../features/environments/environments.store";
 import { PaneLayoutService } from "../pane-layout.service";
 
 @Component({
   selector: "app-toolbar",
-  imports: [RouterLink],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./toolbar.html",
   styleUrl: "./toolbar.css",
