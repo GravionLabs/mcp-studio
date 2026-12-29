@@ -50,4 +50,27 @@ describe("PaneLayoutService", () => {
     const { service } = create({ "mcp-studio.layout": "{not json" });
     expect(service.sidebarWidth()).toBe(SIDEBAR_LIMITS.initial);
   });
+
+  it("applies a layout stored by the last release, within the limits", () => {
+    const { service } = create({
+      "mcp-studio.layout": '{"sidebar":333,"inspector":512,"inspectorOpen":false}',
+    });
+    expect(service.sidebarWidth()).toBe(333);
+    expect(service.inspectorWidth()).toBe(512);
+    expect(service.inspectorOpen()).toBe(false);
+
+    const outside = create({ "mcp-studio.layout": '{"sidebar":10,"inspector":9999}' });
+    expect(outside.service.sidebarWidth()).toBe(180);
+    expect(outside.service.inspectorWidth()).toBe(760);
+  });
+
+  it.each(["null", "[]", '"text"', '{"sidebar":"wide","inspector":{},"inspectorOpen":"no"}'])(
+    "falls back to the defaults for the stored value %s",
+    (value) => {
+      const { service } = create({ "mcp-studio.layout": value });
+      expect(service.sidebarWidth()).toBe(SIDEBAR_LIMITS.initial);
+      expect(service.inspectorWidth()).toBe(INSPECTOR_LIMITS.initial);
+      expect(service.inspectorOpen()).toBe(true);
+    },
+  );
 });

@@ -80,7 +80,7 @@ so it can be kept in Git and diffed.
 
 ## Test suites
 
-Suites are saved per server (**Suites** in the toolbar) and are the input of the variant comparison.
+Suites are saved per server (**Suites** in the activity bar) and are the input of the variant comparison.
 A suite has a name, an optional **system prompt** that is tested together with the tool descriptions,
 and cases. A case holds:
 

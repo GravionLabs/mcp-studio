@@ -1,8 +1,9 @@
-import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
+import { Component, inject } from "@angular/core";
 import { RouterOutlet } from "@angular/router";
+import { HxAppShell } from "@gravionlabs/helix-app/workbench";
 import { HxConfirmDialog, HxToast } from "@gravionlabs/helix-ui";
-import { PaneLayoutService } from "./ui/pane-layout.service";
-import { ResizeHandleDirective } from "./ui/resize-handle.directive";
+import { ActivityBar } from "./ui/activity-bar/activity-bar";
+import { INSPECTOR_LIMITS, PaneLayoutService, SIDEBAR_LIMITS } from "./ui/pane-layout.service";
 import { ClientRequests } from "./features/client-requests/client-requests";
 import { FlowConfirmations } from "./features/flows/flow-confirmations";
 import { StatusBar } from "./ui/status-bar/status-bar";
@@ -17,7 +18,8 @@ import { InspectorPanel } from "./features/inspector/inspector-panel";
   selector: "app-root",
   imports: [
     RouterOutlet,
-    ResizeHandleDirective,
+    ActivityBar,
+    HxAppShell,
     HxConfirmDialog,
     HxToast,
     ClientRequests,
@@ -29,11 +31,12 @@ import { InspectorPanel } from "./features/inspector/inspector-panel";
     Sidebar,
     InspectorPanel,
   ],
-  changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./app.html",
   styleUrl: "./app.css",
 })
 export class App {
   protected readonly layout = inject(PaneLayoutService);
+  protected readonly sidebarLimits = SIDEBAR_LIMITS;
+  protected readonly inspectorLimits = INSPECTOR_LIMITS;
   protected readonly tabs = inject(WorkspaceTabsService);
 }

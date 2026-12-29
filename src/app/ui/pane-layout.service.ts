@@ -17,7 +17,7 @@ interface Persisted {
   inspectorOpen: boolean;
 }
 
-/** Widths and visibility of the three columns; remembered between runs. */
+/** Widths of sidebar and inspector and whether the inspector is open; remembered between runs. */
 @Injectable({ providedIn: "root" })
 export class PaneLayoutService {
   private readonly store = inject(KEY_VALUE_STORE);
@@ -61,10 +61,13 @@ export class PaneLayoutService {
       const raw = this.store.get(STORAGE_KEY);
       if (!raw) return fallback;
       const parsed = JSON.parse(raw) as Partial<Persisted>;
+      const width = (value: unknown, limits: typeof SIDEBAR_LIMITS) =>
+        typeof value === "number" ? clampWidth(value, limits) : limits.initial;
       return {
-        sidebar: clampWidth(parsed.sidebar ?? fallback.sidebar, SIDEBAR_LIMITS),
-        inspector: clampWidth(parsed.inspector ?? fallback.inspector, INSPECTOR_LIMITS),
-        inspectorOpen: parsed.inspectorOpen ?? true,
+        sidebar: width(parsed.sidebar, SIDEBAR_LIMITS),
+        inspector: width(parsed.inspector, INSPECTOR_LIMITS),
+        inspectorOpen:
+          typeof parsed.inspectorOpen === "boolean" ? parsed.inspectorOpen : fallback.inspectorOpen,
       };
     } catch {
       return fallback;

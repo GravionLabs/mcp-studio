@@ -1,0 +1,23 @@
+<hx-activity-bar
+  size="small"
+  [items]="items()"
+  [activeId]="activeId()"
+  [expanded]="marked()"
+  (selected)="select($event)"
+/>
+
+@for (entry of entries; track entry.id) {
+  <ng-template #icon>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="1.6"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      focusable="false"
+    >
+      <path [attr.d]="entry.icon" />
+    </svg>
+  </ng-template>
+}
