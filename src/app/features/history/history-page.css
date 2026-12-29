@@ -5,6 +5,7 @@
 
 header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--h-space-3);
@@ -16,12 +17,19 @@ header {
 
 .filters {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--h-space-2);
+  min-width: 0;
 }
 
-.server-filter {
-  min-width: 180px;
+.filters > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.filters > .server-filter {
+  min-width: min(180px, 100%);
 }
 
 .entries {
