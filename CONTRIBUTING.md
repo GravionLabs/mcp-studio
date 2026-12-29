@@ -62,11 +62,18 @@ requests and deploys it on a push to `main`. `.github/social-preview.png`, when 
 
 ## Release builds and the CSP
 
-`pnpm tauri dev` runs without a Content Security Policy (`devCsp` is `null`), but installed builds
-apply the one in `src-tauri/tauri.conf.json`. Problems that only appear there look like a missing
-stylesheet or script. Tauri adds nonces and hashes to the CSP for inline `<style>` tags, and once a
-hash is present browsers ignore `'unsafe-inline'`, which blocks Angular's component styles. That is
-why `style-src` is excluded with `dangerousDisableAssetCspModification`. Scripts stay protected.
+`src-tauri/tauri.conf.json` holds two policies: `csp` for installed builds and `devCsp`, the same
+policy plus the live-reload socket of the dev server (`ws://localhost:1420`); change them together.
+`pnpm lint` ends with `helix-lint tauri`, which fails when a policy, the `style-src` exclusion below or
+the minimum window size gets lost (rules:
+[Tauri config](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md#tauri-config)).
+
+On desktop, Tauri adds the policy to the files it serves itself, not to the pages `pnpm tauri dev`
+loads from the dev server. So CSP problems can still appear in installed builds only, where they look
+like a missing stylesheet or script. Tauri adds nonces and hashes to the CSP for inline `<style>`
+tags, and once a hash is present browsers ignore `'unsafe-inline'`, which blocks Angular's component
+styles. That is why `style-src` is excluded with `dangerousDisableAssetCspModification`. Scripts stay
+protected.
 Before a release, try an installed build (or `pnpm tauri build --debug`), not only `tauri dev`.
 
 ## Layout
@@ -123,7 +130,7 @@ The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.h
 
 ### Helix ratchet
 
-`pnpm lint` ends with `scripts/lint/helix-ratchet.mjs`. It runs the ESLint rules of
+`pnpm lint` runs `scripts/lint/helix-ratchet.mjs`. It runs the ESLint rules of
 [helix-lint](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md) on every template below
 `src/app/`, and its Stylelint rules on every CSS file below `src/` and on the inline `styles` of
 components. One rule is of this repository: `var(--…)` is allowed only for `--h-*` and
