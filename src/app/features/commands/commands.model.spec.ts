@@ -21,6 +21,8 @@ function deps(open = false) {
     toggleTheme: vi.fn(),
     toggleInspector: vi.fn(),
     palette: { isOpen: () => open, open: vi.fn() },
+    playground: vi.fn<() => { canRun(): boolean; run(): void } | null>(() => null),
+    inspector: { canStep: vi.fn(() => false), step: vi.fn(), search: vi.fn() },
   };
 }
 
@@ -45,6 +47,10 @@ describe("fixedCommands", () => {
       ["page:shortcuts", "Keyboard shortcuts"],
       ["action:theme", "Toggle light and dark theme"],
       ["action:inspector", "Show or hide the inspector"],
+      ["playground:run", "Run the tool"],
+      ["inspector:search", "Search the payloads in the inspector"],
+      ["inspector:next", "Next message in the inspector"],
+      ["inspector:previous", "Previous message in the inspector"],
       ["palette:open", "Open the command palette"],
     ]);
   });
@@ -73,6 +79,48 @@ describe("fixedCommands", () => {
       "/settings",
       "/settings?page=shortcuts",
     ]);
+  });
+
+  const command = (target: ReturnType<typeof deps>, id: string) =>
+    fixedCommands(target).find((each) => each.id === id)!;
+
+  it("has the keys of the tool and inspector commands", () => {
+    const keys = ["playground:run", "inspector:search", "inspector:next", "inspector:previous"].map(
+      (id) => command(deps(), id).shortcut,
+    );
+
+    expect(keys).toEqual(["Mod+Enter", "Mod+Shift+F", "J", "K"]);
+  });
+
+  it("runs the tool only with an open playground that can run", () => {
+    const target = deps();
+    const run = command(target, "playground:run");
+    expect(run.enabled?.()).toBe(false);
+
+    const playground = { canRun: vi.fn(() => false), run: vi.fn() };
+    target.playground.mockReturnValue(playground);
+    expect(run.enabled?.()).toBe(false);
+
+    playground.canRun.mockReturnValue(true);
+    expect(run.enabled?.()).toBe(true);
+    run.run();
+    expect(playground.run).toHaveBeenCalledOnce();
+  });
+
+  it("searches the inspector at any time, and steps only when there is something to step to", () => {
+    const target = deps();
+    command(target, "inspector:search").run();
+    expect(target.inspector.search).toHaveBeenCalledOnce();
+
+    const next = command(target, "inspector:next");
+    const previous = command(target, "inspector:previous");
+    expect([next.enabled?.(), previous.enabled?.()]).toEqual([false, false]);
+    target.inspector.canStep.mockReturnValue(true);
+    expect([next.enabled?.(), previous.enabled?.()]).toEqual([true, true]);
+
+    next.run();
+    previous.run();
+    expect(target.inspector.step.mock.calls).toEqual([[1], [-1]]);
   });
 
   it("offers to open the palette with Mod+K only while it is closed", () => {

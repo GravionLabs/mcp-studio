@@ -15,5 +15,7 @@ export class JsonEditor {
   readonly value = input.required<string>();
   readonly ariaLabel = input<string | null>(null, { alias: "aria-label" });
   readonly ariaLabelledby = input<string | null>(null, { alias: "aria-labelledby" });
+  /** Id of a command whose shortcut the editor leaves alone, also while it cannot run. */
+  readonly reserved = input<string | null>(null);
   readonly valueChange = output<string>();
 }

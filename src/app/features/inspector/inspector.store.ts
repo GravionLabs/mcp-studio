@@ -7,7 +7,13 @@ import type {
 } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import type { MessageFilterState } from "./inspector.model";
-import { NO_FILTER, isServerless, matchesFilter, mayBeToolResult } from "./inspector.model";
+import {
+  NO_FILTER,
+  isServerless,
+  matchesFilter,
+  mayBeToolResult,
+  neighbourMessage,
+} from "./inspector.model";
 
 /** Newest messages kept in memory; older ones stay in the database. */
 export const MAX_MESSAGES = 5000;
@@ -34,6 +40,8 @@ export class InspectorStore {
   private readonly _selected = signal<number[]>([]);
   private readonly _serverless = signal<ReadonlyMap<string, SessionSummary>>(new Map());
   private readonly _outputChecks = signal<ReadonlyMap<number, ResponseCheck>>(new Map());
+  private readonly _reveal = signal<number | null>(null);
+  private readonly _searchFocusWanted = signal(false);
   private live: Promise<() => void> | null = null;
   /** Ids whose check was asked for; a recorded message always gets the same answer. */
   private readonly checked = new Set<number>();
@@ -52,6 +60,10 @@ export class InspectorStore {
   readonly serverless = this._serverless.asReadonly();
   /** Ids selected in the list, at most two (the last two clicked). */
   readonly selectedIds = this._selected.asReadonly();
+  /** Id of a message the panel has to scroll into view, until it has done so. */
+  readonly reveal = this._reveal.asReadonly();
+  /** Whether the search field has to get the focus. Kept here: a hidden inspector has no panel yet. */
+  readonly searchFocusWanted = this._searchFocusWanted.asReadonly();
   readonly selected = computed(() => {
     const ids = this._selected();
     const last = ids[ids.length - 1];
@@ -142,6 +154,26 @@ export class InspectorStore {
       const without = ids.filter((x) => x !== id);
       return [...without, id].slice(-2);
     });
+  }
+
+  /** Selects the next (`1`) or previous (`-1`) message of the list, and asks to show it. */
+  step(step: 1 | -1): void {
+    const next = neighbourMessage(this._messages(), this.selected()?.id ?? null, step);
+    if (!next) return;
+    this.select(next.id, false);
+    this._reveal.set(next.id);
+  }
+
+  revealed(): void {
+    this._reveal.set(null);
+  }
+
+  wantSearchFocus(): void {
+    this._searchFocusWanted.set(true);
+  }
+
+  searchFocused(): void {
+    this._searchFocusWanted.set(false);
   }
 
   /** Subscribes to `mcp://message` once. */
