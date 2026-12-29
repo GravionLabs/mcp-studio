@@ -24,10 +24,11 @@ serde.workspace = true
 serde_json.workspace = true
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+# Not on crates.io. The tag is the version of the `@gravionlabs/helix-*` packages in package.json; raise them together.
+tauri-plugin-helix = { git = "https://github.com/GravionLabs/helix", tag = "v23.23.0" }
 async-trait = "0.1.92"
 tokio-util = "0.7.19"
 tokio.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "2"
-tauri-plugin-updater = "2"

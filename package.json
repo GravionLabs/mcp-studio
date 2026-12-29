@@ -47,6 +47,7 @@
     "@foblex/utils": "^1.1.1",
     "@gravionlabs/helix-app": "23.23.0",
     "@gravionlabs/helix-code": "23.23.0",
+    "@gravionlabs/helix-tauri": "23.23.0",
     "@gravionlabs/helix-ui": "23.23.0",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.12.0",

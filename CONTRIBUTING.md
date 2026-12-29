@@ -191,7 +191,14 @@ stops the release. The version comes from GitVersion. So `main` only receives re
   regenerates it and commits it to `main` (`chore: update the changelog`).
 
 The app updates itself from the latest release (`latest.json`, checked only when the user clicks
-**Check for updates**). Update packages are signed with a Tauri updater key:
+**Check for updates**). [Helix](https://github.com/GravionLabs/helix/blob/main/docs/HELIX-TAURI.md)
+does this: `HxStatusUpdate` in the status bar and the crate `tauri-plugin-helix`, which registers
+`tauri-plugin-updater` itself; registering that one a second time fails at the start. Helix would also
+check at the start; `HX_UPDATE_AUTO_CHECK` in `src/app/app.config.ts` keeps that off. The tag of the
+crate in `src-tauri/Cargo.toml` is the version of the `@gravionlabs/helix-*` packages: raise them
+together (`src/app/core/updater-setup.spec.ts` fails when they differ).
+
+Update packages are signed with a Tauri updater key:
 
 - the public key is in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`)
 - the private key and its password are the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and

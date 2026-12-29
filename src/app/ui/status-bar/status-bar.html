@@ -10,37 +10,6 @@
         <hx-status-item tone="error" [title]="s.message">Error: {{ s.message }}</hx-status-item>
       }
     }
-    @switch (updates.state()) {
-      @case ("checking") {
-        <hx-status-item>Checking for updates…</hx-status-item>
-      }
-      @case ("upToDate") {
-        <hx-status-item>MCP Studio is up to date</hx-status-item>
-      }
-      @case ("available") {
-        <hx-status-item [title]="updates.info()?.notes || null">
-          Version {{ updates.info()?.version }} is available
-        </hx-status-item>
-        <hx-status-item kind="button" tone="accent" (pressed)="updates.install()">
-          Install and restart
-        </hx-status-item>
-      }
-      @case ("installing") {
-        <hx-status-item>Installing update…</hx-status-item>
-      }
-      @case ("error") {
-        <hx-status-item tone="error" [title]="updates.error()">
-          Error: {{ updates.error() }}
-        </hx-status-item>
-        <hx-status-item kind="button" tone="accent" (pressed)="updates.check()">
-          Retry
-        </hx-status-item>
-      }
-      @default {
-        <hx-status-item kind="button" tone="accent" (pressed)="updates.check()">
-          Check for updates
-        </hx-status-item>
-      }
-    }
+    <hx-status-update [alwaysVisible]="true" />
   </ng-container>
 </hx-status-bar>

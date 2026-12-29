@@ -1,9 +1,11 @@
 import { TestBed } from "@angular/core/testing";
 import { provideRouter, Router } from "@angular/router";
-import { afterEach, describe, expect, it } from "vitest";
+import { HX_UPDATE_BACKEND, HxUpdateService } from "@gravionlabs/helix-app";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeIpc, type CannedAnswers, type FakeIpc } from "../testing/fake-ipc";
-import { settle } from "../testing/screen";
+import { button, settle } from "../testing/screen";
 import { App } from "./app";
+import { appConfig } from "./app.config";
 import { routes } from "./app.routes";
 
 const PAGES = [
@@ -179,5 +181,34 @@ describe("App shell", () => {
 
     expect(find(".hx-app-shell-sidebar").style.width).toBe("260px");
     expect(find(".hx-app-shell-panel").style.width).toBe("420px");
+  });
+});
+
+describe("App start", () => {
+  it("looks for no update by itself, only when the user asks for it", async () => {
+    ipc = fakeIpc(ANSWERS);
+    const updates = {
+      check: vi.fn().mockResolvedValue(null),
+      install: vi.fn(),
+      relaunch: vi.fn(),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        ...appConfig.providers,
+        ...ipc.providers,
+        { provide: HX_UPDATE_BACKEND, useValue: updates },
+      ],
+    });
+    const fixture = TestBed.createComponent(App);
+    await settle(fixture);
+    // The automatic check of Helix is off too, should something start it.
+    await TestBed.inject(HxUpdateService).start();
+
+    expect(updates.check).not.toHaveBeenCalled();
+
+    button(fixture.nativeElement as HTMLElement, "Check for updates").click();
+    await settle(fixture);
+    expect(updates.check).toHaveBeenCalledOnce();
+    expect(updates.install).not.toHaveBeenCalled();
   });
 });
