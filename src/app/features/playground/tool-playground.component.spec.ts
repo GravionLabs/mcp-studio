@@ -6,6 +6,7 @@ import { fakeIpc } from "../../../testing/fake-ipc";
 import { button, field, settle, textOf, type } from "../../../testing/screen";
 import { ServersStore } from "../servers/servers.store";
 import { SchemaForm } from "./schema-form";
+import { PlaygroundRunner } from "./playground-runner";
 import { ToolPlayground } from "./tool-playground";
 
 describe("ToolPlayground", () => {
@@ -79,6 +80,31 @@ describe("ToolPlayground", () => {
     expect(ipc.unanswered).toEqual([]);
   });
 
+  it("cannot be run without its tool or a ready input, and keeps a newer playground", async () => {
+    const ipc = fakeIpc({
+      serverList: SERVERS,
+      serverDetails: () => new Promise<never>(() => {}),
+      toolsList: TOOLS[WEATHER],
+      resourcesList: [],
+      resourceTemplatesList: [],
+      promptsList: [],
+    });
+    TestBed.configureTestingModule({ providers: [provideRouter([]), ...ipc.providers] });
+    await TestBed.inject(ServersStore).load();
+    const fixture = TestBed.createComponent(ToolPlayground);
+    fixture.componentRef.setInput("id", WEATHER);
+    fixture.componentRef.setInput("name", "get_forecast");
+    await settle(fixture);
+    const runner = TestBed.inject(PlaygroundRunner);
+
+    expect(runner.current()?.canRun()).toBe(false);
+
+    const newer = { canRun: () => true, run: () => undefined };
+    runner.set(newer);
+    fixture.destroy();
+    expect(runner.current()).toBe(newer);
+  });
+
   it("names the progress of a running call, with and without a known end", async () => {
     const ipc = fakeIpc({
       serverList: SERVERS,
@@ -113,8 +139,14 @@ describe("ToolPlayground", () => {
     fixture.componentRef.setInput("name", "get_forecast");
     const page = fixture.nativeElement as HTMLElement;
     await settle(fixture);
-    button(page, "Run").click();
+    const runner = TestBed.inject(PlaygroundRunner);
+    expect(runner.current()?.canRun()).toBe(true);
+    runner.current()!.run();
     await settle(fixture);
+    // Asked again while the call runs: no second call.
+    expect(runner.current()?.canRun()).toBe(false);
+    runner.current()!.run();
+    expect(ipc.calls.filter((c) => c.command === "toolCall")).toHaveLength(1);
 
     const callId = (ipc.calls.find((c) => c.command === "toolCall")!.args[0] as { callId: string })
       .callId;
@@ -129,5 +161,8 @@ describe("ToolPlayground", () => {
     await settle(fixture);
     expect(bar().getAttribute("aria-valuenow")).toBe("25");
     expect(textOf(page.querySelector(".actions")!)).toContain("25%");
+
+    fixture.destroy();
+    expect(runner.current()).toBeNull();
   });
 });

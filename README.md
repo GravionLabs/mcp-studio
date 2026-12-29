@@ -132,6 +132,9 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   Ready-made configuration snippets included (see [Record a real client](#record-a-real-client)).
 - **Command palette**: `Ctrl+K` (`Cmd+K` on macOS) finds every page and the common actions
   (theme, inspector) with fuzzy search; what you used last stands first.
+- **Keyboard**: `Ctrl+Enter` runs the tool of the open playground, `Ctrl+Shift+F` searches the
+  payloads of the inspector, and `J` and `K` select its next and previous message (`Cmd` instead of
+  `Ctrl` on macOS).
 - **Updates**: **Check for updates** in the status bar installs signed updates from GitHub releases.
   Nothing is checked in the background.
 - **Export a session**: **Export session…** in the inspector writes one recorded session to a JSON

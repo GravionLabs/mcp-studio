@@ -217,9 +217,9 @@ describe("App start", () => {
 
 describe("App command palette", () => {
   /** The app with the providers of `appConfig`, which has the key listener. */
-  async function start() {
+  async function start(answers: CannedAnswers = {}) {
     layOutForFocus();
-    ipc = fakeIpc(ANSWERS);
+    ipc = fakeIpc({ ...ANSWERS, ...answers });
     TestBed.configureTestingModule({ providers: [...appConfig.providers, ...ipc.providers] });
     const fixture = TestBed.createComponent(App);
     // Only an attached element can take the focus and send its keys to the document.
@@ -285,6 +285,74 @@ describe("App command palette", () => {
     await press("Escape", { keyCode: 27 });
 
     expect(palette()).toBeUndefined();
+  });
+
+  const recorded = {
+    id: 1,
+    sessionId: "sess",
+    serverId: "srv",
+    direction: "out",
+    jsonrpcId: "1",
+    method: "ping",
+    payload: "{}",
+    bytes: 2,
+    isError: false,
+    ts: 0,
+    durationMs: null,
+    tokens: null,
+    tokenSource: null,
+    spanId: null,
+    mark: null,
+  } as const;
+  const inspected: CannedAnswers = {
+    messagesQuery: [recorded],
+    messageOutputCheck: { status: "notChecked" },
+    sessionUsage: {
+      calls: 0,
+      argumentTokens: 0,
+      resultTokens: 0,
+      definitionTokens: 0,
+      tokenSource: "estimate",
+      cost: null,
+    },
+  };
+  const selected = () => document.querySelectorAll("app-inspector-panel .detail-head").length;
+
+  it("selects a message with J, but types the letter in a text field and a select", async () => {
+    const { press, textField } = await start(inspected);
+
+    textField();
+    await press("j", { code: "KeyJ" });
+    expect(selected()).toBe(0);
+
+    document.querySelector<HTMLElement>("app-inspector-panel .hx-select-trigger")!.focus();
+    await press("j", { code: "KeyJ" });
+    expect(selected()).toBe(0);
+
+    (document.activeElement as HTMLElement).blur();
+    await press("j", { code: "KeyJ" });
+    expect(selected()).toBe(1);
+  });
+
+  it("puts the focus in the payload search of a hidden inspector, from the palette too", async () => {
+    localStorage.setItem("mcp-studio.layout", '{"inspectorOpen":false}');
+    const { fixture, press, modK, palette, search } = await start();
+    const field = () => document.querySelector('[aria-label="Search payloads"]');
+    expect(field()).toBeNull();
+
+    await modK();
+    await search("payloads");
+    await press("Enter");
+    await settle(fixture);
+
+    expect(palette()).toBeUndefined();
+    expect(field()).not.toBeNull();
+    expect(document.activeElement).toBe(field());
+
+    (document.activeElement as HTMLElement).blur();
+    await press("F", { code: "KeyF", ctrlKey: true, shiftKey: true });
+    await settle(fixture);
+    expect(document.activeElement).toBe(field());
   });
 
   it("opens nothing above a modal dialog", async () => {

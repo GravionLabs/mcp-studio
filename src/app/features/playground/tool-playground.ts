@@ -40,6 +40,7 @@ import { ResultView } from "../results/result-view";
 import { parseToolResult } from "../results/result.model";
 import { ServersStore } from "../servers/servers.store";
 import { parseRaw, readiness, toArguments, toRawText } from "./playground.model";
+import { PlaygroundRunner } from "./playground-runner";
 import { SchemaForm } from "./schema-form";
 import type { JsonSchema } from "./schema-form.model";
 import { defaultValue } from "./schema-form.model";
@@ -147,6 +148,15 @@ export class ToolPlayground {
   });
 
   constructor() {
+    const runner = inject(PlaygroundRunner);
+    const open = {
+      // Without the tool only a note is shown, so there is nothing to run.
+      canRun: () => this.tool() !== undefined && this.readiness().ready && !this.running(),
+      run: () => void this.run(),
+    };
+    runner.set(open);
+    this.destroyRef.onDestroy(() => runner.clear(open));
+
     effect(() => {
       const id = this.id();
       const name = this.name();

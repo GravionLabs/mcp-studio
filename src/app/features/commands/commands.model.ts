@@ -12,6 +12,15 @@ export interface CommandDeps {
   toggleTheme(): void;
   toggleInspector(): void;
   readonly palette: { isOpen(): boolean; open(): void };
+  /** The tool playground on screen, or null. */
+  playground(): { canRun(): boolean; run(): void } | null;
+  readonly inspector: {
+    /** Whether the inspector is shown and has messages. */
+    canStep(): boolean;
+    step(step: 1 | -1): void;
+    /** Shows the inspector and puts the focus in its search field. */
+    search(): void;
+  };
 }
 
 /** The pages that are not in the activity bar, as `[id, title, route]`. */
@@ -44,6 +53,37 @@ export function fixedCommands(deps: CommandDeps): readonly HxCommand[] {
       title: "Show or hide the inspector",
       group: "Actions",
       run: () => deps.toggleInspector(),
+    },
+    {
+      id: "playground:run",
+      title: "Run the tool",
+      group: "Actions",
+      shortcut: "Mod+Enter",
+      enabled: () => deps.playground()?.canRun() ?? false,
+      run: () => deps.playground()?.run(),
+    },
+    {
+      id: "inspector:search",
+      title: "Search the payloads in the inspector",
+      group: "Actions",
+      shortcut: "Mod+Shift+F",
+      run: () => deps.inspector.search(),
+    },
+    {
+      id: "inspector:next",
+      title: "Next message in the inspector",
+      group: "Actions",
+      shortcut: "J",
+      enabled: () => deps.inspector.canStep(),
+      run: () => deps.inspector.step(1),
+    },
+    {
+      id: "inspector:previous",
+      title: "Previous message in the inspector",
+      group: "Actions",
+      shortcut: "K",
+      enabled: () => deps.inspector.canStep(),
+      run: () => deps.inspector.step(-1),
     },
     // Disabled while the palette is open, so it is not listed in its own list.
     {

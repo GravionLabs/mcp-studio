@@ -2,6 +2,7 @@ import {
   ChangeDetectionStrategy,
   Component,
   effect,
+  inject,
   input,
   linkedSignal,
   output,
@@ -10,9 +11,11 @@ import {
 } from "@angular/core";
 import { jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
-import type { Extension } from "@codemirror/state";
+import { Prec, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
+import { HxShortcutRegistry } from "@gravionlabs/helix-app";
 import { HX_CODE_LANGUAGES, HxCodeEditor } from "@gravionlabs/helix-code";
+import { allowsShortcut } from "../../core/shortcuts";
 import { JSON_ONLY } from "./json-languages";
 
 const EXTENSIONS: readonly Extension[] = [
@@ -22,6 +25,23 @@ const EXTENSIONS: readonly Extension[] = [
     ".cm-scroller": { maxHeight: "var(--json-max-height, 320px)", overflow: "auto" },
   }),
 ];
+
+/**
+ * Lets the app shortcuts with Ctrl or Cmd win over the keys of the editor, which binds `Mod-Enter`
+ * to a blank line and marks the event as handled. Without Ctrl or Cmd the key is typed text.
+ */
+function appShortcuts(shortcuts: HxShortcutRegistry): Extension {
+  return Prec.highest(
+    EditorView.domEventHandlers({
+      keydown: (event) => {
+        if (!(event.ctrlKey || event.metaKey) || !allowsShortcut(event, document)) return false;
+        // A held key is swallowed, so that it does not call the tool again and again.
+        if (event.repeat) return shortcuts.commandFor(event) !== undefined;
+        return shortcuts.handle(event);
+      },
+    }),
+  );
+}
 
 /**
  * `hx-code-editor` set up for JSON. Only `app-json-editor` uses it, in a `@defer` block, so that
@@ -40,7 +60,10 @@ export class JsonCodeEditor {
   readonly labelledby = input<string | null>(null);
   readonly valueChange = output<string>();
 
-  protected readonly extensions = EXTENSIONS;
+  protected readonly extensions: readonly Extension[] = [
+    ...EXTENSIONS,
+    appShortcuts(inject(HxShortcutRegistry)),
+  ];
   private readonly editor = viewChild(HxCodeEditor);
   private refocus = false;
 

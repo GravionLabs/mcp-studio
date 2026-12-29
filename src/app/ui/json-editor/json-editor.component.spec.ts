@@ -4,7 +4,8 @@ import { undo } from "@codemirror/commands";
 import { language } from "@codemirror/language";
 import { forceLinting, forEachDiagnostic } from "@codemirror/lint";
 import { EditorView } from "@codemirror/view";
-import { describe, expect, it } from "vitest";
+import { HxCommandRegistry } from "@gravionlabs/helix-app";
+import { describe, expect, it, vi } from "vitest";
 import { settle } from "../../../testing/screen";
 import { JsonEditor } from "./json-editor";
 
@@ -144,5 +145,72 @@ describe("the JSON editor", () => {
 
     expect(tab.defaultPrevented).toBe(false);
     expect(shown()).toBe('{"a":1}');
+  });
+});
+
+describe("the JSON editor with Ctrl+Enter", () => {
+  async function withCommand(enabled: boolean) {
+    const editor = await open();
+    const run = vi.fn();
+    TestBed.inject(HxCommandRegistry).register({
+      id: "run",
+      title: "Run",
+      shortcut: "Mod+Enter",
+      enabled: () => enabled,
+      run,
+    });
+    // happy-dom is no Mac, so `Mod` is Ctrl.
+    const press = (init: KeyboardEventInit = {}) =>
+      editor.content().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          code: "Enter",
+          keyCode: 13,
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        }),
+      );
+    return { ...editor, run, press };
+  }
+
+  it("runs the command and adds no blank line", async () => {
+    const { press, run, shown } = await withCommand(true);
+
+    press();
+
+    expect(run).toHaveBeenCalledOnce();
+    expect(shown()).toBe('{"a":1}');
+  });
+
+  it("swallows a held key without running again", async () => {
+    const { press, run, shown } = await withCommand(true);
+
+    press({ repeat: true });
+
+    expect(run).not.toHaveBeenCalled();
+    expect(shown()).toBe('{"a":1}');
+  });
+
+  it("adds the blank line while the command is not enabled", async () => {
+    const { press, run, shown } = await withCommand(false);
+
+    press();
+
+    expect(run).not.toHaveBeenCalled();
+    expect(shown()).toContain("\n");
+  });
+
+  it("runs nothing above a modal dialog", async () => {
+    const { press, run } = await withCommand(true);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+
+    press();
+    dialog.remove();
+
+    expect(run).not.toHaveBeenCalled();
   });
 });

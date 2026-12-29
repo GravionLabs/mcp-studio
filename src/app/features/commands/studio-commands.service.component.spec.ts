@@ -2,9 +2,12 @@ import { TestBed } from "@angular/core/testing";
 import { Router } from "@angular/router";
 import { HxCommandRegistry, HxPaletteRegistry } from "@gravionlabs/helix-app";
 import { describe, expect, it, vi } from "vitest";
+import { fakeIpc } from "../../../testing/fake-ipc";
 import { KEY_VALUE_STORE, memoryStore } from "../../core/storage";
 import { ThemeService } from "../../core/theme.service";
 import { PaneLayoutService } from "../../ui/pane-layout.service";
+import { InspectorStore } from "../inspector/inspector.store";
+import { PlaygroundRunner } from "../playground/playground-runner";
 import { StudioCommands } from "./studio-commands.service";
 
 const KEY = "mcp-studio.palette.recent";
@@ -13,8 +16,10 @@ function start(initial: Record<string, string> = {}) {
   const store = memoryStore(initial);
   const router = { navigateByUrl: vi.fn() };
   const theme = { toggle: vi.fn() };
+  const ipc = fakeIpc({});
   TestBed.configureTestingModule({
     providers: [
+      ...ipc.providers,
       { provide: KEY_VALUE_STORE, useValue: store },
       { provide: Router, useValue: router },
       { provide: ThemeService, useValue: theme },
@@ -30,6 +35,8 @@ function start(initial: Record<string, string> = {}) {
     registry: TestBed.inject(HxCommandRegistry),
     palette: TestBed.inject(HxPaletteRegistry),
     layout: TestBed.inject(PaneLayoutService),
+    inspector: TestBed.inject(InspectorStore),
+    playground: TestBed.inject(PlaygroundRunner),
   };
 }
 
@@ -46,6 +53,59 @@ describe("StudioCommands", () => {
     expect(router.navigateByUrl).toHaveBeenCalledWith("/flows");
     expect(theme.toggle).toHaveBeenCalledOnce();
     expect(layout.inspectorOpen()).toBe(!open);
+  });
+
+  it("runs the tool of the playground that is open", () => {
+    const { registry, playground } = start();
+    const open = { canRun: () => true, run: vi.fn() };
+    expect(registry.execute("playground:run")).toBe(false);
+
+    playground.set(open);
+
+    expect(registry.execute("playground:run")).toBe(true);
+    expect(open.run).toHaveBeenCalledOnce();
+  });
+
+  it("steps only through a shown inspector with messages", () => {
+    const { registry, inspector, layout } = start();
+    expect(registry.isEnabled("inspector:next")).toBe(false);
+
+    inspector.receive({
+      id: 1,
+      sessionId: "sess",
+      serverId: "srv",
+      direction: "out",
+      jsonrpcId: "1",
+      method: "ping",
+      payload: "{}",
+      bytes: 2,
+      isError: false,
+      ts: 0,
+      durationMs: null,
+      tokens: null,
+      tokenSource: null,
+      spanId: null,
+      mark: null,
+    });
+    registry.execute("inspector:next");
+    expect(inspector.selectedIds()).toEqual([1]);
+
+    layout.toggleInspector();
+    expect(registry.isEnabled("inspector:next")).toBe(false);
+    expect(registry.isEnabled("inspector:previous")).toBe(false);
+  });
+
+  it("shows a hidden inspector for its search, and leaves a shown one", () => {
+    const { registry, inspector, layout } = start({
+      "mcp-studio.layout": '{"inspectorOpen":false}',
+    });
+
+    registry.execute("inspector:search");
+    expect(layout.inspectorOpen()).toBe(true);
+    expect(inspector.searchFocusWanted()).toBe(true);
+
+    registry.execute("inspector:search");
+    expect(layout.inspectorOpen()).toBe(true);
   });
 
   it("starts with the stored recent list and saves what changes", () => {
