@@ -1,9 +1,0 @@
-{
-  "flow-confirmations.css": {
-    "declaration-property-value-disallowed-list": 6,
-    "function-disallowed-list": 2
-  },
-  "flow-confirmations.html": {
-    "helix/no-raw-control": 4
-  }
-}

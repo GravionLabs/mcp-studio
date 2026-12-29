@@ -1,5 +1,6 @@
 import type { OnDestroy } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
+import { HxButton, HxDialog, HxDialogFooter } from "@gravionlabs/helix-ui";
 import type { ConfirmEvent, Decision, RunEvent } from "../../core/bindings";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
 import { ToastService } from "../../core/toast.service";
@@ -11,6 +12,7 @@ import { describeArguments, describeCall } from "./run.model";
  */
 @Component({
   selector: "app-flow-confirmations",
+  imports: [HxButton, HxDialog, HxDialogFooter],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./flow-confirmations.html",
   styleUrl: "./flow-confirmations.css",
