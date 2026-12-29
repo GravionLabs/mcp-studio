@@ -8,12 +8,12 @@ import {
   untracked,
   viewChild,
 } from "@angular/core";
-import { json, jsonParseLinter } from "@codemirror/lang-json";
-import { LanguageDescription } from "@codemirror/language";
+import { jsonParseLinter } from "@codemirror/lang-json";
 import { linter, lintGutter } from "@codemirror/lint";
 import type { Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { HX_CODE_LANGUAGES, HxCodeEditor } from "@gravionlabs/helix-code";
+import { JSON_ONLY } from "./json-languages";
 
 const EXTENSIONS: readonly Extension[] = [
   linter(jsonParseLinter()),
@@ -22,8 +22,6 @@ const EXTENSIONS: readonly Extension[] = [
     ".cm-scroller": { maxHeight: "var(--json-max-height, 320px)", overflow: "auto" },
   }),
 ];
-
-const JSON_ONLY = [LanguageDescription.of({ name: "JSON", extensions: ["json"], support: json() })];
 
 /**
  * `hx-code-editor` set up for JSON. Only `app-json-editor` uses it, in a `@defer` block, so that
