@@ -2,22 +2,26 @@
   <header>
     <h2>History</h2>
     <div class="filters">
-      <select aria-label="Server" (change)="setServer(text($event))">
-        <option value="">All servers</option>
-        @for (server of servers.servers(); track server.id) {
-          <option [value]="server.id" [selected]="server.id === serverFilter()">
-            {{ server.name }}
-          </option>
-        }
-      </select>
+      <hx-select
+        class="server-filter"
+        ariaLabel="Server"
+        optionLabel="name"
+        optionValue="id"
+        [options]="serverOptions()"
+        [value]="serverFilter()"
+        (valueChange)="setServer($any($event) ?? '')"
+      />
       <input
+        hx-input
         type="search"
         placeholder="Search tool, arguments, errors"
         aria-label="Search"
         [value]="search()"
         (input)="setSearch(text($event))"
       />
-      <button type="button" class="danger" (click)="clear()">Clear…</button>
+      <button hx-button type="button" variant="outlined" severity="danger" (click)="clear()">
+        Clear…
+      </button>
     </div>
   </header>
 
@@ -25,25 +29,47 @@
     @for (row of rows(); track row.entry.id) {
       <li class="entry">
         <div class="line">
-          <span class="badge" [class]="row.summary.status">{{ row.summary.status }}</span>
+          <span class="status">
+            <hx-tag [severity]="statusSeverity[row.summary.status]" [value]="row.summary.status" />
+          </span>
           <span class="kind mono">{{ row.summary.kind }}</span>
-          <button
-            type="button"
-            class="ghost title"
-            (click)="toggle(row.entry)"
-            [attr.aria-expanded]="expandedId() === row.entry.id"
-          >
-            {{ row.summary.title }}
-          </button>
+          <span class="title">
+            <button
+              hx-button
+              type="button"
+              class="toggle"
+              variant="text"
+              severity="secondary"
+              (click)="toggle(row.entry)"
+              [attr.aria-expanded]="expandedId() === row.entry.id"
+            >
+              <span class="label">{{ row.summary.title }}</span>
+            </button>
+          </span>
           <span class="muted server">{{ row.server }}</span>
           <span class="muted">{{ row.duration }}</span>
           <span class="muted when">{{ row.when }}</span>
           <span class="actions">
-            <button type="button" [disabled]="busyId() === row.entry.id" (click)="rerun(row.entry)">
+            <button
+              hx-button
+              type="button"
+              size="small"
+              variant="outlined"
+              severity="secondary"
+              [disabled]="busyId() === row.entry.id"
+              (click)="rerun(row.entry)"
+            >
               Rerun
             </button>
             @if (row.summary.kind === "tool") {
-              <button type="button" class="ghost" (click)="openInPlayground(row.entry)">
+              <button
+                hx-button
+                type="button"
+                size="small"
+                variant="text"
+                severity="secondary"
+                (click)="openInPlayground(row.entry)"
+              >
                 Open
               </button>
             }
