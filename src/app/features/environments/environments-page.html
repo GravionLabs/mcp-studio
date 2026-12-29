@@ -1,31 +1,31 @@
 <div class="page">
   <aside class="list">
-    <button type="button" (click)="select(null)">+ New environment</button>
-    <ul>
+    <button hx-button type="button" variant="outlined" severity="secondary" (click)="select(null)">
+      + New environment
+    </button>
+    <hx-list aria-label="Environments">
       @for (environment of store.environments(); track environment.id) {
-        <li>
-          <button
-            type="button"
-            class="ghost item"
-            [class.selected]="environment.id === selectedId()"
-            (click)="select(environment.id)"
-          >
-            {{ environment.name }}
-            @if (environment.id === store.activeId()) {
-              <span class="badge">active</span>
-            }
-          </button>
-        </li>
+        <button
+          hx-list-row
+          type="button"
+          [selected]="environment.id === selectedId()"
+          (click)="select(environment.id)"
+        >
+          <span class="name">{{ environment.name }}</span
+          >&ngsp;
+          @if (environment.id === store.activeId()) {
+            <hx-tag severity="success" value="active" />
+          }
+        </button>
       }
-    </ul>
+    </hx-list>
   </aside>
 
-  <form class="editor" (submit)="$event.preventDefault(); save()">
+  <form hxForm class="editor" (submit)="$event.preventDefault(); save()">
     <h2>{{ selectedId() ? "Edit environment" : "New environment" }}</h2>
-    <label>
-      <span>Name</span>
-      <input [value]="name()" (input)="name.set(text($event))" placeholder="dev" />
-    </label>
+    <hx-field label="Name">
+      <input hx-input [value]="name()" (input)="name.set(text($event))" placeholder="dev" />
+    </hx-field>
     <div class="group">
       <span
         >Variables — use as <code>{{ "{{name}}" }}</code> in arguments, headers, and tool
@@ -34,14 +34,22 @@
       <app-key-value-editor [rows]="rows()" keyPlaceholder="name" (rowsChange)="rows.set($event)" />
     </div>
     <div class="actions">
-      <button type="submit" class="primary">Save</button>
+      <button hx-button type="submit">Save</button>
       @if (selectedId(); as id) {
-        <button type="button" (click)="store.setActive(id === store.activeId() ? null : id)">
+        <button
+          hx-button
+          type="button"
+          variant="outlined"
+          severity="secondary"
+          (click)="store.setActive(id === store.activeId() ? null : id)"
+        >
           {{ id === store.activeId() ? "Deactivate" : "Make active" }}
         </button>
       }
       @if (canDelete()) {
-        <button type="button" class="danger" (click)="remove()">Delete</button>
+        <button hx-button type="button" variant="outlined" severity="danger" (click)="remove()">
+          Delete
+        </button>
       }
     </div>
   </form>

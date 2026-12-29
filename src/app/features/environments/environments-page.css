@@ -6,57 +6,40 @@
 .list {
   width: 220px;
   flex: none;
-  padding: 12px;
-  border-right: 1px solid var(--border);
+  padding: var(--h-space-3);
+  border-right: 1px solid var(--h-content-border-color);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
+  gap: var(--h-space-2);
 }
 
-.item {
-  width: 100%;
+.name {
+  flex: 1;
+  min-width: 0;
   text-align: left;
-  display: flex;
-  justify-content: space-between;
-
-  &.selected {
-    background: var(--bg-active);
-  }
-}
-
-.badge {
-  color: var(--ok);
-  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 .editor {
   flex: 1;
   max-width: 640px;
-  padding: 20px;
+  padding: var(--h-space-5);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--h-space-3);
 }
 
-label,
 .group {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-}
+  gap: var(--h-space-1);
 
-label > span,
-.group > span {
-  color: var(--text-muted);
+  > span {
+    color: var(--h-text-muted-color);
+  }
 }
 
 .actions {
   display: flex;
-  gap: 8px;
+  gap: var(--h-space-2);
 }

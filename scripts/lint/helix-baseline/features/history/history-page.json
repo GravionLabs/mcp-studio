@@ -1,9 +1,0 @@
-{
-  "history-page.css": {
-    "declaration-property-value-allowed-list": 2,
-    "declaration-property-value-disallowed-list": 7
-  },
-  "history-page.html": {
-    "helix/no-raw-control": 6
-  }
-}

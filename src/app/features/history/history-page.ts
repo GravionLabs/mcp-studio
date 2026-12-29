@@ -1,6 +1,7 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@angular/core";
 import { Router } from "@angular/router";
+import { HxButton, HxInput, HxSelect, HxTag } from "@gravionlabs/helix-ui";
 import type { HistoryEntry } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -17,7 +18,7 @@ import { HistoryStore } from "./history.store";
 /** Everything that was called from MCP Studio, searchable, with rerun. */
 @Component({
   selector: "app-history-page",
-  imports: [ResultView, JsonView],
+  imports: [HxButton, HxInput, HxSelect, HxTag, ResultView, JsonView],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./history-page.html",
   styleUrl: "./history-page.css",
@@ -36,6 +37,15 @@ export class HistoryPage implements OnInit {
   protected readonly search = signal("");
   protected readonly expandedId = signal<number | null>(null);
   protected readonly busyId = signal<number | null>(null);
+  protected readonly statusSeverity = {
+    ok: "success",
+    error: "danger",
+    cancelled: "warn",
+  } as const;
+  protected readonly serverOptions = computed(() => [
+    { id: "", name: "All servers" },
+    ...this.servers.servers(),
+  ]);
 
   protected readonly rows = computed(() =>
     this.history.entries().map((entry) => ({
@@ -65,7 +75,7 @@ export class HistoryPage implements OnInit {
   }
 
   protected text(event: Event): string {
-    return (event.target as HTMLInputElement | HTMLSelectElement).value;
+    return (event.target as HTMLInputElement).value;
   }
 
   protected setServer(value: string): void {
