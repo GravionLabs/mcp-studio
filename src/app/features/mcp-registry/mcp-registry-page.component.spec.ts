@@ -304,7 +304,7 @@ describe("Add", () => {
     expect(field(page, "Name").value).toBe("Acme Weather");
     expect(field(page, "Command").value).toBe("npx");
     expect(field(page, "Arguments").value).toBe("-y @acme/weather@2.1.0 <city>");
-    const value = page.querySelector<HTMLInputElement>('input[aria-label="Value"]')!;
+    const value = page.querySelector<HTMLInputElement>('input[aria-label^="Value, row "]')!;
     expect(value.type).toBe("password");
     const problems = textOf(page.querySelector('[role="alert"]')!);
     expect(problems).toContain("<city>");
@@ -338,7 +338,7 @@ describe("Add", () => {
     expect(field(page, "Streamable HTTP").checked).toBe(true);
     expect(field(page, "URL").value).toBe("https://<tenant>.acme.example/mcp");
     const inputs = (label: string) =>
-      Array.from(page.querySelectorAll<HTMLInputElement>(`input[aria-label="${label}"]`));
+      Array.from(page.querySelectorAll<HTMLInputElement>(`input[aria-label^="${label}, row "]`));
     expect(inputs("Name").map((input) => input.value)).toEqual(["Authorization", "X-Units"]);
     const [token, units] = inputs("Value");
     expect([token!.type, token!.value, token!.placeholder]).toEqual([

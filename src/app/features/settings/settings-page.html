@@ -5,11 +5,11 @@
 </ng-template>
 
 <ng-template #traceExportHeaders let-item>
-  <fieldset class="headers" [disabled]="item.disabled?.()">
+  <div class="headers" [attr.inert]="item.disabled?.() ? '' : null">
     <app-key-value-editor
       [rows]="traceExport.rows()"
       keyPlaceholder="header name"
       (rowsChange)="traceExport.setRows($event)"
     />
-  </fieldset>
+  </div>
 </ng-template>
