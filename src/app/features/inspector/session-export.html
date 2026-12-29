@@ -1,31 +1,22 @@
-<div class="backdrop" (click)="close()" role="presentation">
-  <div
-    #dialog
-    class="dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Export session"
-    (click)="$event.stopPropagation()"
-    (keydown.escape)="close()"
-    tabindex="-1"
-  >
-    <h3>Export session</h3>
-    <label
-      >Server
-      <select aria-label="Server of the session" (change)="chooseServer(value($event))">
-        @for (server of servers.servers(); track server.id) {
-          <option [value]="server.id" [selected]="serverId() === server.id">
-            {{ server.name }}
-          </option>
-        }
-      </select>
-    </label>
+<hx-dialog header="Export session" width="520px" [visible]="true" (visibleChange)="close()">
+  <div class="body">
+    <hx-field label="Server">
+      <hx-select
+        fluid
+        optionLabel="name"
+        optionValue="id"
+        [options]="servers.servers()"
+        [value]="serverId()"
+        (valueChange)="chooseServer($any($event) ?? '')"
+      />
+    </hx-field>
 
     @if (sessions(); as list) {
-      <div class="sessions">
+      <div class="sessions" role="radiogroup" aria-label="Session">
         @for (session of list; track session.id) {
           <label class="session">
             <input
+              hx-radio
               type="radio"
               name="session"
               [value]="session.id"
@@ -42,34 +33,57 @@
 
     @if (own(); as rows) {
       @for (kind of ruleKinds; track kind.key) {
-        <fieldset>
-          <legend>{{ kind.title }}</legend>
-          @for (row of rows[kind.key]; track $index) {
-            <div class="rule">
-              <input
-                type="text"
-                spellcheck="false"
-                autocomplete="off"
-                [attr.aria-label]="kind.name + ' ' + ($index + 1)"
-                [attr.aria-invalid]="row.error ? true : null"
-                [value]="row.value"
-                (input)="editRule(kind.key, $index, $event)"
-              />
-              <span class="muted">{{ row.hits }}</span>
-              <button
-                type="button"
-                [attr.aria-label]="'Remove ' + kind.name.toLowerCase() + ' ' + ($index + 1)"
-                (click)="removeRule(kind.key, $index)"
-              >
-                ✕
-              </button>
-            </div>
-            @if (row.error) {
-              <p class="problem rule-error" role="alert">{{ row.error }}</p>
+        <hx-fieldset [legend]="kind.title">
+          <div class="rules">
+            @for (row of rows[kind.key]; track $index) {
+              <div class="rule">
+                <input
+                  hx-input
+                  class="rule-input"
+                  type="text"
+                  spellcheck="false"
+                  autocomplete="off"
+                  [attr.aria-label]="kind.name + ' ' + ($index + 1)"
+                  [attr.aria-invalid]="row.error ? true : null"
+                  [attr.aria-describedby]="row.error ? kind.key + '-error-' + $index : null"
+                  [value]="row.value"
+                  (input)="editRule(kind.key, $index, $event)"
+                />
+                <span class="muted">{{ row.hits }}</span>
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="danger"
+                  iconOnly
+                  [attr.aria-label]="'Remove ' + kind.name.toLowerCase() + ' ' + ($index + 1)"
+                  [hx-tooltip]="'Remove ' + kind.name.toLowerCase()"
+                  (click)="removeRule(kind.key, $index)"
+                >
+                  ✕
+                </button>
+              </div>
+              @if (row.error) {
+                <hx-message
+                  class="rule-error"
+                  severity="error"
+                  [id]="kind.key + '-error-' + $index"
+                >
+                  {{ row.error }}
+                </hx-message>
+              }
             }
-          }
-          <button type="button" (click)="addRule(kind.key)">{{ kind.add }}</button>
-        </fieldset>
+            <button
+              hx-button
+              type="button"
+              variant="outlined"
+              severity="secondary"
+              (click)="addRule(kind.key)"
+            >
+              {{ kind.add }}
+            </button>
+          </div>
+        </hx-fieldset>
       }
       <p class="muted">
         What they match is masked in the arguments of requests and the results of responses, and
@@ -78,10 +92,10 @@
     }
 
     @if (rulesProblem()) {
-      <p class="problem" role="alert">{{ rulesProblem() }}</p>
+      <hx-message severity="error">{{ rulesProblem() }}</hx-message>
     }
     @if (problem()) {
-      <p class="problem" role="alert">{{ problem() }}</p>
+      <hx-message severity="error">{{ problem() }}</hx-message>
     }
     @if (preview(); as p) {
       <div class="summary" aria-live="polite">
@@ -111,17 +125,25 @@
       Message contents can be confidential. Only known kinds of secrets and what your patterns and
       paths match are masked, so read the file before you pass it on.
     </p>
-
-    <div class="actions">
-      <button type="button" (click)="close()">Cancel</button>
-      <button
-        type="button"
-        class="primary"
-        [disabled]="!preview() || own()?.blocked || saving()"
-        (click)="save()"
-      >
-        Save file…
-      </button>
-    </div>
   </div>
-</div>
+
+  <button
+    hxDialogFooter
+    hx-button
+    type="button"
+    variant="text"
+    severity="secondary"
+    (click)="close()"
+  >
+    Cancel
+  </button>
+  <button
+    hxDialogFooter
+    hx-button
+    type="button"
+    [disabled]="!preview() || own()?.blocked || saving()"
+    (click)="save()"
+  >
+    Save file…
+  </button>
+</hx-dialog>

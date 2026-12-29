@@ -1,29 +1,41 @@
-<div class="backdrop" (click)="closed.emit()" role="presentation">
-  <div
-    #dialog
-    class="dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-label="Sessions"
-    (click)="$event.stopPropagation()"
-    (keydown.escape)="closed.emit()"
-    tabindex="-1"
-  >
-    <h3>Sessions</h3>
+<hx-dialog header="Sessions" width="520px" [visible]="true" (visibleChange)="closed.emit()">
+  <div class="body">
     @if (sessions(); as list) {
       <div class="sessions">
         @for (session of list; track session.id) {
           <div class="session">
             <span>{{ label(session) }} · {{ source(session) }}</span>
             @let offered = actions(session);
-            <button type="button" class="ghost" (click)="opened.emit(session.id)">Open</button>
+            <button
+              hx-button
+              type="button"
+              variant="text"
+              severity="secondary"
+              (click)="opened.emit(session.id)"
+            >
+              Open
+            </button>
             @if (offered.includes("createMock")) {
-              <button type="button" class="ghost" (click)="createMock(session)">
+              <button
+                hx-button
+                type="button"
+                variant="text"
+                severity="secondary"
+                (click)="createMock(session)"
+              >
                 Create mock…
               </button>
             }
             @if (offered.includes("remove")) {
-              <button type="button" class="ghost" (click)="remove(session)">Remove</button>
+              <button
+                hx-button
+                type="button"
+                variant="outlined"
+                severity="danger"
+                (click)="remove(session)"
+              >
+                Remove
+              </button>
             }
           </div>
         } @empty {
@@ -32,10 +44,17 @@
       </div>
     }
     @if (problem()) {
-      <p class="problem" role="alert">{{ problem() }}</p>
+      <hx-message severity="error">{{ problem() }}</hx-message>
     }
-    <div class="actions">
-      <button type="button" (click)="closed.emit()">Close</button>
-    </div>
   </div>
-</div>
+  <button
+    hxDialogFooter
+    hx-button
+    type="button"
+    variant="text"
+    severity="secondary"
+    (click)="closed.emit()"
+  >
+    Close
+  </button>
+</hx-dialog>
