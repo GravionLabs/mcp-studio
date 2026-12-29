@@ -13,41 +13,37 @@
   margin-bottom: 12px;
 }
 
-.bar label,
-.actions label {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+.bar hx-field {
+  width: auto;
 }
 
-table {
-  border-collapse: collapse;
-  margin: 12px 0;
-  width: 100%;
+.choice {
+  min-width: 180px;
+}
 
-  th,
-  td {
-    text-align: left;
-    padding: 4px 8px;
-    border-bottom: 1px solid var(--border);
-  }
+.hx-table-scroll {
+  margin: 12px 0;
+}
+
+th,
+td {
+  text-align: left;
 }
 
 .best {
-  background: var(--bg-active);
+  background: var(--h-highlight-background);
 }
 
 .badge {
-  font-size: 11px;
   margin-left: 6px;
 }
 
 .pass {
-  color: var(--ok, inherit);
+  color: var(--h-message-success-color);
 }
 
 .fail {
-  color: var(--error, inherit);
+  color: var(--h-message-error-color);
 }
 
 pre {
