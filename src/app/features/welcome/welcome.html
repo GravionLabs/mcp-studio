@@ -17,7 +17,15 @@
       <span class="muted">Look up servers in the MCP Registry, a public service.</span>
     </li>
     <li>
-      <button type="button" class="action" [disabled]="busy()" (click)="tryDemo()">
+      <button
+        hx-button
+        type="button"
+        variant="outlined"
+        severity="secondary"
+        class="action"
+        [disabled]="busy()"
+        (click)="tryDemo()"
+      >
         Try a demo server
       </button>
       <span class="muted">

@@ -48,26 +48,41 @@
         <li>Restart {{ pending.entry.client }} for the change to take effect.</li>
       </ul>
       <div class="actions">
-        <button type="button" class="primary" [disabled]="busy()" (click)="confirm()">
+        <button hx-button type="button" [disabled]="busy()" (click)="confirm()">
           Route through MCP Studio
         </button>
-        <button type="button" [disabled]="busy()" (click)="cancel()">Cancel</button>
+        <button
+          hx-button
+          type="button"
+          variant="outlined"
+          severity="secondary"
+          [disabled]="busy()"
+          (click)="cancel()"
+        >
+          Cancel
+        </button>
       </div>
     </div>
   }
   @for (file of unreadable(); track file.path) {
-    <p class="problem" role="alert">{{ file.client }} was not read: {{ file.reason }}</p>
+    <hx-message severity="error" class="problem">
+      {{ file.client }} was not read: {{ file.reason }}
+    </hx-message>
   }
   @if (loaded() && groups().length === 0 && unreadable().length === 0) {
-    <p class="muted">
-      No client configuration with servers was found. Servers of other clients can be recorded by
-      hand: see "Record a client" on a server's page.
-    </p>
+    <hx-empty-state
+      [title]="'No client configuration with servers was found.'"
+      description='Servers of other clients can be recorded by hand: see "Record a client" on a server&apos;s page.'
+    >
+      <a hx-button variant="outlined" severity="secondary" routerLink="/servers/import">
+        Import servers from Claude
+      </a>
+    </hx-empty-state>
   }
   @for (group of groups(); track group.path) {
     <h3>{{ group.client }}</h3>
     <p class="muted path mono">{{ group.path }}</p>
-    <table>
+    <table hx-table size="small">
       <thead>
         <tr>
           <th>Server</th>
@@ -87,11 +102,29 @@
             <td>{{ statusLabel(entry) }}</td>
             <td class="row-actions">
               @if (canRoute(entry)) {
-                <button type="button" [disabled]="busy()" (click)="review(entry)">
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="secondary"
+                  size="small"
+                  [disabled]="busy()"
+                  (click)="review(entry)"
+                >
                   Route through MCP Studio…
                 </button>
               } @else if (canRestore(entry)) {
-                <button type="button" [disabled]="busy()" (click)="restore(entry)">Restore</button>
+                <button
+                  hx-button
+                  type="button"
+                  variant="outlined"
+                  severity="secondary"
+                  size="small"
+                  [disabled]="busy()"
+                  (click)="restore(entry)"
+                >
+                  Restore
+                </button>
               }
             </td>
           </tr>
