@@ -9,6 +9,7 @@ import { WorkspaceTabsService } from "./workspace-tabs.service";
   imports: [HxTabBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./tabs.html",
+  host: { "(document:click)": "reopenFromList($event)" },
 })
 export class Tabs {
   protected readonly tabs = inject(WorkspaceTabsService);
@@ -25,12 +26,20 @@ export class Tabs {
   }
 
   /**
-   * The bar reports a change of the active tab only. Choosing the active one (click, Enter, Space or
-   * in the list of all tabs) still returns to its page, e.g. from the welcome page.
+   * The bar reports a change of the active tab only. Choosing the active one (click, Enter, Space)
+   * still returns to its page, e.g. from the welcome page.
    */
   protected reopen(event: Event): void {
-    const target = event.target as Element;
-    if (target.closest('[role="tab"], [role^="menuitem"]')) this.showActive();
+    if ((event.target as Element).closest('[role="tab"]')) this.showActive();
+  }
+
+  /**
+   * The same for the list of all tabs. Its entries are in an overlay outside the bar, so only the
+   * document sees their clicks; Enter and Space click them too.
+   */
+  protected reopenFromList(event: Event): void {
+    const list = '[role="menu"][aria-label="All tabs"] [role^="menuitem"]';
+    if ((event.target as Element).closest(list)) this.showActive();
   }
 
   protected close(id: string): void {

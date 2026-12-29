@@ -33,7 +33,19 @@ async function render(...ids: string[]) {
   };
   const closeButton = (name: string) =>
     root.querySelector<HTMLElement>(`button[aria-label="Close ${name}"]`)!;
-  return { fixture, root, router, service, tab, titles, selected, click, press, closeButton };
+  /** Opens the list of all tabs, which the bar offers when they do not fit. */
+  const openList = async () => {
+    const strip = root.querySelector<HTMLElement>(".hx-tab-scroller")!;
+    Object.defineProperty(strip, "scrollWidth", { value: 900 });
+    Object.defineProperty(strip, "clientWidth", { value: 300 });
+    // A changed tab makes the strip measure itself again.
+    service.open({ id: "d", title: "D", route: "/d" });
+    await settle(fixture);
+    await settle(fixture);
+    await click(root.querySelector<HTMLElement>('button[aria-label="All tabs"]')!);
+    return Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+  };
+  return { router, service, tab, titles, selected, click, press, closeButton, openList };
 }
 
 describe("Workspace tabs", () => {
@@ -110,20 +122,21 @@ describe("Workspace tabs", () => {
   });
 
   it("lists all tabs in a menu when they do not fit, and opens the chosen one", async () => {
-    const { fixture, root, router, click } = await render("a", "b", "c");
-    const strip = root.querySelector<HTMLElement>(".hx-tab-scroller")!;
-    Object.defineProperty(strip, "scrollWidth", { value: 900 });
-    Object.defineProperty(strip, "clientWidth", { value: 300 });
-    // A changed tab makes the strip measure itself again.
-    TestBed.inject(WorkspaceTabsService).open({ id: "d", title: "D", route: "/d" });
-    await settle(fixture);
-    await settle(fixture);
+    const { router, openList, click } = await render("a", "b", "c");
 
-    await click(root.querySelector<HTMLElement>('button[aria-label="All tabs"]')!);
-    const entries = Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+    const entries = await openList();
     expect(entries.map(textOf)).toEqual(["A", "B", "C", "D"]);
 
     await click(entries[1]);
     expect(router.url).toBe("/b");
+  });
+
+  it("returns to the page of the active tab chosen in the list of all tabs", async () => {
+    const { router, openList, click } = await render("a", "b", "c");
+
+    // D was opened last, so it is the active one.
+    await click((await openList())[3]);
+
+    expect(router.url).toBe("/d");
   });
 });
