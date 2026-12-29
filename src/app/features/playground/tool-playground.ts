@@ -10,6 +10,21 @@ import {
   untracked,
 } from "@angular/core";
 import { RouterLink } from "@angular/router";
+import {
+  HxButton,
+  HxCheckbox,
+  HxField,
+  HxInput,
+  HxProgressBar,
+  HxSelect,
+  HxTab,
+  HxTabContent,
+  HxTabList,
+  HxTabPanel,
+  HxTabPanels,
+  HxTabs,
+  HxTag,
+} from "@gravionlabs/helix-ui";
 import type { ProgressEvent, ToolCallResult } from "../../core/bindings";
 import { DialogService } from "../../core/dialog.service";
 import { TauriIpcService } from "../../core/tauri-ipc.service";
@@ -28,12 +43,30 @@ import { parseRaw, readiness, toArguments, toRawText } from "./playground.model"
 import { SchemaForm } from "./schema-form";
 import type { JsonSchema } from "./schema-form.model";
 import { defaultValue } from "./schema-form.model";
-import { Tab, TabList, TabPanel } from "../../ui/tablist/tablist";
 
 /** Call one tool: fill the generated form (or edit raw JSON), run it, inspect the result. */
 @Component({
   selector: "app-tool-playground",
-  imports: [RouterLink, SchemaForm, JsonEditor, JsonView, ResultView, TabList, Tab, TabPanel],
+  imports: [
+    RouterLink,
+    SchemaForm,
+    JsonEditor,
+    JsonView,
+    ResultView,
+    HxButton,
+    HxCheckbox,
+    HxField,
+    HxInput,
+    HxProgressBar,
+    HxSelect,
+    HxTab,
+    HxTabContent,
+    HxTabList,
+    HxTabPanel,
+    HxTabPanels,
+    HxTabs,
+    HxTag,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./tool-playground.html",
   styleUrl: "./tool-playground.css",

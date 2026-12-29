@@ -1,8 +1,0 @@
-{
-  "schema-form.css": {
-    "declaration-property-value-disallowed-list": 4
-  },
-  "schema-form.html": {
-    "helix/no-raw-control": 10
-  }
-}
