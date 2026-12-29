@@ -1,9 +1,0 @@
-{
-  "toasts.css": {
-    "declaration-property-value-disallowed-list": 6,
-    "function-disallowed-list": 1
-  },
-  "toasts.html": {
-    "helix/no-raw-control": 1
-  }
-}

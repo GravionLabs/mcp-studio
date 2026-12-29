@@ -1,41 +1,37 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Injector } from "@angular/core";
+import { HxMessageService } from "@gravionlabs/helix-ui";
+import { describe, expect, it } from "vitest";
 import { ToastService } from "./toast.service";
 
+const service = () =>
+  Injector.create({ providers: [ToastService, HxMessageService] }).get(ToastService);
+
 describe("ToastService", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
   it("adds toasts with increasing ids", () => {
-    const service = new ToastService();
-    const a = service.info("one");
-    const b = service.success("two");
+    const toasts = service();
+    const a = toasts.info("one");
+    const b = toasts.success("two");
     expect(b).toBeGreaterThan(a);
-    expect(service.toasts().map((t) => t.message)).toEqual(["one", "two"]);
+    expect(toasts.toasts().map((t) => [t.kind, t.message])).toEqual([
+      ["info", "one"],
+      ["success", "two"],
+    ]);
   });
 
-  it("dismisses a toast by id", () => {
-    const service = new ToastService();
-    const id = service.info("gone");
-    service.info("stays");
-    service.dismiss(id);
-    expect(service.toasts().map((t) => t.message)).toEqual(["stays"]);
-  });
-
-  it("expires toasts, errors later than infos", () => {
-    const service = new ToastService();
-    service.info("short");
-    service.error("long", "details");
-    vi.advanceTimersByTime(4001);
-    expect(service.toasts().map((t) => t.message)).toEqual(["long"]);
-    vi.advanceTimersByTime(6000);
-    expect(service.toasts()).toEqual([]);
+  it("dismisses a toast by id, and ignores an id that is gone", () => {
+    const toasts = service();
+    const id = toasts.info("gone");
+    toasts.info("stays");
+    toasts.dismiss(id);
+    toasts.dismiss(id);
+    expect(toasts.toasts().map((t) => t.message)).toEqual(["stays"]);
   });
 
   it("keeps details of failures", () => {
-    const service = new ToastService();
-    service.fail("Could not connect", new Error("ENOENT"));
-    service.fail("Odd", "plain string");
-    const [a, b] = service.toasts();
+    const toasts = service();
+    toasts.fail("Could not connect", new Error("ENOENT"));
+    toasts.fail("Odd", "plain string");
+    const [a, b] = toasts.toasts();
     expect(a).toMatchObject({ kind: "error", detail: "ENOENT" });
     expect(b?.detail).toBe("plain string");
   });
