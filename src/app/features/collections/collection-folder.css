@@ -6,7 +6,7 @@
   list-style: none;
 }
 
-/* The actions show on hover and while the keyboard is on their row, so that Arrow Right can reach them. */
+/* The actions of a request show on hover and while the keyboard is on their row. */
 .hx-list-item {
   .hx-list-row-action {
     visibility: hidden;
@@ -15,6 +15,37 @@
   &:hover .hx-list-row-action,
   &:focus-within .hx-list-row-action {
     visibility: visible;
+  }
+}
+
+/* The four actions of a folder would leave its name no room: they are out of the layout and show over
+   the end of the row, narrow enough to keep the name readable. Focus on the row shows them too, so
+   that Arrow Right can reach them. */
+.folder-item {
+  position: relative;
+
+  .actions {
+    --h-button-sm-icon-only-width: 1.75rem;
+
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    display: none;
+    align-items: center;
+    background: var(--h-surface-hover);
+  }
+
+  .actions .hx-list-row-action {
+    visibility: visible;
+  }
+
+  &:hover,
+  &:focus-within {
+    --h-list-row-background: var(--h-surface-hover);
+
+    .actions {
+      display: flex;
+    }
   }
 }
 

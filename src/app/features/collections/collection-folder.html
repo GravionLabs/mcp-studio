@@ -2,7 +2,7 @@
 @let open = store.expanded().has(f.node.id);
 <li class="folder">
   <hx-list [attr.aria-label]="'Folder ' + f.node.name">
-    <div hxListItem>
+    <div hxListItem class="folder-item">
       <button
         hx-list-row
         type="button"
@@ -16,62 +16,64 @@
         }}</span>
         <span class="hx-list-row-meta">{{ count(f) }}</span>
       </button>
-      <button
-        hx-button
-        hxListRowAction
-        type="button"
-        variant="text"
-        severity="secondary"
-        size="small"
-        iconOnly
-        (click)="addFolder()"
-        title="New subfolder"
-        [attr.aria-label]="'New subfolder in ' + f.node.name"
-      >
-        ＋
-      </button>
-      <button
-        hx-button
-        hxListRowAction
-        type="button"
-        variant="text"
-        severity="secondary"
-        size="small"
-        iconOnly
-        (click)="rename()"
-        title="Rename"
-        [attr.aria-label]="'Rename folder ' + f.node.name"
-      >
-        ✎
-      </button>
-      <button
-        hx-button
-        hxListRowAction
-        type="button"
-        variant="text"
-        severity="secondary"
-        size="small"
-        iconOnly
-        (click)="export()"
-        title="Export as JSON"
-        [attr.aria-label]="'Export folder ' + f.node.name"
-      >
-        ⇪
-      </button>
-      <button
-        hx-button
-        hxListRowAction
-        type="button"
-        variant="outlined"
-        severity="danger"
-        size="small"
-        iconOnly
-        (click)="remove()"
-        title="Delete"
-        [attr.aria-label]="'Delete folder ' + f.node.name"
-      >
-        ✕
-      </button>
+      <span class="actions">
+        <button
+          hx-button
+          hxListRowAction
+          type="button"
+          variant="text"
+          severity="secondary"
+          size="small"
+          iconOnly
+          (click)="addFolder()"
+          title="New subfolder"
+          [attr.aria-label]="'New subfolder in ' + f.node.name"
+        >
+          ＋
+        </button>
+        <button
+          hx-button
+          hxListRowAction
+          type="button"
+          variant="text"
+          severity="secondary"
+          size="small"
+          iconOnly
+          (click)="rename()"
+          title="Rename"
+          [attr.aria-label]="'Rename folder ' + f.node.name"
+        >
+          ✎
+        </button>
+        <button
+          hx-button
+          hxListRowAction
+          type="button"
+          variant="text"
+          severity="secondary"
+          size="small"
+          iconOnly
+          (click)="export()"
+          title="Export as JSON"
+          [attr.aria-label]="'Export folder ' + f.node.name"
+        >
+          ⇪
+        </button>
+        <button
+          hx-button
+          hxListRowAction
+          type="button"
+          variant="outlined"
+          severity="danger"
+          size="small"
+          iconOnly
+          (click)="remove()"
+          title="Delete"
+          [attr.aria-label]="'Delete folder ' + f.node.name"
+        >
+          ✕
+        </button>
+      </span>
     </div>
   </hx-list>
   @if (open) {
