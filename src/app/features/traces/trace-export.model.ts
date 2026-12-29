@@ -11,3 +11,12 @@ export function describeExport(enabled: boolean, status: ExportStatus): string {
   }
   return "Waiting for spans to export. Only spans recorded after turning this on are sent.";
 }
+
+export type SaveErrorField = "endpoint" | "headers";
+
+/** The field a refused save is about, by the messages of `otlp.rs`; `null` when it is about neither. */
+export function saveErrorField(message: string): SaveErrorField | null {
+  if (message.startsWith("the endpoint must ")) return "endpoint";
+  if (message.endsWith(" is not a valid header name")) return "headers";
+  return null;
+}

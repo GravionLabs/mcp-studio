@@ -1,52 +1,41 @@
 @if (tool(); as tool) {
   <section class="playground">
-    <header>
-      <div>
-        <p class="crumb muted">
-          <a [routerLink]="['/servers', id()]">{{ server()?.name ?? "Server" }}</a> / tools
-        </p>
-        <h2>{{ tool.title || tool.name }}</h2>
-        <p class="mono muted">{{ tool.name }}</p>
-        @if (tool.description) {
-          <p>{{ tool.description }}</p>
-        }
-      </div>
-      <div class="modes" appTablist="playground" aria-label="Input mode">
-        <button
-          type="button"
-          class="ghost"
-          appTab="form"
-          [tabSelected]="mode() === 'form'"
-          [class.active]="mode() === 'form'"
-          (click)="setMode('form')"
-        >
-          Form
-        </button>
-        <button
-          type="button"
-          class="ghost"
-          appTab="json"
-          [tabSelected]="mode() === 'json'"
-          [class.active]="mode() === 'json'"
-          (click)="setMode('json')"
-        >
-          JSON
-        </button>
-      </div>
-    </header>
+    <hx-tabs [value]="mode()" (valueChange)="setMode($any($event))">
+      <header>
+        <div>
+          <p class="crumb muted">
+            <a [routerLink]="['/servers', id()]">{{ server()?.name ?? "Server" }}</a> / tools
+          </p>
+          <h2>{{ tool.title || tool.name }}</h2>
+          <p class="mono muted">{{ tool.name }}</p>
+          @if (tool.description) {
+            <p>{{ tool.description }}</p>
+          }
+        </div>
+        <hx-tab-list class="modes" aria-label="Input mode">
+          <hx-tab value="form">Form</hx-tab>
+          <hx-tab value="json">JSON</hx-tab>
+        </hx-tab-list>
+      </header>
 
-    <div class="input" [appTabPanel]="mode()" tabPanelGroup="playground">
-      @if (mode() === "form") {
-        <app-schema-form
-          [schema]="schema()"
-          [root]="schema()"
-          [value]="value()"
-          (valueChange)="onForm($event)"
-        />
-      } @else {
-        <app-json-editor [value]="rawText()" (valueChange)="onRaw($event)" />
-      }
-    </div>
+      <hx-tab-panels class="input">
+        <hx-tab-panel value="form">
+          <ng-template hxTabContent>
+            <app-schema-form
+              [schema]="schema()"
+              [root]="schema()"
+              [value]="value()"
+              (valueChange)="onForm($event)"
+            />
+          </ng-template>
+        </hx-tab-panel>
+        <hx-tab-panel value="json">
+          <ng-template hxTabContent>
+            <app-json-editor [value]="rawText()" (valueChange)="onRaw($event)" />
+          </ng-template>
+        </hx-tab-panel>
+      </hx-tab-panels>
+    </hx-tabs>
 
     @if (!readiness().ready) {
       <ul class="problems" role="status">
@@ -57,49 +46,96 @@
     }
     @if (saveOpen()) {
       <div class="save">
-        <label>
-          <span class="muted">Name</span>
-          <input [value]="saveName()" (input)="saveName.set(text($event))" />
-        </label>
-        <label>
-          <span class="muted">Collection</span>
-          <select (change)="saveFolder.set(text($event))">
-            @for (option of collections.options(); track option.id) {
-              <option [value]="option.id" [selected]="option.id === saveFolder()">
-                {{ option.label }}
-              </option>
-            }
-          </select>
-        </label>
-        <button type="button" (click)="newFolder()">New collection…</button>
+        <hx-field label="Name">
+          <input hx-input [value]="saveName()" (input)="saveName.set(text($event))" />
+        </hx-field>
+        <hx-field label="Collection">
+          <hx-select
+            optionLabel="label"
+            optionValue="id"
+            [options]="collections.options()"
+            [value]="saveFolder()"
+            (valueChange)="saveFolder.set($any($event) ?? '')"
+          />
+        </hx-field>
+        <button
+          hx-button
+          type="button"
+          variant="outlined"
+          severity="secondary"
+          (click)="newFolder()"
+        >
+          New collection…
+        </button>
         @if (savedRequest()) {
-          <button type="button" class="primary" (click)="save(true)">Update saved request</button>
-          <button type="button" (click)="save(false)">Save as new</button>
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="secondary"
+            (click)="save(true)"
+          >
+            Update saved request
+          </button>
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="secondary"
+            (click)="save(false)"
+          >
+            Save as new
+          </button>
         } @else {
-          <button type="button" class="primary" (click)="save(false)">Save</button>
+          <button
+            hx-button
+            type="button"
+            variant="outlined"
+            severity="secondary"
+            (click)="save(false)"
+          >
+            Save
+          </button>
         }
-        <button type="button" class="ghost" (click)="saveOpen.set(false)">Cancel</button>
+        <button
+          hx-button
+          type="button"
+          variant="text"
+          severity="secondary"
+          (click)="saveOpen.set(false)"
+        >
+          Cancel
+        </button>
       </div>
     }
 
     <div class="actions">
       @if (running()) {
-        <button type="button" class="danger" (click)="cancel()">Cancel</button>
+        <button hx-button type="button" variant="outlined" severity="danger" (click)="cancel()">
+          Cancel
+        </button>
         <span class="muted">
           Running…
           @if (progress(); as p) {
             {{ p.message || "" }}
             @if (progressPercent() !== null) {
-              <progress max="100" [value]="progressPercent()"></progress> {{ progressPercent() }}%
+              {{ progressPercent() }}%
             } @else {
               ({{ p.progress }})
             }
           }
         </span>
+        @if (progress()) {
+          <hx-progress-bar
+            class="progress"
+            ariaLabel="Progress of the call"
+            [mode]="progressPercent() === null ? 'indeterminate' : 'determinate'"
+            [value]="progressPercent() ?? 0"
+            [showValue]="false"
+          />
+        }
       } @else {
-        <button type="button" class="primary" [disabled]="!readiness().ready" (click)="run()">
-          Run
-        </button>
+        <button hx-button type="button" [disabled]="!readiness().ready" (click)="run()">Run</button>
       }
     </div>
 
@@ -110,18 +146,23 @@
       <div class="result">
         <p class="summary">
           @if (r.cancelled) {
-            <span class="badge cancelled">cancelled</span>
+            <hx-tag severity="warn" value="cancelled" />
           } @else if (r.isError) {
-            <span class="badge error">tool error</span>
+            <hx-tag severity="danger" value="tool error" />
           } @else {
-            <span class="badge ok">ok</span>
+            <hx-tag severity="success" value="ok" />
           }
           <span class="muted">{{ r.durationMs }} ms</span>
         </p>
         @if (parsedResult(); as parsed) {
           <label class="raw muted">
-            <input type="checkbox" [checked]="showRaw()" (change)="showRaw.set(!showRaw())" /> Raw
-            result
+            <input
+              hx-checkbox
+              type="checkbox"
+              [checked]="showRaw()"
+              (change)="showRaw.set(!showRaw())"
+            />
+            Raw result
           </label>
           @if (showRaw()) {
             <app-json-view [value]="r.result" />

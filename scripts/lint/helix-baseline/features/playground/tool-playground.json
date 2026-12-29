@@ -1,9 +1,0 @@
-{
-  "tool-playground.css": {
-    "declaration-property-value-allowed-list": 1,
-    "declaration-property-value-disallowed-list": 10
-  },
-  "tool-playground.html": {
-    "helix/no-raw-control": 13
-  }
-}

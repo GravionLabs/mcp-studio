@@ -1,9 +1,0 @@
-{
-  "traces-page.css": {
-    "declaration-property-value-allowed-list": 3,
-    "declaration-property-value-disallowed-list": 14
-  },
-  "traces-page.html": {
-    "helix/no-raw-control": 3
-  }
-}
