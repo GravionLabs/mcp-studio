@@ -31,7 +31,11 @@
         </hx-tab-panel>
         <hx-tab-panel value="json">
           <ng-template hxTabContent>
-            <app-json-editor [value]="rawText()" (valueChange)="onRaw($event)" />
+            <app-json-editor
+              reserved="playground:run"
+              [value]="rawText()"
+              (valueChange)="onRaw($event)"
+            />
           </ng-template>
         </hx-tab-panel>
       </hx-tab-panels>

@@ -14,11 +14,13 @@ import { JsonEditor } from "./json-editor";
   imports: [JsonEditor],
   template: `<app-json-editor
     aria-label="Arguments"
+    [reserved]="reserved()"
     [value]="text()"
     (valueChange)="keep($event)"
   />`,
 })
 class Caller {
+  readonly reserved = signal<string | null>(null);
   readonly text = signal('{"a":1}');
   readonly events: string[] = [];
 
@@ -149,14 +151,20 @@ describe("the JSON editor", () => {
 });
 
 describe("the JSON editor with Ctrl+Enter", () => {
-  async function withCommand(enabled: boolean) {
+  async function withCommand(enabled: boolean, reserved: string | null = null) {
     const editor = await open();
-    const run = vi.fn();
+    editor.fixture.componentInstance.reserved.set(reserved);
+    await settle(editor.fixture);
+    // As for a tool call: the command cannot run again while its own run is going on.
+    let running = false;
+    const run = vi.fn(() => {
+      running = true;
+    });
     TestBed.inject(HxCommandRegistry).register({
       id: "run",
       title: "Run",
       shortcut: "Mod+Enter",
-      enabled: () => enabled,
+      enabled: () => enabled && !running,
       run,
     });
     // happy-dom is no Mac, so `Mod` is Ctrl.
@@ -200,6 +208,26 @@ describe("the JSON editor with Ctrl+Enter", () => {
 
     expect(run).not.toHaveBeenCalled();
     expect(shown()).toContain("\n");
+  });
+
+  it("keeps the reserved key from the editor while its command runs", async () => {
+    const { press, run, shown } = await withCommand(true, "run");
+
+    press();
+    press({ repeat: true });
+    press();
+
+    expect(run).toHaveBeenCalledOnce();
+    expect(shown()).toBe('{"a":1}');
+  });
+
+  it("keeps the reserved key from the editor while its command is not enabled", async () => {
+    const { press, run, shown } = await withCommand(false, "run");
+
+    press();
+
+    expect(run).not.toHaveBeenCalled();
+    expect(shown()).toBe('{"a":1}');
   });
 
   it("runs nothing above a modal dialog", async () => {
