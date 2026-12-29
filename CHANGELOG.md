@@ -5,6 +5,72 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.0] — 2026-12-29
+
+### Features
+- Helix-lint runs in pnpm lint as a ratchet with one baseline per component (#551)
+- Confirmations and text prompts use Helix dialogs (#556)
+- Messages use the Helix toast (#558)
+- The JSON editor is the Helix code editor (#560)
+- Two JSON values are compared in the Helix diff view (#565)
+- The app shell is HxAppShell with an activity bar (#564)
+- The status bar is HxStatusBar (#568)
+- Workspace tabs use the Helix tab bar (#577)
+- Updates run on helix-tauri and tauri-plugin-helix (#580)
+
+
+### Refactoring
+- Own color and size variables become aliases of Helix tokens (#553)
+- Shared editors for key-value pairs and the JSON view use Helix (#555)
+- Flow list, flow generation and run panel use Helix (#557)
+- Session list and session export are Helix dialogs (#559)
+- Server page uses Helix (#561)
+- Flow confirmations and client requests are Helix dialogs (#562)
+- Panels of the server page use Helix (#563)
+- Providers and prices use Helix (#566)
+- Explorer and result view use Helix (#567)
+- Import, registry, clients and welcome use Helix (#570)
+- Suites and compare use Helix (#569)
+- Server form uses Helix (#571)
+- Traces and trace export use Helix (#574)
+- Playground and schema form use Helix (#575)
+- Environments and history use Helix (#573)
+- Side panels of the flow editor use Helix (#572)
+- Inspector uses Helix (#576)
+- Mocks use Helix (#578)
+- Sidebar and collections use Helix (#579)
+- The Helix baseline is empty and the own styles are gone (#581)
+
+
+### Security
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+- Check tauri.conf.json with helix-lint and set devCsp (#554)
+
+
 ## [1.6.0] — 2026-12-29
 
 ### Bug Fixes
