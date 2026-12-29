@@ -1,9 +1,0 @@
-{
-  "flow-run-panel.css": {
-    "declaration-property-value-allowed-list": 2,
-    "declaration-property-value-disallowed-list": 12
-  },
-  "flow-run-panel.html": {
-    "helix/no-raw-control": 11
-  }
-}

@@ -82,6 +82,22 @@ export function parseInputs(
   return { values, errors };
 }
 
+/** The color of a run or step status; the status is always shown as text too. */
+export function statusSeverity(
+  status: RunStatus | StepStatus,
+): "success" | "danger" | "warn" | "secondary" {
+  switch (status) {
+    case "succeeded":
+      return "success";
+    case "failed":
+      return "danger";
+    case "running":
+      return "warn";
+    default:
+      return "secondary";
+  }
+}
+
 export interface StepView {
   stepId: string;
   kind: string;
