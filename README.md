@@ -132,8 +132,10 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
   Ready-made configuration snippets included (see [Record a real client](#record-a-real-client)).
 - **Keyboard shortcuts**: `?` opens **Settings > Keyboard shortcuts**, which lists the fixed
   commands with their keys; record other keys, remove them or go back to the default.
-- **Command palette**: `Ctrl+K` (`Cmd+K` on macOS) finds every page and the common actions
-  (theme, inspector) with fuzzy search; what you used last stands first.
+- **Command palette**: `Ctrl+K` (`Cmd+K` on macOS) finds every page, the common actions
+  (theme, inspector), your servers, the tools of the connected servers and your saved requests with
+  fuzzy search; what you used last stands first. Opening it asks each connected server for its lists,
+  if they are not loaded yet.
 - **Keyboard**: `Ctrl+Enter` runs the tool of the open playground, `Ctrl+Shift+F` searches the
   payloads of the inspector, and `J` and `K` select its next and previous message (`Cmd` instead of
   `Ctrl` on macOS).
