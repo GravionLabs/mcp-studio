@@ -297,42 +297,70 @@ export function parsePort(text: string): number | null {
   return Number.isInteger(value) && value >= 1 && value <= 65535 ? value : null;
 }
 
+/** The fields of the form that a problem can belong to. */
+export type ProblemField =
+  | "name"
+  | "command"
+  | "args"
+  | "env"
+  | "url"
+  | "headers"
+  | "azureCredentials"
+  | "oauthCallbackPort"
+  | "roots";
+
 /** Returns human-readable problems; an empty list means the form can be submitted. */
 export function validateForm(form: ServerFormState): string[] {
-  const problems: string[] = [];
-  if (form.name.trim() === "") problems.push("Name is required.");
+  return findProblems(form).map(({ message }) => message);
+}
+
+/** The problems of each field that has one, as one text. */
+export function fieldErrors(form: ServerFormState): Partial<Record<ProblemField, string>> {
+  const errors: Partial<Record<ProblemField, string>> = {};
+  for (const { field, message } of findProblems(form)) {
+    errors[field] = errors[field] ? `${errors[field]} ${message}` : message;
+  }
+  return errors;
+}
+
+function findProblems(form: ServerFormState): { field: ProblemField; message: string }[] {
+  const problems: { field: ProblemField; message: string }[] = [];
+  const add = (field: ProblemField, ...messages: string[]) =>
+    problems.push(...messages.map((message) => ({ field, message })));
+  if (form.name.trim() === "") add("name", "Name is required.");
   if (form.transport === "stdio") {
-    if (form.command.trim() === "") problems.push("Command is required for stdio servers.");
-    problems.push(
+    if (form.command.trim() === "") add("command", "Command is required for stdio servers.");
+    add(
+      "args",
       ...openNames(form.missing.args, parseArgs(form.args), {
         where: "the arguments",
         stored: "arguments are",
       }),
-      ...emptyRows(form.missing.env, form.env, "Environment variable"),
     );
+    add("env", ...emptyRows(form.missing.env, form.env, "Environment variable"));
   } else {
     const url = form.url.trim();
     const open = openNames(form.missing.url, [url], { where: "the URL", stored: "the URL is" });
-    if (open.length > 0) problems.push(...open);
-    else if (url === "") problems.push("URL is required for HTTP servers.");
+    if (open.length > 0) add("url", ...open);
+    else if (url === "") add("url", "URL is required for HTTP servers.");
     else if (!/^https?:\/\//i.test(url) || !URL.canParse(url)) {
-      problems.push("URL must be a valid http:// or https:// address.");
+      add("url", "URL must be a valid http:// or https:// address.");
     }
     const required = form.missing.headers.filter((header) => header.required);
-    problems.push(...emptyRows(required, form.headers, "Header"));
+    add("headers", ...emptyRows(required, form.headers, "Header"));
   }
   if (form.transport === "http" && form.oauth && form.azureCredentials) {
-    problems.push("OAuth sign-in and the Azure login cannot be combined.");
+    add("azureCredentials", "OAuth sign-in and the Azure login cannot be combined.");
   }
   if (form.transport === "http" && form.oauth) {
     const port = form.oauthCallbackPort.trim();
     if (port !== "" && parsePort(port) === null) {
-      problems.push("The callback port must be a number between 1 and 65535.");
+      add("oauthCallbackPort", "The callback port must be a number between 1 and 65535.");
     }
   }
   for (const root of parseRoots(form.roots)) {
     if (!isRoot(root)) {
-      problems.push(`Root "${root}" must be an absolute folder path or a file:// address.`);
+      add("roots", `Root "${root}" must be an absolute folder path or a file:// address.`);
     }
   }
   return problems;
