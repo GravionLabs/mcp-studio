@@ -22,6 +22,18 @@ export function button(root: Element, label: string): HTMLElement {
   return found;
 }
 
+/** The error text of the field that holds this control or group label. */
+export function errorOf(root: Element, label: string): string {
+  const found = Array.from(root.querySelectorAll("hx-field")).find((element) => {
+    const own = element.querySelector(":scope > .hx-field-label");
+    return own && textOf(own).replace(/ \*$/, "") === label;
+  });
+  if (!found) throw new Error(`no hx-field "${label}"`);
+  const error = found.querySelector(":scope > .hx-field-error");
+  if (!error) throw new Error(`hx-field "${label}" has no place for an error`);
+  return textOf(error);
+}
+
 /**
  * The first control matching `selector` that a label starting with this text names: by nesting it or by `for`,
  * as `hx-field` does. Without such a label, the first control whose `aria-label` starts with the text.

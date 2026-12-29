@@ -4,7 +4,7 @@ import { Router, RouterOutlet, provideRouter } from "@angular/router";
 import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import type { CannedAnswers } from "../../../testing/fake-ipc";
-import { button, field, settle, textOf, type } from "../../../testing/screen";
+import { button, errorOf, field, settle, textOf, type } from "../../../testing/screen";
 import { App } from "../../app";
 import { routes } from "../../app.routes";
 import type { McpRegistryServer } from "../../core/bindings";
@@ -328,9 +328,8 @@ describe("Add", () => {
     expect(field(page, "Arguments").value).toBe("-y @acme/weather@2.1.0 <city>");
     const value = page.querySelector<HTMLInputElement>('input[aria-label^="Value, row "]')!;
     expect(value.type).toBe("password");
-    const problems = textOf(page.querySelector('[role="alert"]')!);
-    expect(problems).toContain("<city>");
-    expect(problems).toContain("API_KEY");
+    expect(errorOf(page, "Arguments")).toContain("<city>");
+    expect(errorOf(page, "Environment variables")).toContain("API_KEY");
     await press(button(page, "Save"));
     expect(changes(ipc)).toEqual([]);
 
@@ -396,7 +395,8 @@ describe("Add", () => {
     expect(field(page, "Command").value).toBe("");
     expect(field(page, "Arguments").value).toBe("");
     expect(page.querySelector('input[aria-label^="Value, row "]')).toBeNull();
-    expect(page.querySelector('[role="alert"]')).toBeNull();
+    expect(errorOf(page, "Name")).toBe("");
+    expect(errorOf(page, "Command")).toBe("");
     expect(changes(ipc)).toEqual([]);
   });
 
