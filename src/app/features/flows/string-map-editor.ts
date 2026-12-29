@@ -7,12 +7,12 @@ import {
   output,
   viewChild,
 } from "@angular/core";
-import { HxButton, HxInput } from "@gravionlabs/helix-ui";
+import { HxButton, HxField, HxInput } from "@gravionlabs/helix-ui";
 
 /** Edits a list of name/text pairs, keeping the order. Used for values, outputs, and the like. */
 @Component({
   selector: "app-string-map-editor",
-  imports: [HxButton, HxInput],
+  imports: [HxButton, HxField, HxInput],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./string-map-editor.html",
   styles: `

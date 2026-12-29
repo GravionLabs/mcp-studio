@@ -63,9 +63,12 @@ describe("the page of a mock", () => {
       "m2",
     );
 
-    // The entries are read once the page shows the mock, so they come one rendering later.
-    await vi.waitFor(() => expect(page.querySelectorAll(".entry")).toHaveLength(1));
-    const listed = Array.from(page.querySelectorAll(".entry")).map(textOf);
+    // The entries are read after the page shows its mock, which `settle` does not always wait for.
+    const listed = await vi.waitFor(() => {
+      const entries = Array.from(page.querySelectorAll(".entry")).map(textOf);
+      expect(entries).toHaveLength(1);
+      return entries;
+    });
     expect(listed[0]).toContain("tools/call");
     expect(listed[0]).toContain("add");
   });
