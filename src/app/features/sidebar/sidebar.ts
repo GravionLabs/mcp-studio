@@ -1,6 +1,7 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
 import { RouterLink, RouterLinkActive } from "@angular/router";
+import { HxButton, HxList, HxListRow } from "@gravionlabs/helix-ui";
 import { DialogService } from "../../core/dialog.service";
 import { FileDialogService } from "../../core/file-dialog.service";
 import { CollectionFolder } from "../collections/collection-folder";
@@ -15,7 +16,7 @@ import { ServersStore } from "../servers/servers.store";
 /** Left column: servers (and, later, collections). */
 @Component({
   selector: "app-sidebar",
-  imports: [RouterLink, RouterLinkActive, CollectionFolder],
+  imports: [RouterLink, RouterLinkActive, HxButton, HxList, HxListRow, CollectionFolder],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./sidebar.html",
   styleUrl: "./sidebar.css",
