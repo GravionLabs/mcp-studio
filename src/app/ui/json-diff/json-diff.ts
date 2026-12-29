@@ -64,15 +64,24 @@ function escapeKey(key: string): string {
   return key.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 
-/** Short one-line rendering of a value for the diff table. */
-export function preview(value: unknown, max = 120): string {
-  const text =
-    value === undefined
-      ? ""
-      : typeof value === "string"
-        ? JSON.stringify(value)
-        : JSON.stringify(value);
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+/**
+ * The text of a value for a line diff: two spaces and sorted keys, so that another order of keys is
+ * no difference. `undefined` gives the empty text.
+ */
+export function diffText(value: unknown, options: DiffOptions = {}): string {
+  const ignore = new Set(options.ignoreTopLevel ?? []);
+  const kept = isObject(value)
+    ? Object.fromEntries(Object.entries(value).filter(([key]) => !ignore.has(key)))
+    : value;
+  const sorted = (_key: string, item: unknown): unknown =>
+    isObject(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item;
+  return JSON.stringify(kept, sorted, 2) ?? "";
 }
 
 export interface DiffSummary {

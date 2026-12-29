@@ -4,22 +4,9 @@
   <p class="summary muted">
     {{ summary().changed }} changed · {{ summary().added }} added · {{ summary().removed }} removed
   </p>
-  <table>
-    <thead>
-      <tr>
-        <th>Path</th>
-        <th>Left</th>
-        <th>Right</th>
-      </tr>
-    </thead>
-    <tbody>
-      @for (entry of entries(); track entry.path) {
-        <tr [class]="entry.kind">
-          <td class="mono path">{{ entry.path || "(root)" }}</td>
-          <td class="mono before">{{ entry.kind === "added" ? "" : show(entry.before) }}</td>
-          <td class="mono after">{{ entry.kind === "removed" ? "" : show(entry.after) }}</td>
-        </tr>
-      }
-    </tbody>
-  </table>
+  @defer (on immediate) {
+    <app-json-code-diff [original]="original()" [modified]="modified()" />
+  } @error {
+    <p class="muted" role="alert">The differences could not be loaded.</p>
+  }
 }
