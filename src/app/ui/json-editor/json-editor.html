@@ -1,1 +1,10 @@
-<div #host class="host"></div>
+@defer (on immediate) {
+  <app-json-code-editor
+    [value]="value()"
+    [label]="ariaLabel()"
+    [labelledby]="ariaLabelledby()"
+    (valueChange)="valueChange.emit($event)"
+  />
+} @error {
+  <p class="muted" role="alert">The editor could not be loaded.</p>
+}
