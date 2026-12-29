@@ -1,28 +1,45 @@
-import { ChangeDetectionStrategy, Component, inject } from "@angular/core";
+import { ChangeDetectionStrategy, Component, computed, inject } from "@angular/core";
 import { Router } from "@angular/router";
-import { Tab, TabList } from "../tablist/tablist";
+import { HxTabBar } from "@gravionlabs/helix-ui";
 import { WorkspaceTabsService } from "./workspace-tabs.service";
 
+/** The open pages, drawn by `hx-tab-bar`: arrow keys, Home and End select, Delete and Ctrl+W close. */
 @Component({
   selector: "app-tabs",
-  imports: [TabList, Tab],
+  imports: [HxTabBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: "./tabs.html",
-  styleUrl: "./tabs.css",
 })
 export class Tabs {
   protected readonly tabs = inject(WorkspaceTabsService);
   private readonly router = inject(Router);
 
-  protected select(id: string, route: string): void {
+  protected readonly items = computed(() =>
+    this.tabs.tabs().map(({ id, title }) => ({ id, label: title })),
+  );
+
+  protected select(id: string | null): void {
+    if (id === null) return;
     this.tabs.activate(id);
-    void this.router.navigateByUrl(route);
+    this.showActive();
   }
 
-  protected close(event: Event, id: string): void {
-    event.stopPropagation();
+  /**
+   * The bar reports a change of the active tab only. Choosing the active one (click, Enter, Space or
+   * in the list of all tabs) still returns to its page, e.g. from the welcome page.
+   */
+  protected reopen(event: Event): void {
+    const target = event.target as Element;
+    if (target.closest('[role="tab"], [role^="menuitem"]')) this.showActive();
+  }
+
+  protected close(id: string): void {
     this.tabs.close(id);
-    const next = this.tabs.active();
-    void this.router.navigateByUrl(next?.route ?? "/");
+    void this.router.navigateByUrl(this.tabs.active()?.route ?? "/");
+  }
+
+  private showActive(): void {
+    const active = this.tabs.active();
+    if (active) void this.router.navigateByUrl(active.route);
   }
 }

@@ -7,7 +7,6 @@ import { INSPECTOR_LIMITS, PaneLayoutService, SIDEBAR_LIMITS } from "./ui/pane-l
 import { ClientRequests } from "./features/client-requests/client-requests";
 import { FlowConfirmations } from "./features/flows/flow-confirmations";
 import { StatusBar } from "./ui/status-bar/status-bar";
-import { TabPanel } from "./ui/tablist/tablist";
 import { Tabs } from "./ui/tabs/tabs";
 import { WorkspaceTabsService } from "./ui/tabs/workspace-tabs.service";
 import { Toolbar } from "./ui/toolbar/toolbar";
@@ -25,7 +24,6 @@ import { InspectorPanel } from "./features/inspector/inspector-panel";
     ClientRequests,
     FlowConfirmations,
     StatusBar,
-    TabPanel,
     Tabs,
     Toolbar,
     Sidebar,

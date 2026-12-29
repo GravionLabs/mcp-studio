@@ -1,8 +1,0 @@
-{
-  "tabs.css": {
-    "declaration-property-value-disallowed-list": 8
-  },
-  "tabs.html": {
-    "helix/no-raw-control": 1
-  }
-}
