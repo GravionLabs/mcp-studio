@@ -373,7 +373,7 @@ describe("Add", () => {
     expect(field(page, "Name").value).toBe("");
     expect(field(page, "Command").value).toBe("");
     expect(field(page, "Arguments").value).toBe("");
-    expect(page.querySelector('input[aria-label="Value"]')).toBeNull();
+    expect(page.querySelector('input[aria-label^="Value, row "]')).toBeNull();
     expect(page.querySelector('[role="alert"]')).toBeNull();
     expect(changes(ipc)).toEqual([]);
   });
