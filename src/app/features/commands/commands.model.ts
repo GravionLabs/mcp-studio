@@ -1,5 +1,6 @@
 // The commands of the palette and what was used last, without I/O beside the given store.
 
+import { hxSanitizeBindings } from "@gravionlabs/helix-app";
 import type { HxCommand } from "@gravionlabs/helix-app";
 import type { SavedRequest, ServerDefinition, ToolInfo } from "../../core/bindings";
 import type { KeyValueStore } from "../../core/storage";
@@ -7,6 +8,7 @@ import { ACTIVITY_PAGES } from "../../ui/activity-bar/activity-bar.items";
 import type { FolderOption } from "../collections/collections.model";
 
 const RECENT_KEY = "mcp-studio.palette.recent";
+const SHORTCUTS_KEY = "mcp-studio.shortcuts";
 
 /** What the commands act on. */
 export interface CommandDeps {
@@ -35,6 +37,11 @@ export function fixedCommands(deps: CommandDeps): readonly HxCommand[] {
   return [
     ...OTHER_PAGES.map(([id, title, route]) => page(id, title, route)),
     ...ACTIVITY_PAGES.map(({ id, label }) => page(id, label, `/${id}`)),
+    // `?` needs Shift on the common layouts, and Helix compares Shift exactly.
+    {
+      ...page("shortcuts", "Keyboard shortcuts", "/settings?page=shortcuts"),
+      shortcut: "Shift+?",
+    },
     {
       id: "action:theme",
       title: "Toggle light and dark theme",
@@ -51,6 +58,7 @@ export function fixedCommands(deps: CommandDeps): readonly HxCommand[] {
     {
       id: "palette:open",
       title: "Open the command palette",
+      group: "Actions",
       shortcut: "Mod+K",
       enabled: () => !deps.palette.isOpen(),
       run: () => deps.palette.open(),
@@ -181,4 +189,20 @@ export function readRecent(store: KeyValueStore): readonly string[] {
 
 export function writeRecent(store: KeyValueStore, ids: readonly string[]): void {
   store.set(RECENT_KEY, JSON.stringify(ids));
+}
+
+/** The keys the user chose, by command id, `""` for a removed one; none when nothing can be read. */
+export function readShortcuts(store: KeyValueStore): Readonly<Record<string, string>> {
+  try {
+    return hxSanitizeBindings(JSON.parse(store.get(SHORTCUTS_KEY) ?? "{}"));
+  } catch {
+    return {};
+  }
+}
+
+export function writeShortcuts(
+  store: KeyValueStore,
+  shortcuts: Readonly<Record<string, string>>,
+): void {
+  store.set(SHORTCUTS_KEY, JSON.stringify(shortcuts));
 }

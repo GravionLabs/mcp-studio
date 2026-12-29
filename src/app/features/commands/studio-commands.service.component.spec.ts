@@ -1,6 +1,6 @@
 import { TestBed } from "@angular/core/testing";
 import { Router } from "@angular/router";
-import { HxCommandRegistry, HxPaletteRegistry } from "@gravionlabs/helix-app";
+import { HxCommandRegistry, HxPaletteRegistry, HxShortcutRegistry } from "@gravionlabs/helix-app";
 import { describe, expect, it, vi } from "vitest";
 import { fakeIpc, type CannedAnswers } from "../../../testing/fake-ipc";
 import type { ServerDefinition } from "../../core/bindings";
@@ -36,6 +36,7 @@ function start(initial: Record<string, string> = {}, answers: CannedAnswers = {}
     theme,
     registry: TestBed.inject(HxCommandRegistry),
     palette: TestBed.inject(HxPaletteRegistry),
+    shortcuts: TestBed.inject(HxShortcutRegistry),
     layout: TestBed.inject(PaneLayoutService),
   };
 }
@@ -63,6 +64,17 @@ describe("StudioCommands", () => {
     TestBed.tick();
 
     expect(store.get(KEY)).toBe('["page:flows","page:mocks"]');
+  });
+
+  it("starts with the stored keys and saves what changes", () => {
+    const key = "mcp-studio.shortcuts";
+    const { shortcuts, store } = start({ [key]: '{"palette:open":"Mod+J"}' });
+    expect(shortcuts.bindingOf("palette:open")).toBe("Mod+J");
+
+    shortcuts.assign("page:shortcuts", "");
+    TestBed.tick();
+
+    expect(store.get(key)).toBe('{"palette:open":"Mod+J","page:shortcuts":""}');
   });
 
   it("starts empty from a broken stored value", () => {
