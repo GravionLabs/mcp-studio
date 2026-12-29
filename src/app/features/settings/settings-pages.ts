@@ -1,5 +1,6 @@
 import type { TemplateRef } from "@angular/core";
-import type { HxSettingsRegistry } from "@gravionlabs/helix-app";
+import { HX_SETTINGS_GROUP_GENERAL, hxShortcutSettingsSections } from "@gravionlabs/helix-app";
+import type { HxCommand, HxSettingsRegistry } from "@gravionlabs/helix-app";
 import type { KeyValueStore } from "../../core/storage";
 import type { TraceExportSettings } from "../traces/trace-export-settings";
 import type { BackupSettings } from "./backup-settings";
@@ -13,6 +14,7 @@ export const SETTINGS_PAGE_STORAGE = "storage";
 export const SETTINGS_PAGE_BACKUP = "backup";
 export const SETTINGS_PAGE_OPENTELEMETRY = "opentelemetry";
 export const SETTINGS_PAGE_MCP_REGISTRY = "mcp-registry";
+export const SETTINGS_PAGE_SHORTCUTS = "shortcuts";
 /** The page that the removed `legacy` page of the first settings tab opened as, kept for stored page ids. */
 const SETTINGS_PAGE_LEGACY = "legacy";
 
@@ -21,6 +23,8 @@ export const SETTINGS_COLLAPSED_STORAGE_KEY = "mcp-studio.settings.collapsed";
 
 /** What the app's pages need that only a component can provide. */
 export interface StudioSettingsDeps {
+  /** The commands the Keyboard shortcuts page lists. */
+  commands: readonly HxCommand[];
   /** The state of the History and Storage pages. */
   retention: RetentionSettings;
   /** The state of the Backup page. */
@@ -258,6 +262,13 @@ export function registerStudioSettings(
           ],
         },
       ],
+    }),
+    registry.registerPage({
+      id: SETTINGS_PAGE_SHORTCUTS,
+      group: HX_SETTINGS_GROUP_GENERAL,
+      title: "Keyboard shortcuts",
+      order: 10,
+      sections: () => hxShortcutSettingsSections(deps.commands),
     }),
   ];
   return () => {
