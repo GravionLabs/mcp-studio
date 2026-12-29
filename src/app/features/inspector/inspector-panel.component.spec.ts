@@ -1,6 +1,6 @@
 import { TestBed } from "@angular/core/testing";
 import { provideRouter } from "@angular/router";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import { settle } from "../../../testing/screen";
 import { InspectorPanel } from "./inspector-panel";
@@ -57,8 +57,11 @@ describe("InspectorPanel", () => {
     await settle(fixture);
     const page = fixture.nativeElement as HTMLElement;
     const rows = page.querySelectorAll<HTMLElement>(".msg");
+    // The check starts only after the list has reported its rows, which can take more than one settle.
+    await vi.waitFor(() =>
+      expect(rows[1]?.querySelector(".mark")?.textContent?.trim()).toBe("invalid output"),
+    );
     expect(rows[0]?.querySelector(".mark")).toBeNull();
-    expect(rows[1]?.querySelector(".mark")?.textContent?.trim()).toBe("invalid output");
     expect(ipc.calls.filter((c) => c.command === "messageOutputCheck")).toHaveLength(1);
 
     rows[1]?.click();
