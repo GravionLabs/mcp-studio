@@ -1,6 +1,7 @@
 import type { OnInit } from "@angular/core";
 import { ChangeDetectionStrategy, Component, inject, signal } from "@angular/core";
 import { HxButton, HxCheckbox, HxField, HxInput } from "@gravionlabs/helix-ui";
+import { describeError, IpcError } from "../../core/ipc-error";
 import { ToastService } from "../../core/toast.service";
 import { KeyValueEditor } from "../../ui/key-value-editor/key-value-editor";
 import type { KeyValueRow } from "../../ui/key-value-editor/key-value-row";
@@ -54,7 +55,8 @@ export class TraceExport implements OnInit {
     try {
       await this.settings.save();
     } catch (error) {
-      const message = String(error instanceof Error ? error.cause : error);
+      const cause = error instanceof Error ? error.cause : error;
+      const message = cause instanceof IpcError ? cause.detail : describeError(cause);
       const field = saveErrorField(message);
       if (field) this.refused.set({ field, message });
       else this.toasts.fail("Could not save the export settings", error);

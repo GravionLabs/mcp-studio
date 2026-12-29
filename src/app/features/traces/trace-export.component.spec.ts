@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { fakeIpc } from "../../../testing/fake-ipc";
 import { button, field, settle, textOf, type } from "../../../testing/screen";
 import type { ExportConfig } from "../../core/bindings";
+import { IpcError } from "../../core/ipc-error";
 import { ToastService } from "../../core/toast.service";
 import { TraceExport } from "./trace-export";
 
@@ -53,7 +54,9 @@ describe("the trace export form", () => {
 
   it("shows a refused endpoint at its field until it is changed", async () => {
     const refusal = "the endpoint must start with http:// or https://";
-    const { fixture, page, submit } = await render(() => Promise.reject(refusal));
+    const { fixture, page, submit } = await render(() =>
+      Promise.reject(new IpcError("trace_export_set_config", refusal)),
+    );
     const endpoint = field(page, "Collector endpoint");
 
     type(endpoint, "ftp://collector");
@@ -72,7 +75,9 @@ describe("the trace export form", () => {
 
   it("shows a refused header name at the headers", async () => {
     const refusal = '"bad name" is not a valid header name';
-    const { fixture, page, submit } = await render(() => Promise.reject(refusal));
+    const { fixture, page, submit } = await render(() =>
+      Promise.reject(new IpcError("trace_export_set_config", refusal)),
+    );
 
     type(field(page, "Collector endpoint"), "http://collector:4318");
     await settle(fixture);
