@@ -10,6 +10,7 @@ import { routes } from "../../app.routes";
 import type { McpRegistryServer } from "../../core/bindings";
 import { IpcError } from "../../core/ipc-error";
 import { McpRegistryPage } from "./mcp-registry-page";
+import { SEARCH_PAUSE_MS } from "./mcp-registry.store";
 
 const server = (over: Partial<McpRegistryServer> = {}): McpRegistryServer => ({
   name: "io.github.acme/weather",
@@ -233,6 +234,27 @@ describe("Browse registry", () => {
 
     // The search for "abc" has not gone out yet.
     expect(textOf(page)).not.toContain("No server found.");
+  });
+
+  it("asks again from the empty list", async () => {
+    const { ipc, page, press } = await open(listing());
+
+    await press(button(page.querySelector("hx-empty-state")!, "Try again"));
+
+    expect(commands(ipc)).toEqual(["mcpRegistryList", "mcpRegistryList"]);
+  });
+
+  it("offers to clear a search that found nothing", async () => {
+    const { ipc, page, press } = await open(listing());
+    type(page.querySelector("input")!, "abc");
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_PAUSE_MS + 50));
+    await settle(TestBed.getLastFixture());
+
+    await press(button(page.querySelector("hx-empty-state")!, "Clear search"));
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_PAUSE_MS + 50));
+
+    expect(page.querySelector("input")!.value).toBe("");
+    expect(ipc.calls.at(-1)?.args).toEqual([null, null]);
   });
 
   it("says that three characters are needed", async () => {
