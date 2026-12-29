@@ -105,18 +105,6 @@ pre,
   font-family: var(--font-mono);
 }
 
-.resize-handle {
-  width: 5px;
-  cursor: col-resize;
-  background: transparent;
-  flex: none;
-
-  &:hover {
-    background: var(--accent);
-    opacity: 0.5;
-  }
-}
-
 .muted {
   color: var(--text-muted);
 }

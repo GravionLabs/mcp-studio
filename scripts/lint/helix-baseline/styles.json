@@ -1,6 +1,6 @@
 {
   "styles.css": {
-    "declaration-property-value-disallowed-list": 17,
+    "declaration-property-value-disallowed-list": 16,
     "selector-disallowed-list": 11
   }
 }
