@@ -1,11 +1,13 @@
-import type { OnInit } from "@angular/core";
+import type { ElementRef, OnInit } from "@angular/core";
 import {
   ChangeDetectionStrategy,
   Component,
+  afterRenderEffect,
   computed,
   effect,
   inject,
   signal,
+  untracked,
   viewChild,
 } from "@angular/core";
 import { RouterLink } from "@angular/router";
@@ -88,6 +90,7 @@ export class InspectorPanel implements OnInit {
   private readonly prices = inject(PricesStore);
   private readonly files = inject(FileDialogService);
   private readonly list = viewChild(VirtualList);
+  private readonly search = viewChild.required<ElementRef<HTMLInputElement>>("search");
 
   protected readonly methodOptions = METHOD_OPTIONS;
   protected readonly directionOptions = DIRECTION_OPTIONS;
@@ -144,6 +147,23 @@ export class InspectorPanel implements OnInit {
   });
 
   constructor() {
+    // After the render: the detail of the selection changes the height of the list.
+    afterRenderEffect(() => {
+      const id = this.store.reveal();
+      if (id === null) return;
+      untracked(() => {
+        const index = this.store.messages().findIndex((message) => message.id === id);
+        if (index >= 0) this.list()?.scrollToIndex(index);
+        this.store.revealed();
+      });
+    });
+    afterRenderEffect(() => {
+      if (!this.store.searchFocusWanted()) return;
+      const field = this.search().nativeElement;
+      untracked(() => this.store.searchFocused());
+      // A closing palette first gives the focus back to where it was; the field takes it after that.
+      setTimeout(() => field.focus());
+    });
     void this.prices.load().catch(() => undefined);
     // Only messages that are shown are checked: the rows of the list and the selected one.
     effect(() => {

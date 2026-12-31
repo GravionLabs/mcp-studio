@@ -3,9 +3,13 @@ import { provideRouter, Router } from "@angular/router";
 import { HX_UPDATE_BACKEND, HxUpdateService } from "@gravionlabs/helix-app";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fakeIpc, type CannedAnswers, type FakeIpc } from "../testing/fake-ipc";
-import { button, settle } from "../testing/screen";
+import { layOutForFocus, openDialogs, settleDialogs } from "../testing/dialogs";
+import { DEMO_NOW, FLOW, FLOW_ID } from "../testing/sample-data";
+import { button, settle, textOf, type } from "../testing/screen";
 import { App } from "./app";
 import { appConfig } from "./app.config";
+import { ConnectionStatusService } from "./core/connection-status.service";
+import { DialogService } from "./core/dialog.service";
 import { routes } from "./app.routes";
 
 const PAGES = [
@@ -30,12 +34,16 @@ const ANSWERS: CannedAnswers = {
   environmentList: [],
   flowList: [],
   historyList: [],
+  mcpRegistryAddress: "https://registry.modelcontextprotocol.io",
   messagesQuery: [],
   priceList: [],
   proxySetEnvironment: undefined,
+  retentionGet: { maxAgeDays: 30, maxMessages: 100000 },
   serverList: [],
   sessionList: [],
   spansQuery: [],
+  testSuiteList: [],
+  storageInfo: { databaseBytes: 0, messages: 0, historyEntries: 0 },
   toolDefinitionChanges: [],
   toolPolicyGet: {},
   traceExportConfig: {},
@@ -210,5 +218,277 @@ describe("App start", () => {
     await settle(fixture);
     expect(updates.check).toHaveBeenCalledOnce();
     expect(updates.install).not.toHaveBeenCalled();
+  });
+});
+
+describe("App command palette", () => {
+  /** The app with the providers of `appConfig`, which has the key listener. */
+  async function start(answers: CannedAnswers = {}) {
+    layOutForFocus();
+    ipc = fakeIpc({ ...ANSWERS, ...answers });
+    TestBed.configureTestingModule({ providers: [...appConfig.providers, ...ipc.providers] });
+    const fixture = TestBed.createComponent(App);
+    // Only an attached element can take the focus and send its keys to the document.
+    document.body.append(fixture.nativeElement as HTMLElement);
+    const router = TestBed.inject(Router);
+    await router.navigateByUrl("/");
+    await settle(fixture);
+    const press = async (key: string, init: KeyboardEventInit = {}) => {
+      const target = document.activeElement ?? document.body;
+      target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init }));
+      await settleDialogs(fixture);
+    };
+    // happy-dom is no Mac, so `Mod` is Ctrl.
+    const modK = () => press("k", { code: "KeyK", ctrlKey: true });
+    const textField = () => {
+      const input = document.createElement("input");
+      (fixture.nativeElement as HTMLElement).append(input);
+      input.focus();
+      return input;
+    };
+    const palette = () => openDialogs().find((dialog) => dialog.querySelector("[role=combobox]"));
+    const options = () =>
+      Array.from(palette()?.querySelectorAll("[role=option]") ?? [], (option) => textOf(option));
+    const search = async (text: string) => {
+      type(palette()!.querySelector("input")!, text);
+      await settleDialogs(fixture);
+    };
+    return { fixture, router, press, modK, textField, palette, options, search };
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    TestBed.resetTestingModule();
+    document.body.replaceChildren();
+  });
+
+  it("opens with Mod+K from a text field, runs the entry of Enter and lists it as recent", async () => {
+    const { router, press, modK, textField, palette, options, search } = await start();
+    textField();
+
+    await modK();
+    const dialog = palette()!;
+    expect(dialog.querySelector("[role=listbox]")).not.toBeNull();
+    expect(document.activeElement).toBe(dialog.querySelector("[role=combobox]"));
+    expect(options()).toContain("Flows");
+    expect(options()).not.toContain("Open the command palette");
+
+    await search("flo");
+    await press("Enter");
+    expect(router.url).toBe("/flows");
+    expect(palette()).toBeUndefined();
+
+    await modK();
+    expect(options()[0]).toBe("Flows");
+    expect(textOf(palette()!)).toContain("Recently used");
+    expect(localStorage.getItem("mcp-studio.palette.recent")).toBe('["page:flows"]');
+  });
+
+  it("finds a tool of a connected server by typing and opens the playground", async () => {
+    const { router, press, modK, palette, options, search } = await start({
+      serverList: [
+        {
+          id: "s1",
+          name: "Demo server",
+          transport: { type: "stdio", command: "demo", args: [], env: {} },
+        } as never,
+      ],
+      serverDetails: { name: "demo", version: "1", protocolVersion: "x" } as never,
+      toolsList: [{ name: "echo_text", title: "Echo" }],
+      resourcesList: [],
+      resourceTemplatesList: [],
+      promptsList: [],
+      historyList: [],
+    });
+    TestBed.inject(ConnectionStatusService).update({ serverId: "s1", state: "connected" });
+
+    await modK();
+    expect(palette()).toBeDefined();
+    await search("echo_t");
+    expect(options()).toHaveLength(1);
+    expect(options()[0]).toContain("Demo server");
+    await press("Enter");
+
+    expect(router.url).toBe("/servers/s1/tools/echo_text");
+  });
+
+  it("opens the run panel of a flow with its Run entry, also a second time", async () => {
+    const { fixture, router, press, modK, search } = await start({
+      flowList: [{ id: FLOW_ID, flow: FLOW, updatedAt: DEMO_NOW }],
+      flowRunList: [],
+    });
+    const page = fixture.nativeElement as HTMLElement;
+    const choose = async () => {
+      await modK();
+      await search(`Run ${FLOW.name}`);
+      await press("Enter");
+      await settle(fixture);
+    };
+
+    await choose();
+    expect(textOf(page.querySelector("app-flow-run h3")!)).toBe(`Run ${FLOW.name}`);
+    expect(router.url).toBe("/flows");
+
+    button(page, "Hide run").click();
+    await settle(fixture);
+    await choose();
+    expect(page.querySelector("app-flow-run")).not.toBeNull();
+    expect(ipc.calls.filter((call) => call.command === "flowRunStart")).toEqual([]);
+  });
+
+  it("disconnects and connects a server without leaving the page, and finds its tools again", async () => {
+    const status = (state: string) => ipc.emit("mcp://status", { serverId: "s1", state });
+    const { router, press, modK, options, search } = await start({
+      serverList: [
+        {
+          id: "s1",
+          name: "Demo server",
+          transport: { type: "stdio", command: "demo", args: [], env: {} },
+        } as never,
+      ],
+      serverConnect: () => status("connected") as never,
+      serverDisconnect: () => status("disconnected") as never,
+      serverDetails: { name: "demo", version: "1", protocolVersion: "x" } as never,
+      toolsList: [{ name: "echo_text", title: "Echo" }],
+      resourcesList: [],
+      resourceTemplatesList: [],
+      promptsList: [],
+    });
+    await router.navigateByUrl("/flows");
+    status("connected");
+
+    await modK();
+    await search("connect demo");
+    expect(options()).toEqual([expect.stringContaining("Disconnect Demo server")]);
+    await press("Enter");
+    expect(ipc.calls.filter((call) => call.command === "serverDisconnect")).toHaveLength(1);
+
+    await modK();
+    await search("connect demo");
+    expect(options()).toEqual([expect.stringMatching(/^Connect Demo server/)]);
+    await press("Enter");
+    expect(ipc.calls.filter((call) => call.command === "serverConnect")).toHaveLength(1);
+    expect(router.url).toBe("/flows");
+
+    await modK();
+    await search("echo_t");
+    expect(options()).toEqual([expect.stringContaining("Echo")]);
+  });
+
+  it("opens the shortcuts page with ?, but types it in a text field", async () => {
+    const { fixture, router, press, textField } = await start();
+    const input = textField();
+
+    await press("?", { shiftKey: true });
+    expect(router.url).toBe("/");
+
+    input.blur();
+    await press("?", { shiftKey: true });
+    await settle(fixture);
+    expect(textOf((fixture.nativeElement as HTMLElement).querySelector("h1")!)).toContain(
+      "Keyboard shortcuts",
+    );
+  });
+
+  it("lists the command in the palette, and runs a changed key instead of the old one", async () => {
+    localStorage.setItem("mcp-studio.shortcuts", '{"palette:open":"Mod+J","page:flows":"Alt+F"}');
+    const { modK, press, palette, options } = await start();
+
+    await modK();
+    expect(palette()).toBeUndefined();
+
+    await press("j", { code: "KeyJ", ctrlKey: true });
+    expect(options()).toContainEqual(expect.stringContaining("Keyboard shortcuts"));
+    expect(options()).toContainEqual(expect.stringMatching(/Flows.*Alt.*F$/));
+  });
+
+  it("closes with Escape", async () => {
+    const { press, modK, palette } = await start();
+
+    await modK();
+    await press("Escape", { keyCode: 27 });
+
+    expect(palette()).toBeUndefined();
+  });
+
+  const recorded = {
+    id: 1,
+    sessionId: "sess",
+    serverId: "srv",
+    direction: "out",
+    jsonrpcId: "1",
+    method: "ping",
+    payload: "{}",
+    bytes: 2,
+    isError: false,
+    ts: 0,
+    durationMs: null,
+    tokens: null,
+    tokenSource: null,
+    spanId: null,
+    mark: null,
+  } as const;
+  const inspected: CannedAnswers = {
+    messagesQuery: [recorded],
+    messageOutputCheck: { status: "notChecked" },
+    sessionUsage: {
+      calls: 0,
+      argumentTokens: 0,
+      resultTokens: 0,
+      definitionTokens: 0,
+      tokenSource: "estimate",
+      cost: null,
+    },
+  };
+  const selected = () => document.querySelectorAll("app-inspector-panel .detail-head").length;
+
+  it("selects a message with J, but types the letter in a text field and a select", async () => {
+    const { press, textField } = await start(inspected);
+
+    textField();
+    await press("j", { code: "KeyJ" });
+    expect(selected()).toBe(0);
+
+    document.querySelector<HTMLElement>("app-inspector-panel .hx-select-trigger")!.focus();
+    await press("j", { code: "KeyJ" });
+    expect(selected()).toBe(0);
+
+    (document.activeElement as HTMLElement).blur();
+    await press("j", { code: "KeyJ" });
+    expect(selected()).toBe(1);
+  });
+
+  it("puts the focus in the payload search of a hidden inspector, from the palette too", async () => {
+    localStorage.setItem("mcp-studio.layout", '{"inspectorOpen":false}');
+    const { fixture, press, modK, palette, search } = await start();
+    const field = () => document.querySelector('[aria-label="Search payloads"]');
+    expect(field()).toBeNull();
+
+    await modK();
+    await search("payloads");
+    await press("Enter");
+    await settle(fixture);
+
+    expect(palette()).toBeUndefined();
+    expect(field()).not.toBeNull();
+    expect(document.activeElement).toBe(field());
+
+    (document.activeElement as HTMLElement).blur();
+    await press("F", { code: "KeyF", ctrlKey: true, shiftKey: true });
+    await settle(fixture);
+    expect(document.activeElement).toBe(field());
+  });
+
+  it("opens nothing above a modal dialog", async () => {
+    const { fixture, modK, palette } = await start();
+    const question = () => document.querySelector('[role=alertdialog][aria-modal="true"]');
+    void TestBed.inject(DialogService).confirm("Delete it?");
+    await settleDialogs(fixture);
+    expect(question()).not.toBeNull();
+
+    await modK();
+
+    expect(palette()).toBeUndefined();
+    expect(question()).not.toBeNull();
   });
 });

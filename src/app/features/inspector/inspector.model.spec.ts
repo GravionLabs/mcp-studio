@@ -20,6 +20,7 @@ import {
   sessionFileTitle,
   sessionLabel,
   matchesFilter,
+  neighbourMessage,
   prettyPayload,
 } from "./inspector.model";
 
@@ -318,5 +319,28 @@ describe("own masking rules", () => {
     expect(shown.patterns.map((row) => row.hits)).toEqual(["", "", ""]);
     expect(shown.sample).toBe("");
     expect(shown.blocked).toBe(false);
+  });
+});
+
+describe("neighbourMessage", () => {
+  const list = [message({ id: 3 }), message({ id: 5 }), message({ id: 9 })];
+  const next = (selected: number | null, step: 1 | -1) =>
+    neighbourMessage(list, selected, step)?.id ?? null;
+
+  it("steps through the list as it is", () => {
+    expect([next(3, 1), next(5, 1), next(9, -1), next(5, -1)]).toEqual([5, 9, 5, 3]);
+  });
+
+  it("gives nothing beyond the ends", () => {
+    expect([next(9, 1), next(3, -1)]).toEqual([null, null]);
+  });
+
+  it("starts at the first or the last one without a selection in the list", () => {
+    expect([next(null, 1), next(null, -1), next(4, 1), next(4, -1)]).toEqual([3, 9, 3, 9]);
+  });
+
+  it("gives nothing from an empty list", () => {
+    expect(neighbourMessage([], null, 1)).toBeNull();
+    expect(neighbourMessage([], 3, -1)).toBeNull();
   });
 });

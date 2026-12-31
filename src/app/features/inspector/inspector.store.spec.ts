@@ -252,3 +252,41 @@ describe("InspectorStore with imported sessions", () => {
     expect(store.filter().sessionId).toBe("");
   });
 });
+
+describe("InspectorStore keyboard", () => {
+  it("steps through the loaded list and asks to show the message", async () => {
+    const rows = [message(), message(), message()];
+    const { store } = create(rows);
+    await store.load();
+
+    store.step(-1);
+    expect(store.selectedIds()).toEqual([rows[2]!.id]);
+    expect(store.reveal()).toBe(rows[2]!.id);
+
+    store.revealed();
+    store.step(1);
+    expect(store.selectedIds()).toEqual([rows[2]!.id]);
+    expect(store.reveal()).toBeNull();
+  });
+
+  it("goes on from the last clicked of two and drops the comparison", async () => {
+    const rows = [message(), message(), message()];
+    const { store } = create(rows);
+    await store.load();
+    store.select(rows[2]!.id, false);
+    store.select(rows[0]!.id, true);
+
+    store.step(1);
+
+    expect(store.selectedIds()).toEqual([rows[1]!.id]);
+  });
+
+  it("keeps the wish for the focus until it is met", () => {
+    const { store } = create();
+
+    store.wantSearchFocus();
+    expect(store.searchFocusWanted()).toBe(true);
+    store.searchFocused();
+    expect(store.searchFocusWanted()).toBe(false);
+  });
+});

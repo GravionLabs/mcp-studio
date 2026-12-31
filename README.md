@@ -130,6 +130,17 @@ manager refuses the `.rpm` because it is unsigned, add `--nogpgcheck` to the `dn
 - **Record real clients**: route Claude Code, Claude Desktop, GitHub Copilot, OpenCode, or another
   client through MCP Studio with a local stdio proxy or HTTP proxy and watch the traffic.
   Ready-made configuration snippets included (see [Record a real client](#record-a-real-client)).
+- **Keyboard shortcuts**: `?` opens **Settings > Keyboard shortcuts**, which lists the fixed
+  commands with their keys; record other keys, remove them or go back to the default.
+- **Command palette**: `Ctrl+K` (`Cmd+K` on macOS) finds every page, the common actions
+  (theme, inspector), your servers (to open, connect or disconnect them), the tools of the connected
+  servers, your saved requests, flows and test suites with fuzzy search; what you used last stands
+  first. A flow opens in the editor, its **Run** entry opens its run panel without starting it, and a
+  suite opens with its server chosen. Opening the palette reads flows and suites again and asks each
+  connected server for its lists, if they are not loaded yet.
+- **Keyboard**: `Ctrl+Enter` runs the tool of the open playground, `Ctrl+Shift+F` searches the
+  payloads of the inspector, and `J` and `K` select its next and previous message (`Cmd` instead of
+  `Ctrl` on macOS).
 - **Updates**: **Check for updates** in the status bar installs signed updates from GitHub releases.
   Nothing is checked in the background.
 - **Export a session**: **Export session…** in the inspector writes one recorded session to a JSON
@@ -540,15 +551,9 @@ pnpm tauri dev
 `pnpm bundle` builds installers including the proxy program and the test server as sidecars
 (`pnpm sidecars` builds just those).
 
-### Agent skills
-
-The stack skills from [GravionLabs/skills](https://github.com/GravionLabs/skills) are committed in
-`.agents/skills` and `.claude/skills` and pinned in `skills-lock.json`. Update them with
-`npx skills update`; `/skills-manage` installs the skills of a new stack.
-
 ### Issue hierarchy
 
-Work is tracked as Epic → Feature → PBI → Task using GitHub's native sub-issues.
+Work is tracked as Epic → Feature → PBI using GitHub's native sub-issues.
 
 ## License
 

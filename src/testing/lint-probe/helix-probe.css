@@ -22,3 +22,7 @@ button {
 .allowed {
   max-height: var(--json-max-height, var(--h-space-2));
 }
+
+.control-color {
+  --h-inputtext-border-color: transparent;
+}

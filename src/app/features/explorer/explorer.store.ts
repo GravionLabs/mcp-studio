@@ -45,9 +45,37 @@ export class ExplorerStore {
   private readonly _watched = signal<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   /** Watched resources that changed since they were last read, per server. */
   private readonly _changed = signal<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
+  /** Servers whose snapshot may be out of date: their session ended or reading them failed. */
+  private readonly _stale = signal<ReadonlySet<string>>(NONE);
+  private readonly endedSessions = new Map<string, number>();
 
   snapshot(serverId: string): ServerSnapshot {
     return this._snapshots().get(serverId) ?? EMPTY;
+  }
+
+  /** The tools as the server listed them in its running session; none while that is not known. */
+  currentTools(serverId: string): readonly ToolInfo[] {
+    return this.isCurrent(serverId) ? this.snapshot(serverId).tools : [];
+  }
+
+  /** Loads the lists of a server unless they are there and current, or on their way. */
+  async ensureLoaded(serverId: string): Promise<void> {
+    if (this.snapshot(serverId).loading || this.isCurrent(serverId)) return;
+    await this.load(serverId);
+  }
+
+  private isCurrent(serverId: string): boolean {
+    return this.snapshot(serverId).details !== null && !this._stale().has(serverId);
+  }
+
+  private setStale(serverId: string, stale: boolean): void {
+    this._stale.update((set) => {
+      if (set.has(serverId) === stale) return set;
+      const next = new Set(set);
+      if (stale) next.add(serverId);
+      else next.delete(serverId);
+      return next;
+    });
   }
 
   watched(serverId: string): ReadonlySet<string> {
@@ -109,6 +137,8 @@ export class ExplorerStore {
   }
 
   private forgetSession(serverId: string): void {
+    this.endedSessions.set(serverId, (this.endedSessions.get(serverId) ?? 0) + 1);
+    this.setStale(serverId, true);
     this.setIn(this._watched, serverId, (set) => set.clear());
     this.setIn(this._changed, serverId, (set) => set.clear());
   }
@@ -127,6 +157,7 @@ export class ExplorerStore {
 
   async load(serverId: string): Promise<void> {
     this.patch(serverId, { loading: true, error: null });
+    const session = this.endedSessions.get(serverId);
     try {
       const details = await this.ipc.serverDetails(serverId);
       const [tools, resources, templates, prompts] = await Promise.all([
@@ -136,7 +167,9 @@ export class ExplorerStore {
         this.ipc.promptsList(serverId),
       ]);
       this.patch(serverId, { details, tools, resources, templates, prompts, loading: false });
+      this.setStale(serverId, this.endedSessions.get(serverId) !== session);
     } catch (error) {
+      this.setStale(serverId, true);
       this.patch(serverId, {
         loading: false,
         error: error instanceof Error ? error.message : String(error),
@@ -158,6 +191,8 @@ export class ExplorerStore {
         this.patch(serverId, { resources, templates });
       }
     } catch (error) {
+      // The tools shown so far are the old ones.
+      if (kind === "tools") this.setStale(serverId, true);
       this.patch(serverId, { error: error instanceof Error ? error.message : String(error) });
     }
   }

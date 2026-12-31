@@ -42,7 +42,8 @@ the same commit and machine give the same images; other machines may render font
 
 The views are in `scripts/screenshots/views.mjs`. A command without a demo answer fails the run with
 its name, and a failed view leaves a picture in `tmp/shots/`. Run it and commit the pictures when a
-view that is shown changes.
+view that is shown changes. The browser test (see [Checks](#checks)) starts the app the same way, with
+`scripts/screenshots/app.mjs`.
 
 ## Website
 
@@ -78,17 +79,6 @@ Before a release, try an installed build (or `pnpm tauri build --debug`), not on
 
 ## Layout
 
-| Path                            | Contents                                                                      |
-| ------------------------------- | ----------------------------------------------------------------------------- |
-| `src/`                          | Angular frontend (`core/`, `features/`, `ui/`)                                |
-| `src-tauri/`                    | Thin Tauri layer: commands, events, plugins                                   |
-| `crates/mcp-studio-core/`       | Domain logic without Tauri: registry, sessions, recording, proxies, storage   |
-| `crates/mcp-studio-llm/`        | LLM providers: Anthropic, OpenAI-compatible and Ollama                        |
-| `crates/mcp-studio-cli/`        | Command-line program: flows, test suites, baselines (`<command> --help`)      |
-| `crates/mcp-studio-proxy/`      | Program a client starts to reach a server or a mock through MCP Studio        |
-| `crates/mcp-studio-testserver/` | Deterministic reference MCP server (stdio and HTTP) used by integration tests |
-| `docs/`                         | Product spec, architecture, data model, and architecture decision records     |
-
 Read `docs/specs/product-spec.md` and `docs/specs/architecture.md` first.
 
 ## Checks
@@ -97,6 +87,7 @@ Run these before opening a pull request; CI runs the same:
 
 ```bash
 pnpm lint && pnpm format:check && pnpm test && pnpm build
+pnpm test:e2e                    # once before: pnpm exec playwright install chromium
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -106,40 +97,30 @@ cargo test --workspace
 which renders components with `TestBed` in happy-dom (`scripts/vitest/angular-jit.mjs` compiles them;
 styles are left out). A component spec fakes the backend with `fakeIpc` of `src/testing/fake-ipc.ts`.
 
+`pnpm test:e2e` (`e2e/`) is the test in a real browser: it opens the views of the demo build in the
+light and the dark theme and runs axe-core and the contrast check of Helix. The rules of the UI, how
+to add a view and what `e2e/baseline.json` is for are in [the style guide](docs/STYLEGUIDE.md).
+
 Integration tests are one binary per crate: `tests/it/main.rs` declares one `mod` per topic, so a new
 test is a module there, not a new file directly under `tests/`. Run one topic with
 `cargo test -p <crate> --test it <module>::`. A test starts a process with `command` and waits for a
 condition with `wait_until` of `tests/it/support.rs`, never with a fixed `sleep`.
 
-The frontend is formatted by [oxfmt](https://oxc.rs/docs/guide/usage/formatter.html)
-(`.oxfmtrc.json`, `pnpm format`) and linted by these tools (ADR 0006 of GravionLabs/skills):
+`pnpm format` formats the frontend and `pnpm lint:fix` applies the safe fixes of oxlint.
 
-- **oxlint** (`.oxlintrc.json`) lints every `.ts` and `.js` file, with type-aware rules
-  (`oxlint-tsgolint`) and the Angular class rules (`@angular-eslint/eslint-plugin` as a JS plugin).
-  `pnpm lint:fix` applies the safe fixes.
-- **ESLint** (`eslint.config.mjs`) lints only the Angular templates (`**/*.html`), because oxlint
-  cannot parse them. So every component keeps its template in a `.html` file next to it; an inline
-  `template:` outside a spec file fails `mcp-studio/no-inline-template`.
-- **helix-lint** ([rules](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md)) checks what
-  the app has to use of Helix, and fails on the first finding. Its template rules are part of
-  `eslint.config.mjs`; **Stylelint** (`stylelint.config.mjs`) runs its style rules on every CSS file
-  below `src/`. So every component keeps its styles in a `.css` file next to it; inline `styles`
-  outside a spec file fail `mcp-studio/no-inline-styles`. One style rule is of this repository:
-  `var(--…)` is allowed only for `--h-*` and `--json-max-height`. Disable comments are ignored: an
-  exception that has to stay is a `helixAllow` entry with its reason in one of the two configs.
+- helix-lint ([rules](https://github.com/GravionLabs/helix/blob/main/docs/LINT.md)) ignores disable
+  comments: an exception that has to stay is a `helixAllow` entry with its reason in
+  `eslint.config.mjs` or `stylelint.config.mjs`.
 - A rule that is turned off or lowered carries its reason as a comment in `.oxlintrc.json`.
-- `src/testing/lint-probe/` breaks known rules on purpose and is left out of `pnpm lint`;
-  `src/testing/lint-probe.spec.ts` fails when oxlint, ESLint or Stylelint stops reporting one of
-  them, for example after an update. oxlint, oxfmt and oxlint-tsgolint are pinned to exact versions: raise
-  them together and only with a green probe.
+- oxlint, oxfmt and oxlint-tsgolint are pinned to exact versions.
 
-Types that cross the IPC boundary derive `specta::Type`. After changing them, run `pnpm bindings`
-to regenerate `src/app/core/bindings.ts` (a test fails when it is stale).
+Types that cross the IPC boundary derive `specta::Type`; `pnpm bindings` regenerates
+`src/app/core/bindings.ts`.
 
 ## Workflow
 
-Work is tracked as Epic → Feature → PBI → Task using GitHub sub-issues.
-The title of an issue starts with its level: `[Epic]`, `[Feature]`, `[PBI]`, `[Task]` or `[Bug]`, then the summary (`[PBI] feat: short summary`).
+Work is tracked as Epic → Feature → PBI using GitHub sub-issues.
+The title of an issue starts with its level: `[Epic]`, `[Feature]`, `[PBI]` or `[Bug]`, then the summary (`[PBI] feat: short summary`).
 
 1. Pick an open PBI (or a bug) and create a branch named `<type>/<issue>-<short-description>` from
    `release/next` (see [Releases](#releases)).
@@ -147,9 +128,8 @@ The title of an issue starts with its level: `[Epic]`, `[Feature]`, `[PBI]`, `[T
    Angular or Tauri belongs in plain functions or in `mcp-studio-core`, where it is easy to test.
 3. Use [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, ...);
    the changelog is generated from them.
-4. Open one pull request per PBI, **against `release/next`**, with a Conventional Commit as its
-   title. Reference the PBI and its tasks with `Closes #N`; they are closed when the pull request is
-   merged into `release/next`.
+4. Open one pull request per PBI, **against `release/next`**. The issues it closes are closed when it
+   is merged into `release/next`.
 
 ## Releases
 

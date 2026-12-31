@@ -10,7 +10,12 @@ export default defineConfig({
       {
         test: {
           name: "node",
-          include: ["src/**/*.spec.ts", "scripts/**/*.test.ts", "site/tests/**/*.test.ts"],
+          include: [
+            "src/**/*.spec.ts",
+            "scripts/**/*.test.ts",
+            "e2e/**/*.test.ts",
+            "site/tests/**/*.test.ts",
+          ],
           exclude: [COMPONENT_SPECS, "**/node_modules/**"],
           environment: "node",
           setupFiles: ["./vitest.setup.ts"],

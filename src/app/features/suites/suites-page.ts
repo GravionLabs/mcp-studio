@@ -2,11 +2,15 @@ import type { OnInit } from "@angular/core";
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
   effect,
   inject,
+  input,
   signal,
+  untracked,
 } from "@angular/core";
+import { Router } from "@angular/router";
 import {
   HxAutoComplete,
   HxButton,
@@ -47,6 +51,12 @@ import {
   styleUrl: "./suites-page.css",
 })
 export class SuitesPage implements OnInit {
+  /** `?server=<id>&suite=<id>` chooses the server and puts the suite in the editor. */
+  readonly server = input<string>();
+  readonly suite = input<string>();
+
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly ipc = inject(TauriIpcService);
   private readonly toasts = inject(ToastService);
   private readonly dialogs = inject(DialogService);
@@ -87,7 +97,14 @@ export class SuitesPage implements OnInit {
     this.tabs.open({ id: "suites", title: "Test suites", route: "/suites" });
     effect(() => {
       const first = this.servers.servers()[0];
-      if (this.serverId() === null && first) void this.chooseServer(first.id);
+      // A link wins over the first server.
+      if ((this.server() && this.suite()) || this.serverId() !== null || !first) return;
+      untracked(() => void this.chooseServer(first.id));
+    });
+    effect(() => {
+      const server = this.server();
+      const suite = this.suite();
+      if (server && suite) untracked(() => void this.openLink(server, suite));
     });
   }
 
@@ -95,19 +112,51 @@ export class SuitesPage implements OnInit {
     this.draft.set(null);
   }
 
+  private async openLink(serverId: string, suiteId: string): Promise<void> {
+    this.serverId.set(serverId);
+    this.draft.set(null);
+    // The list of the server shown before must not answer for this one.
+    this.suites.set([]);
+    const read = await this.refresh();
+    // Left the page, or another link came first.
+    if (this.destroyRef.destroyed || this.server() !== serverId || this.suite() !== suiteId) return;
+    // The user may have chosen another server while the list was read.
+    if (this.serverId() === serverId) {
+      const found = this.suites().find((suite) => suite.id === suiteId);
+      if (found) this.draft.set(draftOf(found));
+      else if (read) {
+        this.toasts.error("This test suite does not exist");
+        // The server of a dead link may be gone too; then the first one is chosen.
+        const known = this.servers.servers().some((server) => server.id === serverId);
+        if (!known) this.serverId.set(null);
+      }
+    }
+    // Without this, the same link again would be the same address and do nothing.
+    await this.router.navigate([], {
+      queryParams: { server: null, suite: null },
+      queryParamsHandling: "merge",
+      replaceUrl: true,
+    });
+  }
+
   protected async chooseServer(id: string): Promise<void> {
     this.serverId.set(id);
     this.draft.set(null);
+    this.suites.set([]);
     await this.refresh();
   }
 
-  protected async refresh(): Promise<void> {
+  /** Whether the suites could be read. An answer for a server no longer chosen is ignored. */
+  protected async refresh(): Promise<boolean> {
     const id = this.serverId();
-    if (id === null) return;
+    if (id === null) return false;
     try {
-      this.suites.set(await this.ipc.testSuiteList(id));
+      const suites = await this.ipc.testSuiteList(id);
+      if (this.serverId() === id) this.suites.set(suites);
+      return true;
     } catch (error) {
       this.toasts.fail("Could not load the suites", error);
+      return false;
     }
   }
 
