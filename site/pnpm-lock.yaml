@@ -179,8 +179,8 @@ importers:
         specifier: ~0.43.2
         version: 0.43.3(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))(supports-color@10.2.2)
       '@gravionlabs/helix-starlight':
-        specifier: 23.13.0
-        version: 23.13.0(@astrojs/starlight@0.43.3(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))(supports-color@10.2.2))(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))
+        specifier: 23.24.0
+        version: 23.24.0(@astrojs/starlight@0.43.3(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))(supports-color@10.2.2))(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))
       astro:
         specifier: ^7.4.14
         version: 7.5.1(@types/node@26.6.12)(yaml@2.9.1)
@@ -492,8 +492,8 @@ packages:
   '@fontsource-variable/inter@5.3.2':
     resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
 
-  '@gravionlabs/helix-starlight@23.13.0':
-    resolution: {integrity: sha512-MRoDbY7js4U0y9Hmmfa3XKiF3WLmc4G/4as60jp6tqk5/XNmosb5MsEaqGUKzzlQObuP2GnrSOn8L1MwWZrFWA==}
+  '@gravionlabs/helix-starlight@23.24.0':
+    resolution: {integrity: sha512-0VeGO5bJ7KWAype24C0U6agMaSt091AxVjMuZ8XcxO1Z9FH7tobHN69k7TeT3z798TZ+Z814E6X2A34fDwEdOw==}
     peerDependencies:
       '@astrojs/starlight': ~0.43
       astro: ^7
@@ -2300,7 +2300,7 @@ snapshots:
 
   '@fontsource-variable/inter@5.3.2': {}
 
-  '@gravionlabs/helix-starlight@23.13.0(@astrojs/starlight@0.43.3(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))(supports-color@10.2.2))(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))':
+  '@gravionlabs/helix-starlight@23.24.0(@astrojs/starlight@0.43.3(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))(supports-color@10.2.2))(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))':
     dependencies:
       '@astrojs/starlight': 0.43.3(astro@7.5.1(@types/node@26.6.12)(yaml@2.9.1))(supports-color@10.2.2)
       '@fontsource-variable/inter': 5.3.2

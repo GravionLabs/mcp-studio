@@ -42,7 +42,8 @@ the same commit and machine give the same images; other machines may render font
 
 The views are in `scripts/screenshots/views.mjs`. A command without a demo answer fails the run with
 its name, and a failed view leaves a picture in `tmp/shots/`. Run it and commit the pictures when a
-view that is shown changes.
+view that is shown changes. The browser test (see [Checks](#checks)) starts the app the same way, with
+`scripts/screenshots/app.mjs`.
 
 ## Website
 
@@ -97,6 +98,7 @@ Run these before opening a pull request; CI runs the same:
 
 ```bash
 pnpm lint && pnpm format:check && pnpm test && pnpm build
+pnpm test:e2e                    # once before: pnpm exec playwright install chromium
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -105,6 +107,10 @@ cargo test --workspace
 `pnpm test` runs two Vitest projects: `node` for every spec, and `dom` for `*.component.spec.ts`,
 which renders components with `TestBed` in happy-dom (`scripts/vitest/angular-jit.mjs` compiles them;
 styles are left out). A component spec fakes the backend with `fakeIpc` of `src/testing/fake-ipc.ts`.
+
+`pnpm test:e2e` (`e2e/`) is the test in a real browser: it opens the views of the demo build in the
+light and the dark theme and runs axe-core and the contrast check of Helix. The rules of the UI, how
+to add a view and what `e2e/baseline.json` is for are in [the style guide](docs/STYLEGUIDE.md).
 
 Integration tests are one binary per crate: `tests/it/main.rs` declares one `mod` per topic, so a new
 test is a module there, not a new file directly under `tests/`. Run one topic with

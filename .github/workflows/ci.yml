@@ -49,7 +49,7 @@ jobs:
               - '.github/workflows/ci.yml'
 
   frontend:
-    name: Frontend (lint, test, build)
+    name: Frontend (lint, test, build, browser check)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -67,6 +67,10 @@ jobs:
       - name: Test the macOS signing plan
         run: bash scripts/macos-signing.test.sh
       - run: pnpm build
+      # axe-core and the contrast check of Helix over the views of the demo build (e2e/).
+      - name: Install Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm test:e2e
 
   rust:
     name: Rust (fmt, clippy, test)

@@ -73,6 +73,7 @@ describe("lint probe", () => {
       "declaration-property-value-allowed-list",
       "declaration-property-value-disallowed-list",
       "function-disallowed-list",
+      "property-disallowed-list",
       "selector-disallowed-list",
     ]);
   }, 60_000);

@@ -1,0 +1,13 @@
+/* The browser test and the scripts it shares; `pnpm test:e2e` checks the types first. */
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "allowJs": true,
+    "noEmit": true,
+    "module": "preserve",
+    "resolveJsonModule": true,
+    "types": ["node"]
+  },
+  "references": [],
+  "include": ["./**/*.ts"]
+}
