@@ -68,9 +68,13 @@ jobs:
         run: bash scripts/macos-signing.test.sh
       - run: pnpm build
       # axe-core and the contrast check of Helix over the views of the demo build (e2e/).
+      # Also after a failed step above, so one run shows what lint and the browser find.
       - name: Install Chromium
+        if: ${{ !cancelled() }}
         run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm test:e2e
+      - name: Browser check (axe-core and contrast)
+        if: ${{ !cancelled() }}
+        run: pnpm test:e2e
 
   rust:
     name: Rust (fmt, clippy, test)
