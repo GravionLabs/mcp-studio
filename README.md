@@ -551,15 +551,9 @@ pnpm tauri dev
 `pnpm bundle` builds installers including the proxy program and the test server as sidecars
 (`pnpm sidecars` builds just those).
 
-### Agent skills
-
-The stack skills from [GravionLabs/skills](https://github.com/GravionLabs/skills) are committed in
-`.agents/skills` and `.claude/skills` and pinned in `skills-lock.json`. Update them with
-`npx skills update`; `/skills-manage` installs the skills of a new stack.
-
 ### Issue hierarchy
 
-Work is tracked as Epic → Feature → PBI → Task using GitHub's native sub-issues.
+Work is tracked as Epic → Feature → PBI using GitHub's native sub-issues.
 
 ## License
 
