@@ -29,3 +29,5 @@ jobs:
     with:
       site-path: site
       package-manager: pnpm
+      # The site shows the app as it is now; the committed pictures are for the README.
+      pre-build: pnpm install --frozen-lockfile && pnpm screenshots
