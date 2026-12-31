@@ -5,6 +5,21 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.0] — 2026-12-31
+
+### Features
+- **palette**: Ctrl/Cmd+K opens a command palette with pages and actions (#589)
+- **settings**: A page lists the keyboard shortcuts and changes them, and ? opens it (#593)
+- **palette**: The palette finds servers, tools and saved requests (#594)
+- **shortcuts**: Run the tool, search the inspector and step through messages with the keyboard (#592)
+- **palette**: Servers are connected and disconnected from the palette (#595)
+- **palette**: The palette finds flows and test suites and opens the run of a flow (#596)
+
+
+### Refactoring
+- **servers**: Connecting and signing in to a server is a service (#590)
+
+
 ## [1.7.0] — 2026-12-29
 
 ### Features
