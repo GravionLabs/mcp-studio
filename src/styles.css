@@ -50,10 +50,3 @@ pre,
   overflow: auto;
   white-space: pre-wrap;
 }
-
-/* Probe of #598: a color of a control set on purpose, to show the checks fail. Reverted next. */
-.hx-inputtext,
-.hx-select {
-  --h-inputtext-border-color: var(--h-content-background);
-  --h-select-border-color: var(--h-content-background);
-}
