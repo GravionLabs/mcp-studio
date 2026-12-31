@@ -1,0 +1,66 @@
+[
+  {
+    "check": "contrast",
+    "rule": "",
+    "selector": ".*> hx-activity-bar\\..*> button\\.hx-activity-bar-item\\.hx-activity-bar-active:nth-of-type\\(\\d+\\)",
+    "reason": "Fill of the active item of hx-activity-bar, colored by Helix. It marks the current view and is not the boundary of the control; the app sets no color here."
+  },
+  {
+    "check": "contrast",
+    "rule": "",
+    "selector": ".*> app-sidebar > .*> a\\.hx-list-row\\.hx-list-row-current(:nth-of-type\\(\\d+\\))?",
+    "reason": "Fill of the current row of hx-list, colored by Helix. It marks the selection, the row is found by its label."
+  },
+  {
+    "check": "contrast",
+    "rule": "",
+    "selector": ".*> app-inspector-panel > .*> button\\.hx-list-row\\.msg\\.hx-list-row-selected",
+    "reason": "Fill of the selected row of hx-list, colored by Helix. It marks the selection, the row is found by its label."
+  },
+  {
+    "check": "contrast",
+    "rule": "",
+    "selector": ".*> app-traces-page > .*> button\\.hx-list-row\\.hx-list-row-selected(:nth-of-type\\(\\d+\\))?",
+    "reason": "Fill of the selected row of hx-list, colored by Helix. It marks the selection, the row is found by its label."
+  },
+  {
+    "check": "not-measured",
+    "rule": "a picture or an element that is no ancestor of it lies behind it",
+    "selector": ".*> hx-tab-scroller\\..*> button\\.hx-tab-nav\\.hx-tab-nav-(prev|next)(:nth-of-type\\(\\d+\\))?",
+    "view": "menu",
+    "reason": "Scroll buttons of hx-tab-bar lie over the tabs, so the check of Helix cannot tell the surface behind them."
+  },
+  {
+    "check": "not-measured",
+    "rule": "a picture or an element that is no ancestor of it lies behind it",
+    "selector": "#cdk-overlay-\\d+ > div\\.hx-select-panel",
+    "view": "select",
+    "reason": "The panel of an open hx-select lies over the page, so the check of Helix cannot tell the surface behind it."
+  },
+  {
+    "check": "axe",
+    "rule": "color-contrast",
+    "selector": "\\.actions.* > \\.hx-button-danger\\.hx-button-outlined\\[severity=\"danger\"\\]",
+    "theme": "light",
+    "reason": "Text of the outlined danger button of Helix, in the color of Helix; the app sets none."
+  },
+  {
+    "check": "axe",
+    "rule": "list",
+    "selector": "ul",
+    "reason": "The collection tree of the sidebar has app-collection-folder elements between its ul and li. Older than this check and not about contrast."
+  },
+  {
+    "check": "axe",
+    "rule": "listitem",
+    "selector": "li",
+    "reason": "The collection tree of the sidebar has app-collection-folder elements between its ul and li. Older than this check and not about contrast."
+  },
+  {
+    "check": "axe",
+    "rule": "scrollable-region-focusable",
+    "selector": "(\\.result.*|details) > app-json-view > pre",
+    "view": "tool-call",
+    "reason": "A long result in app-json-view cannot be scrolled with the keyboard. Older than this check and not about contrast."
+  }
+]
