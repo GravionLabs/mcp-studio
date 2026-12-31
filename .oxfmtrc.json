@@ -19,7 +19,6 @@
     "**/*.toml",
     "CHANGELOG.md",
     "src/app/core/bindings.ts",
-    "skills-lock.json",
     ".claude/**",
     ".agents/**",
     "apm.lock.yaml",
